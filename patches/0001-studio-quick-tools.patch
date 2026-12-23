@@ -100,6 +100,47 @@ index a1cd0da..5d0f7e8 100644
    <ToolBar name="customToolBar1" fullWidth="false" position="top">
      <Text>Custom toolbar 1</Text>
    </ToolBar>
+diff --git a/libs/flake/KoShapeManager.cpp b/libs/flake/KoShapeManager.cpp
+index 94efaee..6aeb848 100644
+--- a/libs/flake/KoShapeManager.cpp
++++ b/libs/flake/KoShapeManager.cpp
+@@ -372,6 +372,7 @@ void KoShapeManager::setShapes(const QList<KoShape *> &shapes, Repaint repaint)
+     Q_FOREACH (KoShape *shape, shapes) {
+         addShape(shape, repaint);
+     }
++    Q_EMIT shapeStructureChanged();
+ }
+ 
+ void KoShapeManager::addShape(KoShape *shape, Repaint repaint)
+@@ -404,6 +405,7 @@ void KoShapeManager::addShape(KoShape *shape, Repaint repaint)
+             addShape(containerShape, repaint);
+         }
+     }
++    Q_EMIT shapeStructureChanged();
+ }
+ 
+ void KoShapeManager::remove(KoShape *shape)
+@@ -437,6 +439,7 @@ void KoShapeManager::remove(KoShape *shape)
+             remove(containerShape);
+         }
+     }
++    Q_EMIT shapeStructureChanged();
+ }
+ 
+ KoShapeManager::ShapeInterface::ShapeInterface(KoShapeManager *_q)
+diff --git a/libs/flake/KoShapeManager.h b/libs/flake/KoShapeManager.h
+index caa8ec2..ca643d1 100644
+--- a/libs/flake/KoShapeManager.h
++++ b/libs/flake/KoShapeManager.h
+@@ -265,6 +265,8 @@ Q_SIGNALS:
+     void selectionContentChanged();
+     /// emitted when any object changed (moved/rotated etc)
+     void contentChanged();
++    /// Shape membership changed, including shapes with no rendered pixels.
++    void shapeStructureChanged();
+ 
+     /// Emitted upon update and used to update the canvas.
+     void forwardUpdate();
 diff --git a/libs/ui/CMakeLists.txt b/libs/ui/CMakeLists.txt
 index 767bc9b..236745c 100644
 --- a/libs/ui/CMakeLists.txt
@@ -149,16 +190,19 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000..ee954d2
+index 0000000..0510505
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,294 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
 +#include "KisStudioCommandBinding.h"
 +
 +#include <QDebug>
++#include <QDockWidget>
++#include <QTimer>
++#include "KisMainWindow.h"
 +#include <QInputDialog>
 +#include <QStringList>
 +#include <QWidget>
@@ -209,7 +253,7 @@ index 0000000..ee954d2
 +    // Text insertion delegates placement and automatic vector-layer creation
 +    // to SvgTextTool. Editing intentionally never issues a layer-add command.
 +    bind("studio_text_insert", "SvgTextTool", i18n("Text"), write);
-+    bind("studio_text_edit", "SvgTextTool", i18n("Edit Existing Text"), Context::EditableTextLayer,
++    bind("studio_text_edit", "SvgTextTool", i18n("Edit Text and Properties"), Context::EditableTextLayer,
 +         [this](QAction *nativeAction) {
 +             activateTextTool(nativeAction, QStringLiteral("SvgTextTool"), i18n("Edit Existing Text"));
 +         });
@@ -281,6 +325,7 @@ index 0000000..ee954d2
 +void KisStudioActionAdapter::observeActiveLayer()
 +{
 +    disconnect(m_shapeChangeConnection);
++    disconnect(m_shapeStructureConnection);
 +    disconnect(m_shapeSelectionConnection);
 +    if (m_view && m_view->document()) {
 +        const KisNodeSP node = m_view->activeNode();
@@ -289,6 +334,8 @@ index 0000000..ee954d2
 +            KoShapeManager *manager = layer->shapeManager();
 +            m_shapeChangeConnection = connect(manager, &KoShapeManager::contentChanged,
 +                                              this, &KisStudioActionAdapter::refresh);
++            m_shapeStructureConnection = connect(manager, &KoShapeManager::shapeStructureChanged,
++                                                 this, &KisStudioActionAdapter::scheduleRefresh, Qt::QueuedConnection);
 +            m_shapeSelectionConnection = connect(manager, &KoShapeManager::selectionChanged,
 +                                                 this, &KisStudioActionAdapter::refresh);
 +        }
@@ -409,12 +456,30 @@ index 0000000..ee954d2
 +        selection->deselectAll();
 +        selection->select(target);
 +    }
++    // Open the real text properties docker on edit, even if the workspace
++    // had it hidden. Transformation leaves the current workspace unchanged.
++    if (toolId == QStringLiteral("SvgTextTool") && m_view->mainWindow()) {
++        if (QDockWidget *properties = m_view->mainWindow()->dockWidget(QStringLiteral("TextProperties"))) {
++            properties->show();
++            properties->raise();
++        }
++    }
 +    // Both native tools observe selection changes. SvgTextTool edits the
 +    // characters; InteractionTool displays the vector transformation handles.
 +    // No new layer, direct pixel edits, or custom undo commands are needed.
 +    if (canvas->canvasWidget()) {
 +        canvas->canvasWidget()->setFocus(Qt::OtherFocusReason);
 +    }
++}
++
++void KisStudioActionAdapter::scheduleRefresh()
++{
++    if (m_refreshPending) return;
++    m_refreshPending = true;
++    QTimer::singleShot(0, this, [this] {
++        m_refreshPending = false;
++        refresh();
++    });
 +}
 +
 +void KisStudioActionAdapter::refresh()
@@ -425,10 +490,10 @@ index 0000000..ee954d2
 +}
 diff --git a/libs/ui/KisStudioActionAdapter.h b/libs/ui/KisStudioActionAdapter.h
 new file mode 100644
-index 0000000..a934dcd
+index 0000000..4c13fa2
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,47 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +#ifndef KIS_STUDIO_ACTION_ADAPTER_H
 +#define KIS_STUDIO_ACTION_ADAPTER_H
@@ -462,13 +527,16 @@ index 0000000..a934dcd
 +    void observeActiveLayer();
 +    void observeDocument();
 +    void refresh();
++    void scheduleRefresh();
 +
 +    KisKActionCollection *m_collection;
 +    QPointer<KisViewManager> m_view;
 +    QList<KisStudioCommandBinding *> m_bindings;
++    bool m_refreshPending = false;
 +    QMetaObject::Connection m_readWriteConnection;
 +    QMetaObject::Connection m_nodeChangeConnection;
 +    QMetaObject::Connection m_shapeChangeConnection;
++    QMetaObject::Connection m_shapeStructureConnection;
 +    QMetaObject::Connection m_shapeSelectionConnection;
 +};
 +
@@ -569,8 +637,179 @@ index 0000000..4c41d2e
 +};
 +
 +#endif
+diff --git a/libs/ui/KisStudioTextLayerInfo.h b/libs/ui/KisStudioTextLayerInfo.h
+new file mode 100644
+index 0000000..c3f0d95
+--- /dev/null
++++ b/libs/ui/KisStudioTextLayerInfo.h
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef KIS_STUDIO_TEXT_LAYER_INFO_H
++#define KIS_STUDIO_TEXT_LAYER_INFO_H
++
++#include <QString>
++#include <QVariant>
++
++// Presentation-only summary. Never changes the layer type, name or pixels.
++struct KisStudioTextLayerInfo
++{
++    int textCount = 0;
++    int directTextCount = 0;
++    int otherCount = 0;
++    QString preview;
++
++    void addText(bool direct, const QString &content = QString())
++    {
++        ++textCount;
++        if (direct) ++directTextCount;
++        if (preview.isEmpty()) {
++            const QString simplified = content.simplified();
++            if (simplified.size() > 80) {
++                // Avoid cutting a UTF-16 surrogate pair in half.
++                const int end = simplified.at(79).isHighSurrogate() ? 79 : 80;
++                preview = simplified.left(end) + QStringLiteral("…");
++            } else {
++                preview = simplified;
++            }
++        }
++    }
++
++    QVariantMap properties() const
++    {
++        return {{QStringLiteral("textCount"), textCount},
++                {QStringLiteral("directTextCount"), directTextCount},
++                {QStringLiteral("otherCount"), otherCount}};
++    }
++};
++#endif
+diff --git a/libs/ui/kis_node_model.cpp b/libs/ui/kis_node_model.cpp
+index 3438750..e2165e8 100644
+--- a/libs/ui/kis_node_model.cpp
++++ b/libs/ui/kis_node_model.cpp
+@@ -11,6 +11,12 @@
+ #include <QMimeData>
+ #include <QBuffer>
+ #include <QPointer>
++#include <QHash>
++#include <KoShapeGroup.h>
++#include <KoShapeManager.h>
++#include <KoSvgTextShape.h>
++#include "flake/kis_shape_layer.h"
++#include "KisStudioTextLayerInfo.h"
+ 
+ #include <KoColorSpaceConstants.h>
+ #include <KoCompositeOpRegistry.h>
+@@ -63,6 +69,7 @@ struct KisNodeModel::Private
+ 
+     KisSignalAutoConnectionsStore nodeDisplayModeAdapterConnections;
+ 
++    QHash<KisNodeDummy *, QList<QMetaObject::Connection>> studioShapeConnections;
+     QList<KisNodeDummy*> updateQueue;
+     KisSignalCompressor updateCompressor;
+ 
+@@ -251,6 +258,28 @@ void KisNodeModel::connectDummy(KisNodeDummy *dummy, bool needConnect)
+         qWarning() << "Dummy node has no node!" << dummy << dummy->node();
+         return;
+     }
++    // Use the same model update compressor as native layer changes. A
++    // vector layer can change type even if an empty/hidden text has no pixels.
++    for (const auto &connection : m_d->studioShapeConnections.take(dummy)) {
++        disconnect(connection);
++    }
++    if (needConnect) {
++        auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
++        if (layer && layer->shapeManager()) {
++            const QPointer<KisNodeDummy> guardedDummy(dummy);
++            const QPointer<KisDummiesFacadeBase> facade(m_d->dummiesFacade);
++            const auto update = [this, guardedDummy, facade] {
++                if (guardedDummy && facade && m_d->dummiesFacade == facade
++                    && m_d->studioShapeConnections.contains(guardedDummy.data())) {
++                    slotDummyChanged(guardedDummy.data());
++                }
++            };
++            m_d->studioShapeConnections.insert(dummy, {
++                connect(layer->shapeManager(), &KoShapeManager::contentChanged, this, update, Qt::QueuedConnection),
++                connect(layer->shapeManager(), &KoShapeManager::shapeStructureChanged, this, update, Qt::QueuedConnection)
++            });
++        }
++    }
+     KisNodeProgressProxy *progressProxy = node->nodeProgressProxy();
+     if(progressProxy) {
+         if(needConnect) {
+@@ -309,6 +338,12 @@ void KisNodeModel::setDummiesFacade(KisDummiesFacadeBase *dummiesFacade,
+         }
+     }
+ 
++    for (const auto &connections : m_d->studioShapeConnections) {
++        for (const auto &connection : connections) disconnect(connection);
++    }
++    m_d->studioShapeConnections.clear();
++    m_d->updateCompressor.stop();
++    m_d->updateQueue.clear();
+     m_d->image = image;
+     m_d->dummiesFacade = dummiesFacade;
+     m_d->parentOfRemovedNode = 0;
+@@ -512,13 +547,43 @@ QModelIndex KisNodeModel::sibling(int row, int column, const QModelIndex &idx) c
+     return index(row, column, parent(idx));
+ }
+ 
++namespace {
++void summarizeStudioShapes(const QList<KoShape *> &shapes, bool direct,
++                           bool includePreview, KisStudioTextLayerInfo &summary)
++{
++    for (KoShape *shape : shapes) {
++        if (auto *text = dynamic_cast<KoSvgTextShape *>(shape)) {
++            summary.addText(direct, includePreview && summary.preview.isEmpty()
++                ? text->plainText() : QString());
++        } else if (auto *group = dynamic_cast<KoShapeGroup *>(shape)) {
++            // Group containers are not themselves drawing content. Do not
++            // descend into SVG text's own internal contour/path shapes.
++            summarizeStudioShapes(group->shapes(), false, includePreview, summary);
++        } else if (shape) {
++            ++summary.otherCount;
++        }
++    }
++}
++}
++
+ QVariant KisNodeModel::data(const QModelIndex &index, int role) const
+ {
+     if (!m_d->dummiesFacade || !index.isValid() || !m_d->image.isValid()) return QVariant();
+ 
+     KisNodeSP node = nodeFromIndex(index);
++    if (!node) return QVariant();
+ 
+     switch (role) {
++    case KisNodeModel::StudioTextLayerInfoRole:
++    case KisNodeModel::StudioTextPreviewRole: {
++        auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
++        if (!layer) return QVariant();
++        KisStudioTextLayerInfo summary;
++        const bool includePreview = role == KisNodeModel::StudioTextPreviewRole;
++        summarizeStudioShapes(layer->shapes(), true, includePreview, summary);
++        if (includePreview) return summary.preview;
++        return summary.properties();
++    }
+     case Qt::DisplayRole: return node->name();
+     case Qt::DecorationRole: return node->icon();
+     case Qt::EditRole: return node->name();
+diff --git a/libs/ui/kis_node_model.h b/libs/ui/kis_node_model.h
+index e918b6c..06c8804 100644
+--- a/libs/ui/kis_node_model.h
++++ b/libs/ui/kis_node_model.h
+@@ -110,6 +110,10 @@ public:
+         // shows that mask's properties dialog.
+         LayerColorOverlayPropertiesRole,
+ 
++        // Presentation-only text classification and first text preview.
++        StudioTextLayerInfoRole,
++        StudioTextPreviewRole,
++
+         /// This is to ensure that we can extend the data role in the future, since it's not possible to add a role after BeginThumbnailRole (due to "Hack")
+         ReservedRole = Qt::UserRole + 99,
+ 
 diff --git a/plugins/dockers/layerdocker/LayerBox.cpp b/plugins/dockers/layerdocker/LayerBox.cpp
-index 0d4c566..b1214f5 100644
+index 0d4c566..7f790a8 100644
 --- a/plugins/dockers/layerdocker/LayerBox.cpp
 +++ b/plugins/dockers/layerdocker/LayerBox.cpp
 @@ -58,6 +58,7 @@
@@ -581,10 +820,38 @@ index 0d4c566..b1214f5 100644
  #include "kis_action_manager.h"
  #include "widgets/kis_cmb_composite.h"
  #include "kis_slider_spin_box.h"
-@@ -568,6 +569,32 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+@@ -173,6 +174,7 @@ LayerBox::LayerBox()
+     setWidget(mainWidget);
+ 
+     m_wdgLayerBox->setupUi(mainWidget);
++    m_wdgLayerBox->studioTextRow->hide();
+ 
+     QStyle *newStyle = QStyleFactory::create(m_wdgLayerBox->listLayers->style()->objectName());
+     // proxy style steals the ownership of the style and deletes it later
+@@ -345,7 +347,16 @@ LayerBox::LayerBox()
+     QWidgetAction *sliderAction= new QWidgetAction(this);
+     sliderAction->setDefaultWidget(thumbnailSizeSlider);
+     configureMenu->addAction(sliderAction);
+-
++    // Shortcuts use the existing slider, cache, configuration and DPI logic.
++    const auto addThumbnailPreset = [this, configureMenu](const QString &label, int size) {
++        QAction *preset = configureMenu->addAction(label);
++        connect(preset, &QAction::triggered, thumbnailSizeSlider, [this, size] {
++            thumbnailSizeSlider->setValue(size);
++        });
++    };
++    addThumbnailPreset(i18n("Compact thumbnails"), 24);
++    addThumbnailPreset(i18n("Medium thumbnails"), 40);
++    addThumbnailPreset(i18n("Large thumbnails"), 64);
+ 
+     connect(thumbnailSizeSlider, SIGNAL(valueChanged(int)), &m_thumbnailSizeCompressor, SLOT(start()));
+     connect(&m_thumbnailSizeCompressor, SIGNAL(timeout()), SLOT(slotUpdateThumbnailIconSize()));
+@@ -567,6 +578,33 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+     }
  
      m_canvas = dynamic_cast<KisCanvas2*>(canvas);
- 
++    m_wdgLayerBox->studioTextRow->hide();
++
 +    // Studio actions are registered after setViewManager(), so bind at
 +    // canvas attachment time and never keep a previous canvas action.
 +    if (QAction *oldAction = m_wdgLayerBox->bnStudioEditText->defaultAction()) {
@@ -610,14 +877,14 @@ index 0d4c566..b1214f5 100644
 +        }
 +    }
 +
-+
+ 
      if (m_canvas) {
          m_image = m_canvas->image();
-         Q_EMIT imageChanged();
-@@ -640,6 +667,16 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+@@ -640,6 +678,17 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
  void LayerBox::unsetCanvas()
  {
      setEnabled(false);
++    m_wdgLayerBox->studioTextRow->hide();
 +    if (QAction *oldAction = m_wdgLayerBox->bnStudioEditText->defaultAction()) {
 +        m_wdgLayerBox->bnStudioEditText->setDefaultAction(nullptr);
 +        m_wdgLayerBox->bnStudioEditText->removeAction(oldAction);
@@ -631,14 +898,41 @@ index 0d4c566..b1214f5 100644
      if (m_canvas) {
          m_newLayerMenu->clear();
      }
-@@ -1189,6 +1226,18 @@ void LayerBox::updateLayerOpMenu(const QModelIndex &index, QMenu &menu) {
+@@ -680,6 +729,24 @@ void LayerBox::updateUI()
+ 
+     KisNodeSP activeNode = m_nodeManager->activeNode();
+ 
++    const auto selected = m_nodeManager->selectedNodes();
++    const bool singleActive = m_nodeModel->hasDummiesFacade() && activeNode && selected.size() == 1 && selected.first() == activeNode;
++    const auto textInfo = singleActive
++        ? m_nodeModel->indexFromNode(activeNode).data(KisNodeModel::StudioTextLayerInfoRole).toMap()
++        : QVariantMap();
++    const int textCount = textInfo.value(QStringLiteral("textCount")).toInt();
++    const int directCount = textInfo.value(QStringLiteral("directTextCount")).toInt();
++    const bool mixed = textInfo.value(QStringLiteral("otherCount")).toInt() > 0;
++    m_wdgLayerBox->studioTextRow->setVisible(textCount > 0);
++    if (textCount > 0) {
++        const QString kind = mixed ? i18n("Text + shapes") : i18n("Text layer");
++        m_wdgLayerBox->studioTextLabel->setText(kind);
++        const QString detail = directCount > 0
++            ? i18np("%1 text object", "%1 text objects", textCount)
++            : i18n("Text inside a vector group; use the native vector tool.");
++        m_wdgLayerBox->studioTextLabel->setToolTip(kind + QStringLiteral("\n") + detail);
++    }
++
+     if (activeNode != m_activeNode) {
+         m_activeNodeConnections.clear();
+         m_activeNode = activeNode;
+@@ -1189,6 +1256,20 @@ void LayerBox::updateLayerOpMenu(const QModelIndex &index, QMenu &menu) {
      if (index.isValid()) {
          menu.addAction(m_propertiesAction);
  
 +        // The clicked row must be the single active layer. Do not edit
 +        // another layer just because it was previously active.
 +        if (m_canvas && singleNode && activeNode && activeNode->inherits("KisShapeLayer")
-+            && m_filteringModel->nodeFromIndex(index) == activeNode) {
++            && m_filteringModel->nodeFromIndex(index) == activeNode
++            && index.data(KisNodeModel::StudioTextLayerInfoRole).toMap()
++                   .value(QStringLiteral("textCount")).toInt() > 0) {
 +            if (QAction *editText = m_canvas->viewManager()->actionCollection()->action("studio_text_edit")) {
 +                menu.addAction(editText);
 +            }
@@ -650,79 +944,196 @@ index 0d4c566..b1214f5 100644
          KisLayerSP singleLayer = dynamic_cast<KisLayer*>(activeNode.data());
  
          if (singleLayer) {
+diff --git a/plugins/dockers/layerdocker/NodeDelegate.cpp b/plugins/dockers/layerdocker/NodeDelegate.cpp
+index b338c6e..529d2c4 100644
+--- a/plugins/dockers/layerdocker/NodeDelegate.cpp
++++ b/plugins/dockers/layerdocker/NodeDelegate.cpp
+@@ -882,6 +882,30 @@ void NodeDelegate::drawVisibilityIcon(QPainter *p, const QStyleOptionViewItem &o
+ void NodeDelegate::drawDecoration(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const
+ {
+     KisNodeViewColorScheme scm;
++    const auto textInfo = index.data(KisNodeModel::StudioTextLayerInfoRole).toMap();
++    if (textInfo.value(QStringLiteral("textCount")).toInt() > 0) {
++        // Use the existing type-icon slot: the actual composited thumbnail,
++        // lock, visibility and group expansion controls remain untouched.
++        const bool mixed = textInfo.value(QStringLiteral("otherCount")).toInt() > 0;
++        QRect rc = kisGrowRect(decorationClickRect(option, index),
++                                -(scm.decorationMargin() + scm.border()));
++        const QRect mark(rc.topLeft() - QPoint(0, 1), QSize(rc.width(), scm.decorationSize()));
++        if (mark.isValid()) {
++            p->save();
++            p->setClipRect(mark);
++            QFont font = p->font();
++            font.setBold(true);
++            font.setPixelSize(qMax(1, qMin(mark.height() - 2, mixed ? mark.width() / 2 + 1 : mark.width() - 2)));
++            p->setFont(font);
++            const bool enabled = option.state.testFlag(QStyle::State_Enabled);
++            const auto group = enabled ? QPalette::Active : QPalette::Disabled;
++            p->setPen(option.palette.color(group, option.state.testFlag(QStyle::State_Selected)
++                ? QPalette::HighlightedText : QPalette::Text));
++            p->drawText(mark, Qt::AlignCenter, mixed ? QStringLiteral("T+") : QStringLiteral("T"));
++            p->restore();
++        }
++        return;
++    }
+     QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
+ 
+     if (!icon.isNull()) {
+diff --git a/plugins/dockers/layerdocker/NodeToolTip.cpp b/plugins/dockers/layerdocker/NodeToolTip.cpp
+index e439ef8..74911d3 100644
+--- a/plugins/dockers/layerdocker/NodeToolTip.cpp
++++ b/plugins/dockers/layerdocker/NodeToolTip.cpp
+@@ -38,6 +38,22 @@ QTextDocument *NodeToolTip::createDocument(const QModelIndex &index)
+     // Note: Can't use <nobr> due to https://bugreports.qt.io/browse/QTBUG-1135
+     // It breaks randomly with CJK. Works fine with `white-space:pre` though.
+     const QString row = QString("<tr><td align=\"right\"><p style=\"white-space:pre\">%1:</p></td><td align=\"left\">%2</td></tr>");
++    const auto textInfo = index.data(KisNodeModel::StudioTextLayerInfoRole).toMap();
++    const int textCount = textInfo.value(QStringLiteral("textCount")).toInt();
++    if (textCount > 0) {
++        const bool mixed = textInfo.value(QStringLiteral("otherCount")).toInt() > 0;
++        rows.append(row.arg(i18n("Layer type").toHtmlEscaped(),
++                            (mixed ? i18n("Text and vector shapes") : i18n("Text")).toHtmlEscaped()));
++        rows.append(row.arg(i18n("Text objects").toHtmlEscaped(), QString::number(textCount)));
++        const QString preview = index.data(KisNodeModel::StudioTextPreviewRole).toString();
++        if (!preview.isEmpty()) {
++            rows.append(row.arg(i18n("Preview").toHtmlEscaped(), preview.toHtmlEscaped()));
++        }
++        if (textInfo.value(QStringLiteral("directTextCount")).toInt() == 0) {
++            rows.append(row.arg(i18n("Editing").toHtmlEscaped(),
++                i18n("Text is inside a vector group; select it with the vector tool.").toHtmlEscaped()));
++        }
++    }
+     QString value;
+     for(int i = 0, n = properties.count(); i < n; ++i) {
+         if (properties[i].id == KisLayerPropertiesIcons::layerError.id() ||
+@@ -77,7 +93,7 @@ QTextDocument *NodeToolTip::createDocument(const QModelIndex &index)
+     rows = QString("<table>%1</table>").arg(rows);
+ 
+     const QString image = QString("<table border=\"1\"><tr><td><img src=\"data:thumbnail\"></td></tr></table>");
+-    const QString body = QString("<h3 align=\"center\">%1</h3>").arg(name)
++    const QString body = QString("<h3 align=\"center\">%1</h3>").arg(name.toHtmlEscaped())
+                        + errorMessage
+                        + dropReason
+                        + QString("<p><table><tr><td>%1</td><td>%2</td></tr></table></p>").arg(image).arg(rows);
 diff --git a/plugins/dockers/layerdocker/WdgLayerBox.ui b/plugins/dockers/layerdocker/WdgLayerBox.ui
-index 3e1d256..55b0bf8 100644
+index 3e1d256..d4ff2d2 100644
 --- a/plugins/dockers/layerdocker/WdgLayerBox.ui
 +++ b/plugins/dockers/layerdocker/WdgLayerBox.ui
-@@ -304,6 +304,68 @@
-        </property>
-       </widget>
+@@ -171,6 +171,105 @@
       </item>
-+     <item>
-+      <widget class="QToolButton" name="bnStudioEditText">
-+       <property name="enabled">
-+        <bool>false</bool>
-+       </property>
-+       <property name="minimumSize">
-+        <size>
-+         <width>28</width>
-+         <height>28</height>
-+        </size>
-+       </property>
-+       <property name="toolTip">
-+        <string>Edit Existing Text</string>
-+       </property>
-+       <property name="text">
-+        <string>Edit Text</string>
-+       </property>
-+       <property name="iconSize">
-+        <size>
-+         <width>22</width>
-+         <height>22</height>
-+        </size>
-+       </property>
-+       <property name="toolButtonStyle">
-+        <enum>Qt::ToolButtonIconOnly</enum>
-+       </property>
-+       <property name="autoRaise">
-+        <bool>true</bool>
-+       </property>
-+      </widget>
-+     </item>
-+     <item>
-+      <widget class="QToolButton" name="bnStudioTransformText">
-+       <property name="enabled">
-+        <bool>false</bool>
-+       </property>
-+       <property name="minimumSize">
-+        <size>
-+         <width>28</width>
-+         <height>28</height>
-+        </size>
-+       </property>
-+       <property name="toolTip">
-+        <string>Move, rotate or resize text</string>
-+       </property>
-+       <property name="text">
-+        <string>Transform Text</string>
-+       </property>
-+       <property name="iconSize">
-+        <size>
-+         <width>22</width>
-+         <height>22</height>
-+        </size>
-+       </property>
-+       <property name="toolButtonStyle">
-+        <enum>Qt::ToolButtonIconOnly</enum>
-+       </property>
-+       <property name="autoRaise">
-+        <bool>true</bool>
-+       </property>
-+      </widget>
-+     </item>
-      <item>
-       <spacer name="spacer">
-        <property name="orientation">
+     </layout>
+    </item>
++   <item>
++    <widget class="QWidget" name="studioTextRow" native="true">
++     <property name="visible">
++      <bool>false</bool>
++     </property>
++     <layout class="QHBoxLayout" name="studioTextLayout">
++      <property name="spacing">
++       <number>4</number>
++      </property>
++      <property name="leftMargin">
++       <number>4</number>
++      </property>
++      <property name="topMargin">
++       <number>0</number>
++      </property>
++      <property name="rightMargin">
++       <number>4</number>
++      </property>
++      <property name="bottomMargin">
++       <number>0</number>
++      </property>
++      <item>
++       <widget class="QLabel" name="studioTextLabel">
++        <property name="sizePolicy">
++         <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
++          <horstretch>1</horstretch>
++          <verstretch>0</verstretch>
++         </sizepolicy>
++        </property>
++        <property name="text">
++         <string>Text layer</string>
++        </property>
++       </widget>
++      </item>
++      <item>
++       <widget class="QToolButton" name="bnStudioEditText">
++        <property name="enabled">
++         <bool>false</bool>
++        </property>
++        <property name="minimumSize">
++         <size>
++          <width>28</width>
++          <height>28</height>
++         </size>
++        </property>
++        <property name="toolTip">
++         <string>Edit Existing Text</string>
++        </property>
++        <property name="text">
++         <string>Edit Text</string>
++        </property>
++        <property name="iconSize">
++         <size>
++          <width>22</width>
++          <height>22</height>
++         </size>
++        </property>
++        <property name="toolButtonStyle">
++         <enum>Qt::ToolButtonIconOnly</enum>
++        </property>
++        <property name="autoRaise">
++         <bool>true</bool>
++        </property>
++       </widget>
++      </item>
++      <item>
++       <widget class="QToolButton" name="bnStudioTransformText">
++        <property name="enabled">
++         <bool>false</bool>
++        </property>
++        <property name="minimumSize">
++         <size>
++          <width>28</width>
++          <height>28</height>
++         </size>
++        </property>
++        <property name="toolTip">
++         <string>Move, rotate or resize text</string>
++        </property>
++        <property name="text">
++         <string>Transform Text</string>
++        </property>
++        <property name="iconSize">
++         <size>
++          <width>22</width>
++          <height>22</height>
++         </size>
++        </property>
++        <property name="toolButtonStyle">
++         <enum>Qt::ToolButtonIconOnly</enum>
++        </property>
++        <property name="autoRaise">
++         <bool>true</bool>
++        </property>
++       </widget>
++      </item>
++     </layout>
++    </widget>
++   </item>
+    <item>
+     <layout class="QHBoxLayout" name="hbox1" stretch="0,0,0,0,0,1,0">
+      <property name="spacing">
+@@ -388,6 +487,8 @@
+   <tabstop>bnLower</tabstop>
+   <tabstop>bnRaise</tabstop>
+   <tabstop>bnProperties</tabstop>
++  <tabstop>bnStudioEditText</tabstop>
++  <tabstop>bnStudioTransformText</tabstop>
+   <tabstop>bnDelete</tabstop>
+  </tabstops>
+  <resources/>
 diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 index dc9de85..b8a7498 100644
 --- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp

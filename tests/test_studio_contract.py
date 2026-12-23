@@ -132,3 +132,35 @@ assert 'KoInteractionTool_ID' in (native / "DefaultToolFactory.cpp").read_text(e
 assert "Qt::ShiftModifier" in (native / "ShapeResizeStrategy.cpp").read_text(encoding="utf-8")
 assert "Qt::AltModifier | Qt::ControlModifier" in (native / "ShapeRotateStrategy.cpp").read_text(encoding="utf-8")
 print("OK: selected text retained; transformation delegates to native vector move, rotate, resize and undo strategies (static checks).")
+
+# Classification depends on native shape objects, not names or a fabricated
+# thumbnail. The existing thumbnail role and native node actions are retained.
+model_path = root / "libs/ui/kis_node_model.cpp"
+model = model_path.read_text(encoding="utf-8")
+model_header = (root / "libs/ui/kis_node_model.h").read_text(encoding="utf-8")
+delegate = (root / "plugins/dockers/layerdocker/NodeDelegate.cpp").read_text(encoding="utf-8")
+tooltip = (root / "plugins/dockers/layerdocker/NodeToolTip.cpp").read_text(encoding="utf-8")
+assert model_header.index("StudioTextLayerInfoRole") < model_header.index("ReservedRole")
+assert model_header.index("StudioTextPreviewRole") < model_header.index("ReservedRole")
+assert "dynamic_cast<KoSvgTextShape *>(shape)" in model
+assert "dynamic_cast<KoShapeGroup *>(shape)" in model
+assert "summarizeStudioShapes(group->shapes(), false" in model
+assert "summarizeStudioShapes(layer->shapes(), true" in model
+assert "case Qt::DisplayRole: return node->name();" in model
+assert "m_d->thumbnalCache.thumbnail(node)" in model
+assert "KoShapeManager::shapeStructureChanged" in model and adapter
+assert "m_d->studioShapeConnections.clear()" in model
+shape_manager = (root / "libs/flake/KoShapeManager.cpp").read_text(encoding="utf-8")
+assert shape_manager.count("Q_EMIT shapeStructureChanged();") == 3
+assert "QStringLiteral(\"T+\") : QStringLiteral(\"T\")" in delegate
+assert "p->drawImage(offset, img)" in delegate
+assert "KisNodeModel::BeginThumbnailRole" in delegate and tooltip
+assert "preview.toHtmlEscaped()" in tooltip
+assert ui.find(".//widget[@name='studioTextRow']") is not None
+assert ui.find(".//widget[@name='studioTextRow']//widget[@name='bnStudioEditText']") is not None
+assert "studioTextRow->setVisible(textCount > 0)" in docker
+assert docker.count("studioTextRow->hide()") >= 3
+assert "thumbnailSizeSlider->setValue(size)" in docker
+assert "dockWidget(QStringLiteral(\"TextProperties\"))" in adapter
+assert "properties->show();" in adapter
+print("OK: automatic text classification, real native thumbnails, preview and contextual property access (static checks).")

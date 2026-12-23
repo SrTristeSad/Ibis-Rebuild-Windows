@@ -78,3 +78,16 @@ sem modificar pixels ou criar uma segunda pilha de undo. Escolher uma cor tem
 semântica de cor sólida; largura copia o contorno existente em vez de mutá-lo
 em lugar. Os diálogos validam novamente a obra, objeto e propriedades após
 fechar, e cancelar não aplica alterações.
+
+### Identificação de texto no painel de camadas
+
+KisNodeModel usa dois novos papéis de apresentação antes de ReservedRole:
+StudioTextLayerInfoRole (contagens de textos, textos diretamente selecionáveis
+e formas) e StudioTextPreviewRole (primeiro trecho não vazio). A identificação
+percorre KoSvgTextShape e KoShapeGroup, sem interpretar nomes, PNGs ou alterar
+o tipo de camada. O delegado usa T/T+ no espaço do ícone de tipo de camada,
+mantendo o cache e desenho nativos de miniaturas. KoShapeManager notifica
+alterações estruturais mesmo sem pixels; o modelo reusa seu compressor de
+atualização e desconecta os sinais ao trocar de documento. As ações mantêm
+a validação individual do objeto e a faixa contextual não aparece para uma
+seleção sem texto. A edição traz o docker Text Properties à frente.

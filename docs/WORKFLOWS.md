@@ -105,3 +105,29 @@ para texto em caminho ou contornos. Depois de entrar na ferramenta vetorial,
 também é possível selecionar outras formas clicando nelas; o adaptador não
 restringe o comportamento geral do Krita. Testes interativos no Windows
 continuam pendentes.
+
+## Painel contextual de camadas
+
+- Criar camada vetorial vazia, inserir um texto (inclusive vazio), adicionar
+  uma forma não textual e excluir texto/forma. O indicador deve alternar entre
+  o ícone nativo, T (somente texto) e T+ (texto com outras formas).
+- Testar texto agrupado, texto oculto e camada bloqueada. A identificação
+  independe de visibilidade e bloqueio; a edição direta permanece restrita
+  aos objetos editáveis diretamente selecionáveis. Agrupados exigem o fluxo
+  vetorial nativo.
+- Confirmar que miniaturas são as projeções reais das camadas, incluindo
+  transparência e escala de DPI. Menu de configuração oferece tamanhos
+  24, 40 e 64, além do controle deslizante original.
+- Passar o cursor na camada: tooltip nativo com tipo, contagem, primeiro trecho
+  de texto e miniatura. Verificar nomes/textos com HTML literal e caracteres
+  Unicode. O trecho é limitado e escapado.
+- Selecionar um texto: a faixa contextual exibe botões de editar/propriedades
+  e transformar; editar abre Text Properties mesmo se estava oculto.
+  Selecionar pintura ou várias camadas: a faixa desaparece.
+- Salvar, reabrir, desfazer/refazer, duplicar e alternar documentos para
+  verificar atualização do tipo. O conteúdo e o nome do documento permanecem
+  intactos. Verificar painel estreito, máscaras, grupos e temas claro/escuro.
+
+As miniaturas existentes são reaproveitadas; não há geração de imagens
+substitutas nem reconhecimento de texto rasterizado. A validação visual e
+funcional do aplicativo compilado ainda deve ser feita no Windows.

@@ -89,3 +89,7 @@ binários, inclua as licenças e disponibilize a fonte correspondente completa
 O painel de propriedades de texto também oferece formatação rápida (fonte,
 tamanho, cor, contorno vetorial e alinhamento), mantendo o painel avançado
 nativo acessível. Consulte [os critérios de teste](docs/WORKFLOWS.md).
+
+O painel de camadas identifica automaticamente objetos vetoriais de texto
+(T) ou texto com outras formas (T+), mantém miniaturas reais, oferece três
+tamanhos rápidos e acesso contextual à edição e às propriedades.
