@@ -36,8 +36,8 @@ bindings = dict(pairs)
 assert len(pairs) == len(bindings) == 25
 assert set(bindings.values()) <= registered, "native action not declared upstream"
 assert not (set(bindings) & registered), "Studio ID collides with a native ID"
-assert names(studio) | names(quick) == set(bindings) | {"paintop_options"}
-expected = {"studio_brush", "studio_eraser", "studio_fill", "studio_sampler",
+assert names(studio) | names(quick) == set(bindings) | {"paintop_options", "studio_brush_panel"}
+expected = {"studio_brush", "studio_eraser", "studio_brush_panel", "studio_fill", "studio_sampler",
             "studio_text_insert", "studio_text_edit", "studio_text_transform", "studio_lasso", "studio_transform",
             "studio_layer_new", "studio_filters"}
 assert names(quick) == expected, "quick toolbar changed unexpectedly"
@@ -71,8 +71,8 @@ assert "KisStudioActionAdapter.cpp" in (root / "libs/ui/CMakeLists.txt").read_te
 cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
-assert "set(KRITA5_XMLGUI_VERSION 547)" in cmake
-print("OK: 25 bindings, 11 quick controls, native targets, layer text button and original menus preserved.")
+assert "set(KRITA5_XMLGUI_VERSION 548)" in cmake
+print("OK: 26 bindings, 12 quick controls, native targets, layer text button and original menus preserved.")
 
 text_root = root / "plugins/dockers/textproperties"
 qml = (text_root / "qml/TextProperties.qml").read_text(encoding="utf-8")
@@ -164,3 +164,51 @@ assert "thumbnailSizeSlider->setValue(size)" in docker
 assert "dockWidget(QStringLiteral(\"TextProperties\"))" in adapter
 assert "properties->show();" in adapter
 print("OK: automatic text classification, real native thumbnails, preview and contextual property access (static checks).")
+
+# Brush controls delegate to the existing chooser, canvas provider and resource
+# tag database. No duplicated brush engine or favorites store.
+brush = (root / "plugins/dockers/presetdocker/presetdocker_dock.cpp").read_text(encoding="utf-8")
+chooser = (root / "libs/resourcewidgets/KisResourceItemChooser.cpp").read_text(encoding="utf-8")
+popup = (root / "libs/ui/widgets/kis_paintop_presets_chooser_popup.cpp").read_text(encoding="utf-8")
+paintbox = (root / "libs/ui/kis_paintop_box.cc").read_text(encoding="utf-8")
+provider = (root / "libs/ui/kis_canvas_resource_provider.cpp").read_text(encoding="utf-8")
+assert "studio_brush_panel" not in registered
+assert 'dockWidget(QStringLiteral("PresetDocker"))' in adapter
+assert "panel->toggleViewAction()" in adapter
+assert "new KisPaintOpPresetsChooserPopup(panel)" in brush
+assert "paintBox->resourceSelected(resource)" in brush
+assert "setCurrentTag(KisAllTagsModel::urlAll())" in brush
+assert "setCurrentTag(favoriteUrl)" in brush
+assert "tagChooserWidget()->setCurrentItem(tagUrl)" in chooser
+assert "wdgPresetChooser->itemChooser()" in popup
+assert "Name=★ My Favorites" in (root / "krita/data/paintoppresets/Favorites.tag").read_text(encoding="utf-8")
+assert 'QStringLiteral("★ My Favorites")' in brush
+assert "new KisTagModel(ResourceType::PaintOpPresets, this)" in brush
+assert "new KisTagResourceModel(ResourceType::PaintOpPresets, this)" in brush
+assert "isResourceTagged(tag, id) == 1" in brush
+assert "tag->valid() && tag->active() && tag->id() >= 0" in brush
+assert "preset->resourceId() >= 0" in brush
+assert "untagResources(tag, {id})" in brush
+assert "tagResources(tag, {id})" in brush
+assert "activeProvider()->setSize(value)" in brush
+assert "activeProvider()->setOpacity(percent / 100.0)" in brush
+assert "provider->opacity() * 100.0" in brush
+assert "provider->size()" in brush
+assert "KisImageConfig(true).maxBrushSize()" in brush
+assert "m_resourceManager->setResource(KoCanvasResource::Size, size)" in provider
+assert "m_resourceManager->setResource(KoCanvasResource::Opacity, opacity)" in provider
+assert "KisPaintopBox::slotCanvasResourceChanged" in paintbox
+assert 'createAction("erase_action")' in paintbox
+assert "activeProvider()->eraserMode() != erase" in brush
+assert "eraser->trigger();" in brush and "brush->trigger();" in brush
+assert "view->canvasBase() != m_canvas.data()" in brush
+assert "provider->resourceManager() == m_canvas->resourceManager()" in brush
+assert "view->document()->isReadWrite()" in brush
+assert "view->activeNode()->isEditable(true)" in brush
+assert "m_canvas->viewManager()->activeNode() != node" in brush
+assert "QSignalBlocker sizeBlock(m_size)" in brush
+assert "QSignalBlocker opacityBlock(m_opacity)" in brush
+assert "m_canvasConnections.clear()" in brush
+assert "PresetDockerDock::unsetCanvas()" in brush
+assert "KoCanvasResource::EraserMode" in brush
+print("OK: native preset selection, shared favorites, guarded brush/eraser mode and synchronized size/opacity (static checks).")

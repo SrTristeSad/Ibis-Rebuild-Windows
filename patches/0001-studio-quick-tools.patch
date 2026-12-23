@@ -1,5 +1,5 @@
 diff --git a/krita/CMakeLists.txt b/krita/CMakeLists.txt
-index e47ec92..be1013b 100644
+index e47ec92..16d8cd5 100644
 --- a/krita/CMakeLists.txt
 +++ b/krita/CMakeLists.txt
 @@ -126,17 +126,12 @@ endif()
@@ -14,20 +14,20 @@ index e47ec92..be1013b 100644
 -    set(KRITA5_XMLGUI_VERSION 543)
 -endif()
 +# The new Studio menu and Quick drawing toolbar apply to all platforms.
-+set(KRITA5_XMLGUI_VERSION 547)
++set(KRITA5_XMLGUI_VERSION 548)
  
  # After updating the version number properly, put the new hash that the CMake
  # error lists as the "actual hash" here.
 -set(krita5_xmlgui_hash_expected "b74fdc4f3bafac700be2db906a424542")
-+set(krita5_xmlgui_hash_expected "1cfc4d3a25b0c66215c633818f785fc6")
++set(krita5_xmlgui_hash_expected "90199b042aec018a5f5938350b024eae")
  
  # You can stop reading now, the stuff that follows doesn't need to be modified.
  # ==============================================================================
 diff --git a/krita/krita5.xmlgui b/krita/krita5.xmlgui
-index a1cd0da..5d0f7e8 100644
+index a1cd0da..44e87f4 100644
 --- a/krita/krita5.xmlgui
 +++ b/krita/krita5.xmlgui
-@@ -377,6 +377,49 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -377,6 +377,50 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
        <Action name="QMic"/>
        <Action name="QMicAgain"/>
      </Menu>
@@ -37,6 +37,7 @@ index a1cd0da..5d0f7e8 100644
 +        <text>Paint</text>
 +        <Action name="studio_brush"/>
 +        <Action name="studio_eraser"/>
++        <Action name="studio_brush_panel"/>
 +        <Action name="studio_fill"/>
 +        <Action name="studio_sampler"/>
 +        <Action name="studio_gradient"/>
@@ -77,7 +78,7 @@ index a1cd0da..5d0f7e8 100644
      <Menu name="tools">
        <text>&amp;Tools</text>
        <Menu name="scripts"><text>Scripts</text></Menu>
-@@ -459,6 +502,22 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -459,6 +503,23 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
      <Action name="select_layout"/>
      <Action name="workspaces"/>
    </ToolBar>
@@ -85,6 +86,7 @@ index a1cd0da..5d0f7e8 100644
 +    <Text>Quick drawing</Text>
 +    <Action name="studio_brush"/>
 +    <Action name="studio_eraser"/>
++    <Action name="studio_brush_panel"/>
 +    <Action name="studio_fill"/>
 +    <Action name="studio_sampler"/>
 +    <Separator/>
@@ -141,6 +143,36 @@ index caa8ec2..ca643d1 100644
  
      /// Emitted upon update and used to update the canvas.
      void forwardUpdate();
+diff --git a/libs/resourcewidgets/KisResourceItemChooser.cpp b/libs/resourcewidgets/KisResourceItemChooser.cpp
+index bdbc266..f59d276 100644
+--- a/libs/resourcewidgets/KisResourceItemChooser.cpp
++++ b/libs/resourcewidgets/KisResourceItemChooser.cpp
+@@ -324,6 +324,11 @@ void KisResourceItemChooser::setListViewMode(ListViewMode newViewMode)
+     }
+ }
+ 
++void KisResourceItemChooser::setCurrentTag(const QString &tagUrl)
++{
++    d->tagManager->tagChooserWidget()->setCurrentItem(tagUrl);
++}
++
+ KisTagFilterResourceProxyModel *KisResourceItemChooser::tagFilterModel() const
+ {
+     return d->tagFilterProxyModel;
+diff --git a/libs/resourcewidgets/KisResourceItemChooser.h b/libs/resourcewidgets/KisResourceItemChooser.h
+index c6a7fa9..9bd64e3 100644
+--- a/libs/resourcewidgets/KisResourceItemChooser.h
++++ b/libs/resourcewidgets/KisResourceItemChooser.h
+@@ -72,6 +72,9 @@ public:
+ 
+     KisTagFilterResourceProxyModel *tagFilterModel() const;
+ 
++    /// Select through the native tag combo, keeping its UI and filter in sync.
++    void setCurrentTag(const QString &tagUrl);
++
+     /// Show the button for changing the view mode.
+     /// Default is false.
+     void showViewModeBtn(bool visible);
 diff --git a/libs/ui/CMakeLists.txt b/libs/ui/CMakeLists.txt
 index 767bc9b..236745c 100644
 --- a/libs/ui/CMakeLists.txt
@@ -190,10 +222,10 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000..0510505
+index 0000000..1acab5b
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,308 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
@@ -212,6 +244,7 @@ index 0000000..0510505
 +#include <KoToolManager.h>
 +#include <kactioncollection.h>
 +#include <klocalizedstring.h>
++#include <kis_icon.h>
 +
 +#include "KisDocument.h"
 +#include "KisViewManager.h"
@@ -232,6 +265,19 @@ index 0000000..0510505
 +
 +    bind("studio_brush", "KritaShape/KisToolBrush", i18n("Brush"), write);
 +    bind("studio_eraser", "erase_action", i18n("Eraser Mode"), write);
++    // The existing dock's visibility action owns the panel. No new selector.
++    QAction *brushPanelAction = nullptr;
++    if (view->mainWindow()) {
++        if (auto *panel = view->mainWindow()->dockWidget(QStringLiteral("PresetDocker"))) {
++            brushPanelAction = panel->toggleViewAction();
++            if (brushPanelAction->icon().isNull())
++                brushPanelAction->setIcon(KisIconUtils::loadIcon("paintop_settings_01"));
++        }
++    }
++    auto *brushPanelBinding = new KisStudioCommandBinding(brushPanelAction, i18n("Brush Panel"),
++        [this] { return allows(Context::Document); }, this);
++    m_collection->addAction(QStringLiteral("studio_brush_panel"), brushPanelBinding->action());
++    m_bindings.append(brushPanelBinding);
 +    bind("studio_fill", "KritaFill/KisToolFill", i18n("Fill"), write);
 +    bind("studio_sampler", "KritaSelected/KisToolColorSampler", i18n("Color Picker"), document);
 +    bind("studio_gradient", "KritaFill/KisToolGradient", i18n("Gradient"), write);
@@ -808,6 +854,39 @@ index e918b6c..06c8804 100644
          /// This is to ensure that we can extend the data role in the future, since it's not possible to add a role after BeginThumbnailRole (due to "Hack")
          ReservedRole = Qt::UserRole + 99,
  
+diff --git a/libs/ui/widgets/kis_paintop_presets_chooser_popup.cpp b/libs/ui/widgets/kis_paintop_presets_chooser_popup.cpp
+index 56d7c6d..e46fca0 100644
+--- a/libs/ui/widgets/kis_paintop_presets_chooser_popup.cpp
++++ b/libs/ui/widgets/kis_paintop_presets_chooser_popup.cpp
+@@ -156,3 +156,8 @@ void KisPaintOpPresetsChooserPopup::setResponsiveness(bool value)
+ {
+     m_d->uiWdgPaintOpPresets.wdgPresetChooser->itemChooser()->setResponsiveness(value);
+ }
++
++KisResourceItemChooser *KisPaintOpPresetsChooserPopup::itemChooser() const
++{
++    return m_d->uiWdgPaintOpPresets.wdgPresetChooser->itemChooser();
++}
+diff --git a/libs/ui/widgets/kis_paintop_presets_chooser_popup.h b/libs/ui/widgets/kis_paintop_presets_chooser_popup.h
+index 0b8afce..3880f18 100644
+--- a/libs/ui/widgets/kis_paintop_presets_chooser_popup.h
++++ b/libs/ui/widgets/kis_paintop_presets_chooser_popup.h
+@@ -14,6 +14,7 @@
+ #include <brushengine/kis_paintop_preset.h>
+ 
+ class KoResource;
++class KisResourceItemChooser;
+ 
+ class KRITAUI_EXPORT KisPaintOpPresetsChooserPopup : public QWidget
+ {
+@@ -24,6 +25,7 @@ public:
+     
+     void updateViewSettings();
+     void setResponsiveness(bool value);
++    KisResourceItemChooser *itemChooser() const;
+ public Q_SLOTS:
+     void canvasResourceChanged(KisPaintOpPresetSP  preset);
+     void slotThemeChanged();
 diff --git a/plugins/dockers/layerdocker/LayerBox.cpp b/plugins/dockers/layerdocker/LayerBox.cpp
 index 0d4c566..7f790a8 100644
 --- a/plugins/dockers/layerdocker/LayerBox.cpp
@@ -1134,6 +1213,423 @@ index 3e1d256..d4ff2d2 100644
    <tabstop>bnDelete</tabstop>
   </tabstops>
   <resources/>
+diff --git a/plugins/dockers/presetdocker/presetdocker_dock.cpp b/plugins/dockers/presetdocker/presetdocker_dock.cpp
+index 45b495f..278ef05 100644
+--- a/plugins/dockers/presetdocker/presetdocker_dock.cpp
++++ b/plugins/dockers/presetdocker/presetdocker_dock.cpp
+@@ -6,70 +6,326 @@
+ 
+ #include "presetdocker_dock.h"
+ 
++#include <QAction>
+ #include <QHBoxLayout>
+-
++#include <QVBoxLayout>
++#include <QLabel>
++#include <QToolButton>
++#include <QSignalBlocker>
++#include <QAbstractItemModel>
++#include <kactioncollection.h>
+ #include <klocalizedstring.h>
+ 
+ #include <KoCanvasResourceProvider.h>
+ #include <KoCanvasBase.h>
+-
++#include <KoToolManager.h>
++#include <KisTagModel.h>
++#include <KisTagResourceModel.h>
++#include <KisTagFilterResourceProxyModel.h>
++#include <KisResourceItemChooser.h>
++#include <kis_image_config.h>
++#include <kis_node.h>
++#include <kis_node_manager.h>
++#include <kis_image.h>
++#include <kis_slider_spin_box.h>
++#include <KisSpinBoxI18nHelper.h>
++#include <kis_canvas_resource_provider.h>
+ #include "kis_canvas2.h"
+ #include "KisViewManager.h"
+ #include "kis_paintop_box.h"
+ #include "kis_paintop_presets_chooser_popup.h"
+ #include <brushengine/kis_paintop_preset.h>
+ #include "KisMainWindow.h"
++#include "KisDocument.h"
++
++namespace {
++const QString favoriteUrl = QStringLiteral("★ My Favorites");
++const QString brushToolId = QStringLiteral("KritaShape/KisToolBrush");
+ 
++QToolButton *quickButton(QWidget *parent, const QString &text)
++{
++    auto *button = new QToolButton(parent);
++    button->setText(text);
++    button->setToolButtonStyle(Qt::ToolButtonTextOnly);
++    button->setCheckable(true);
++    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
++    return button;
++}
++}
+ 
+-PresetDockerDock::PresetDockerDock( )
++PresetDockerDock::PresetDockerDock()
+     : QDockWidget(i18nc("@title:window Brush presets chooser docker", "Brush Presets"))
+-    , m_canvas(0)
++    , m_canvas(nullptr)
+ {
+-    m_presetChooser = new KisPaintOpPresetsChooserPopup(this);
++    auto *panel = new QWidget(this);
++    auto *layout = new QVBoxLayout(panel);
++    layout->setContentsMargins(3, 3, 3, 3);
++    layout->setSpacing(3);
++
++    auto *modes = new QHBoxLayout();
++    m_brush = quickButton(panel, i18n("Brush"));
++    m_eraser = quickButton(panel, i18n("Eraser"));
++    modes->addWidget(m_brush);
++    modes->addWidget(m_eraser);
++    layout->addLayout(modes);
++
++    m_size = new KisDoubleSliderSpinBox(panel);
++    m_size->setRange(0.01, KisImageConfig(true).maxBrushSize(), 2);
++    m_size->setSingleStep(1);
++    m_size->setExponentRatio(3.0);
++    m_size->setSuffix(i18n(" px"));
++    m_size->setPrefix(i18n("Size: "));
++    m_size->setBlockUpdateSignalOnDrag(true);
++    layout->addWidget(m_size);
++
++    m_opacity = new KisDoubleSliderSpinBox(panel);
++    m_opacity->setRange(0, 100, 0);
++    m_opacity->setSingleStep(5);
++    KisSpinBoxI18nHelper::setText(m_opacity,
++        i18nc("{n} is the number value, % is the percent sign", "Opacity: {n}%"));
++    m_opacity->setBlockUpdateSignalOnDrag(true);
++    layout->addWidget(m_opacity);
++
++    auto *favorites = new QHBoxLayout();
++    m_all = quickButton(panel, i18n("All"));
++    m_favorites = quickButton(panel, i18n("Favorites"));
++    m_favoriteCurrent = quickButton(panel, QStringLiteral("☆"));
++    m_favoriteCurrent->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
++    m_favoriteCurrent->setAccessibleName(i18n("Toggle current brush favorite"));
++    favorites->addWidget(m_all);
++    favorites->addWidget(m_favorites);
++    favorites->addWidget(m_favoriteCurrent);
++    layout->addLayout(favorites);
++    m_currentName = new QLabel(panel);
++    m_currentName->setWordWrap(true);
++    m_currentName->setTextFormat(Qt::PlainText);
++    layout->addWidget(m_currentName);
++
++    m_presetChooser = new KisPaintOpPresetsChooserPopup(panel);
+     m_presetChooser->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+     m_presetChooser->setResponsiveness(true);
+-    setWidget(m_presetChooser);
++    layout->addWidget(m_presetChooser, 1);
++    setWidget(panel);
++
++    // Both models use the shared resource database; no Studio favorites file.
++    m_tagModel = new KisTagModel(ResourceType::PaintOpPresets, this);
++    m_tagResourceModel = new KisTagResourceModel(ResourceType::PaintOpPresets, this);
++    const auto observeModel = [this](QAbstractItemModel *model) {
++        connect(model, &QAbstractItemModel::modelReset, this, &PresetDockerDock::updateFavoriteControls, Qt::QueuedConnection);
++        connect(model, &QAbstractItemModel::rowsInserted, this, &PresetDockerDock::updateFavoriteControls, Qt::QueuedConnection);
++        connect(model, &QAbstractItemModel::rowsRemoved, this, &PresetDockerDock::updateFavoriteControls, Qt::QueuedConnection);
++        connect(model, &QAbstractItemModel::dataChanged, this, &PresetDockerDock::updateFavoriteControls, Qt::QueuedConnection);
++    };
++    observeModel(m_tagModel);
++    observeModel(m_tagResourceModel);
++
++    connect(m_presetChooser->itemChooser()->tagFilterModel(), &KisTagFilterResourceProxyModel::afterFilterChanged,
++            this, &PresetDockerDock::updateFavoriteControls);
++    connect(m_all, &QToolButton::clicked, this, [this] {
++        m_presetChooser->itemChooser()->setCurrentTag(KisAllTagsModel::urlAll());
++        updateFavoriteControls();
++    });
++    connect(m_favorites, &QToolButton::clicked, this, [this] {
++        m_presetChooser->itemChooser()->setCurrentTag(favoriteUrl);
++        updateFavoriteControls();
++    });
++    connect(m_favoriteCurrent, &QToolButton::clicked, this, &PresetDockerDock::toggleFavorite);
++    connect(m_brush, &QToolButton::clicked, this, [this] { usePaintMode(false); });
++    connect(m_eraser, &QToolButton::clicked, this, [this] { usePaintMode(true); });
++    connect(m_size, QOverload<qreal>::of(&KisDoubleSliderSpinBox::valueChanged), this, [this](qreal value) {
++        if (canUseBrush() && KoToolManager::instance()->activeToolId() == brushToolId)
++            activeProvider()->setSize(value);
++    });
++    connect(m_opacity, QOverload<qreal>::of(&KisDoubleSliderSpinBox::valueChanged), this, [this](qreal percent) {
++        if (canUseBrush() && KoToolManager::instance()->activeToolId() == brushToolId)
++            activeProvider()->setOpacity(percent / 100.0);
++    });
++    connect(KoToolManager::instance(), &KoToolManager::changedTool,
++            this, &PresetDockerDock::updateQuickControls);
++    setEnabled(false);
++    updateQuickControls();
++    updateFavoriteControls();
+ }
+ 
+-void PresetDockerDock::setCanvas(KoCanvasBase *canvas)
++KisCanvasResourceProvider *PresetDockerDock::activeProvider() const
++{
++    if (!m_canvas || !m_canvas->viewManager() || !m_canvas->resourceManager()) return nullptr;
++    auto *view = m_canvas->viewManager();
++    if (view->canvasBase() != m_canvas.data()) return nullptr;
++    auto *provider = view->canvasResourceProvider();
++    return provider && provider->resourceManager() == m_canvas->resourceManager() ? provider : nullptr;
++}
++
++bool PresetDockerDock::canUseBrush() const
+ {
+-    setEnabled(canvas != 0);
++    auto *provider = activeProvider();
++    if (!provider || !provider->currentPreset()) return false;
++    auto *view = m_canvas->viewManager();
++    auto *brushAction = view->actionCollection()->action(brushToolId);
++    auto *eraseAction = view->actionCollection()->action(QStringLiteral("erase_action"));
++    return view->document() && view->document()->isReadWrite()
++        && view->activeNode() && view->activeNode()->isEditable(true)
++        && brushAction && brushAction->isEnabled() && eraseAction && eraseAction->isEnabled();
++}
+ 
+-    if (m_canvas) {
+-        m_canvas->disconnectCanvasObserver(this);
+-        m_presetChooser->disconnect(m_canvas->viewManager()->paintOpBox());
++void PresetDockerDock::usePaintMode(bool erase)
++{
++    if (!canUseBrush()) {
++        updateQuickControls();
++        return;
+     }
++    const QPointer<PresetDockerDock> self(this);
++    const QPointer<KisCanvas2> canvas(m_canvas);
++    const auto node = m_canvas->viewManager()->activeNode();
++    auto *collection = m_canvas->viewManager()->actionCollection();
++    const QPointer<QAction> brush(collection->action(brushToolId));
++    const QPointer<QAction> eraser(collection->action(QStringLiteral("erase_action")));
+ 
+-    m_canvas = dynamic_cast<KisCanvas2*>(canvas);
++    if (brush && KoToolManager::instance()->activeToolId() != brushToolId) brush->trigger();
++    if (!self || !canvas || m_canvas != canvas || !canUseBrush()
++        || m_canvas->viewManager()->activeNode() != node
++        || KoToolManager::instance()->activeToolId() != brushToolId) return;
++
++    // The native E action preserves the configured independent eraser size
++    // and opacity. Do not change the eraser flag or blend mode directly.
++    if (eraser && eraser->isEnabled() && activeProvider()->eraserMode() != erase)
++        eraser->trigger();
++    if (self) updateQuickControls();
++}
++
++void PresetDockerDock::updateQuickControls()
++{
++    auto *provider = activeProvider();
++    const bool available = canUseBrush();
++    const bool painting = available && KoToolManager::instance()->activeToolId() == brushToolId;
++    const QSignalBlocker sizeBlock(m_size);
++    const QSignalBlocker opacityBlock(m_opacity);
++    const QSignalBlocker brushBlock(m_brush);
++    const QSignalBlocker eraserBlock(m_eraser);
++    m_brush->setEnabled(available);
++    m_eraser->setEnabled(available);
++    m_brush->setChecked(painting && !provider->eraserMode());
++    m_eraser->setChecked(painting && provider->eraserMode());
++    m_size->setEnabled(painting);
++    m_opacity->setEnabled(painting);
++    if (provider && provider->currentPreset()) {
++        if (!m_size->isDragging()) m_size->setValue(provider->size());
++        if (!m_opacity->isDragging()) m_opacity->setValue(provider->opacity() * 100.0);
++    }
++}
+ 
+-    if (!m_canvas || !m_canvas->viewManager() || !m_canvas->resourceManager()) return;
++void PresetDockerDock::updateFavoriteControls()
++{
++    const QSignalBlocker allBlock(m_all);
++    const QSignalBlocker favoritesBlock(m_favorites);
++    const QSignalBlocker currentBlock(m_favoriteCurrent);
++    const auto tag = m_tagModel->tagForUrl(favoriteUrl);
++    const bool tagValid = tag && tag->valid() && tag->active() && tag->id() >= 0;
++    const auto currentTag = m_presetChooser->itemChooser()->tagFilterModel()->currentTagFilter();
++    m_all->setChecked(!currentTag || currentTag->url() == KisAllTagsModel::urlAll());
++    m_favorites->setChecked(currentTag && currentTag->url() == favoriteUrl);
++    m_favorites->setEnabled(tagValid);
++    auto *provider = activeProvider();
++    const auto preset = provider ? provider->currentPreset() : KisPaintOpPresetSP();
++    const bool canTag = tagValid && preset && preset->valid() && preset->resourceId() >= 0;
++    const bool isFavorite = canTag && m_tagResourceModel->isResourceTagged(tag, preset->resourceId()) == 1;
++    m_favoriteCurrent->setEnabled(canTag);
++    m_favoriteCurrent->setChecked(isFavorite);
++    m_favoriteCurrent->setText(isFavorite ? QStringLiteral("★") : QStringLiteral("☆"));
++    m_favoriteCurrent->setToolTip(!tagValid ? i18n("Native Favorites tag is unavailable")
++        : isFavorite ? i18n("Remove current brush from favorites") : i18n("Add current brush to favorites"));
++    m_currentName->setText(preset ? preset->name() : i18n("No brush selected"));
++}
+ 
+-    connect(m_presetChooser, SIGNAL(resourceSelected(KoResourceSP )),
+-            m_canvas->viewManager()->paintOpBox(), SLOT(resourceSelected(KoResourceSP )));
+-    connect(m_presetChooser, SIGNAL(resourceClicked(KoResourceSP )),
+-            m_canvas->viewManager()->paintOpBox(), SLOT(resourceSelected(KoResourceSP )));
+-    connect(canvas->resourceManager(), SIGNAL(canvasResourceChanged(int,QVariant)),
+-            this, SLOT(canvasResourceChanged(int,QVariant)));
++void PresetDockerDock::toggleFavorite()
++{
++    auto *provider = activeProvider();
++    const auto preset = provider ? provider->currentPreset() : KisPaintOpPresetSP();
++    const auto tag = m_tagModel->tagForUrl(favoriteUrl);
++    if (preset && preset->valid() && preset->resourceId() >= 0
++        && tag && tag->valid() && tag->active() && tag->id() >= 0) {
++        const int id = preset->resourceId();
++        if (m_tagResourceModel->isResourceTagged(tag, id) == 1)
++            m_tagResourceModel->untagResources(tag, {id});
++        else
++            m_tagResourceModel->tagResources(tag, {id});
++    }
++    updateFavoriteControls();
++}
+ 
++void PresetDockerDock::clearCanvasConnections()
++{
++    for (const auto &connection : m_canvasConnections) disconnect(connection);
++    m_canvasConnections.clear();
++    if (m_canvas) m_canvas->disconnectCanvasObserver(this);
++    m_canvas = nullptr;
++}
+ 
+-    connect(m_canvas->viewManager()->mainWindow(), SIGNAL(themeChanged()), m_presetChooser, SLOT(slotThemeChanged()), Qt::UniqueConnection);
+-    m_presetChooser->slotThemeChanged();
++void PresetDockerDock::setCanvas(KoCanvasBase *canvas)
++{
++    clearCanvasConnections();
++    m_canvas = dynamic_cast<KisCanvas2*>(canvas);
++    setEnabled(m_canvas != nullptr);
++    if (!m_canvas || !m_canvas->viewManager() || !m_canvas->resourceManager()) {
++        updateQuickControls();
++        updateFavoriteControls();
++        return;
++    }
+ 
++    auto *view = m_canvas->viewManager();
++    const QPointer<KisPaintopBox> paintBox(view->paintOpBox());
++    // Use the original preset activation path, only for the current canvas.
++    const auto selectPreset = [this, paintBox](KoResourceSP resource) {
++        if (activeProvider() && paintBox && resource && resource->valid())
++            paintBox->resourceSelected(resource);
++    };
++    m_canvasConnections << connect(m_presetChooser, &KisPaintOpPresetsChooserPopup::resourceSelected,
++                                  this, selectPreset);
++    m_canvasConnections << connect(m_presetChooser, &KisPaintOpPresetsChooserPopup::resourceClicked,
++                                  this, selectPreset);
++    m_canvasConnections << connect(m_canvas->resourceManager(), &KoCanvasResourceProvider::canvasResourceChanged,
++                                  this, &PresetDockerDock::canvasResourceChanged);
++    m_canvasConnections << connect(view->mainWindow(), &KisMainWindow::themeChanged,
++                                  m_presetChooser, &KisPaintOpPresetsChooserPopup::slotThemeChanged);
++    m_canvasConnections << connect(view, &KisViewManager::viewChanged, this, [this] {
++        canvasResourceChanged(KoCanvasResource::CurrentPaintOpPreset);
++    });
++    m_canvasConnections << connect(view->nodeManager(), &KisNodeManager::sigNodeActivated,
++                                  this, &PresetDockerDock::updateQuickControls);
++    if (view->document()) {
++        m_canvasConnections << connect(view->document(), &KisDocument::sigReadWriteChanged,
++                                      this, &PresetDockerDock::updateQuickControls);
++        if (view->document()->image()) {
++            m_canvasConnections << connect(view->document()->image().data(), &KisImage::sigNodeChanged,
++                                          this, &PresetDockerDock::updateQuickControls);
++        }
++    }
++    for (const auto &id : {brushToolId, QStringLiteral("erase_action")}) {
++        if (auto *action = view->actionCollection()->action(id))
++            m_canvasConnections << connect(action, &QAction::changed, this, &PresetDockerDock::updateQuickControls);
++    }
++    m_presetChooser->slotThemeChanged();
+     canvasResourceChanged(KoCanvasResource::CurrentPaintOpPreset);
+ }
+ 
+-void PresetDockerDock::canvasResourceChanged(int key, const QVariant& /*v*/)
++void PresetDockerDock::unsetCanvas()
+ {
++    clearCanvasConnections();
++    setEnabled(false);
++    updateQuickControls();
++    updateFavoriteControls();
++}
++
++void PresetDockerDock::canvasResourceChanged(int key, const QVariant&)
++{
++    auto *provider = activeProvider();
+     if (key == KoCanvasResource::CurrentPaintOpPreset) {
+-        if (m_canvas && m_canvas->resourceManager()) {
+-            if (sender()) sender()->blockSignals(true);
+-            KisPaintOpPresetSP preset = m_canvas->resourceManager()->resource(KoCanvasResource::CurrentPaintOpPreset).value<KisPaintOpPresetSP>();
+-            if(preset)
+-                m_presetChooser->canvasResourceChanged(preset);
+-            if (sender()) sender()->blockSignals(false);
++        if (provider && provider->currentPreset()) {
++            m_presetChooser->canvasResourceChanged(provider->currentPreset());
+         }
++        updateFavoriteControls();
+     }
++    if (key == KoCanvasResource::CurrentPaintOpPreset || key == KoCanvasResource::Size
++        || key == KoCanvasResource::Opacity || key == KoCanvasResource::EraserMode)
++        updateQuickControls();
+ }
+-
+-
+-
+diff --git a/plugins/dockers/presetdocker/presetdocker_dock.h b/plugins/dockers/presetdocker/presetdocker_dock.h
+index a419ce0..8384c13 100644
+--- a/plugins/dockers/presetdocker/presetdocker_dock.h
++++ b/plugins/dockers/presetdocker/presetdocker_dock.h
+@@ -8,11 +8,18 @@
+ #define _PRESETDOCKER_DOCK_H_
+ 
+ #include <QPointer>
++#include <QList>
+ #include <QDockWidget>
+ #include <KoCanvasObserverBase.h>
+ #include <kis_canvas2.h>
+ 
+ class KisPaintOpPresetsChooserPopup;
++class KisDoubleSliderSpinBox;
++class KisCanvasResourceProvider;
++class KisTagModel;
++class KisTagResourceModel;
++class QToolButton;
++class QLabel;
+ 
+ class PresetDockerDock : public QDockWidget, public KoCanvasObserverBase {
+     Q_OBJECT
+@@ -20,12 +27,30 @@ public:
+     PresetDockerDock( );
+     QString observerName() override { return "PresetDockerDock"; }
+     void setCanvas(KoCanvasBase *canvas) override;
+-    void unsetCanvas() override { m_canvas = 0; setEnabled(false);}
++    void unsetCanvas() override;
+ public Q_SLOTS:
+     void canvasResourceChanged(int key = 0, const QVariant& v = QVariant());
+ private:
++    KisCanvasResourceProvider *activeProvider() const;
++    bool canUseBrush() const;
++    void usePaintMode(bool erase);
++    void updateQuickControls();
++    void updateFavoriteControls();
++    void toggleFavorite();
++    void clearCanvasConnections();
++    QList<QMetaObject::Connection> m_canvasConnections;
+     QPointer<KisCanvas2> m_canvas;
+     KisPaintOpPresetsChooserPopup* m_presetChooser;
++    KisDoubleSliderSpinBox *m_size;
++    KisDoubleSliderSpinBox *m_opacity;
++    QToolButton *m_brush;
++    QToolButton *m_eraser;
++    QToolButton *m_all;
++    QToolButton *m_favorites;
++    QToolButton *m_favoriteCurrent;
++    QLabel *m_currentName;
++    KisTagModel *m_tagModel;
++    KisTagResourceModel *m_tagResourceModel;
+ };
+ 
+ 
 diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 index dc9de85..b8a7498 100644
 --- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp

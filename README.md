@@ -14,7 +14,7 @@ outro editor nem tenta reproduzir sua aparência exata.
   a uma camada de adaptação C++/Qt que encaminha comandos para as ações
   nativas do Krita. Não há outro motor de desenho nem botões simulados.
   Os menus originais permanecem disponíveis.
-- 25 comandos Studio com nomes estáveis, respeito ao estado das ações
+- 26 comandos Studio com nomes estáveis, respeito ao estado das ações
   nativas e ao contexto de documento/camada. Inserir texto e editar texto
   existente são comandos distintos; ambos preservam o motor SVG do Krita.
 - Botões de editar e transformar texto no painel de camadas, menu contextual,
@@ -93,3 +93,9 @@ nativo acessível. Consulte [os critérios de teste](docs/WORKFLOWS.md).
 O painel de camadas identifica automaticamente objetos vetoriais de texto
 (T) ou texto com outras formas (T+), mantém miniaturas reais, oferece três
 tamanhos rápidos e acesso contextual à edição e às propriedades.
+
+
+O painel nativo de presets oferece **Brush Panel** na barra rápida: seleção
+por miniatura, filtro Todos/Favoritos e estrela para o preset atual,
+tamanho em pixels, opacidade e alternância explícita Pincel/Borracha.
+Os favoritos são as etiquetas do Krita e a borracha usa o modo nativo E.

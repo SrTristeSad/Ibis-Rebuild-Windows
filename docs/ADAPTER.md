@@ -11,7 +11,7 @@ Studio (XMLGUI, toolbar, futuros painéis)
     -> canvas, histórico, camadas e arquivos .kra originais
 ```
 
-`KisStudioActionAdapter` registra 25 comandos em cada janela, depois
+`KisStudioActionAdapter` registra 26 comandos em cada janela, depois
 do registro das ações nativas e antes de construir o XMLGUI.
 `KisStudioCommandBinding` é o ponto comum de encaminhamento: só executa
 se a ação nativa estiver disponível, habilitada e o contexto permitir.
@@ -60,7 +60,7 @@ e depois da mudança de ferramenta, evitando operar sobre outra camada.
 
 ## Verificação
 
-- Contrato estático: IDs únicos, destinos declarados upstream, onze ações
+- Contrato estático: IDs únicos, destinos declarados upstream, doze ações
   rápidas, XML e hash CMake coerentes, integração no build e menus originais.
 - Teste Qt isolado: disparo único, estado compartilhado entre dois aliases,
   disponibilidade, destruição da ação nativa e mudança de contexto antes
@@ -91,3 +91,23 @@ alterações estruturais mesmo sem pixels; o modelo reusa seu compressor de
 atualização e desconecta os sinais ao trocar de documento. As ações mantêm
 a validação individual do objeto e a faixa contextual não aparece para uma
 seleção sem texto. A edição traz o docker Text Properties à frente.
+
+
+### Seleção rápida de pincéis
+
+O comando studio_brush_panel encaminha para toggleViewAction do docker
+PresetDocker existente. O seletor mantém miniaturas, pesquisa e etiquetas.
+Os botões All/Favorites alteram a própria seleção da etiqueta; a estrela
+marca/desmarca o preset atual por ID no KisTagResourceModel, com a etiqueta
+nativa ★ My Favorites. Se a etiqueta estiver indisponível, os controles
+correspondentes ficam desabilitados; não há banco de favoritos paralelo.
+
+Os controles de tamanho e opacidade usam KisDoubleSliderSpinBox e
+KisCanvasResourceProvider (pixels e opacidade normalizada de 0 a 1).
+A seleção continua via KisPaintopBox::resourceSelected. Pincel e Borracha
+ativam a ferramenta nativa de pincel e acionam erase_action apenas se o
+modo precisar mudar. As preferências de tamanho/opacidade independentes
+da borracha permanecem sob controle do Krita. O painel observa a troca de
+preset, recursos do canvas, mudança de ferramenta e documento, e não
+edita uma camada bloqueada ou documento somente leitura. A sincronização
+bloqueia sinais dos controles para não reenviar as alterações.

@@ -131,3 +131,29 @@ continuam pendentes.
 As miniaturas existentes são reaproveitadas; não há geração de imagens
 substitutas nem reconhecimento de texto rasterizado. A validação visual e
 funcional do aplicativo compilado ainda deve ser feita no Windows.
+
+
+## Painel rápido de pincéis
+
+- Abrir Brush Panel na barra rápida, selecionar por miniatura e conferir
+  que o preset e o traço coincidem com o seletor original, inclusive
+  pesquisa, categorias e modo detalhado. Fechar/abrir o painel.
+- Marcar um preset pela estrela, entrar em Favorites, desmarcar, voltar
+  a All e confirmar a alteração também no sistema nativo de tags. Reiniciar
+  o editor e conferir persistência. Testar dois presets com mesmo nome e
+  recurso não salvo; se a etiqueta estiver indisponível, não criar outra.
+- Ajustar tamanho e opacidade nos dois painéis e com atalhos nativos;
+  verificar 0%, 50%, 100%, valores fracionários em pixels e troca de
+  presets. A opacidade segue o motor e a dinâmica do pincel.
+- Clicar Brush, desenhar, clicar Eraser, apagar, retornar a Brush.
+  Repetir cliques no mesmo modo, alternar pelo E e conferir indicadores.
+  Testar a preferência de tamanho/opacidade independentes da borracha.
+- Alternar janela, documento, camada bloqueada, camada vetorial e
+  documento somente leitura; testar fechamento da última obra.
+  Confirmar que não há mudanças em um documento inativo.
+- Testar pressão da mesa digitalizadora e undo/redo do traço, tema claro/
+  escuro, painel estreito, escala de DPI e presets de motores diferentes.
+
+A borracha rápida é o modo de composição nativo E do pincel atual, não um
+novo preset. A compilação e os testes interativos no Windows continuam
+necessários.
