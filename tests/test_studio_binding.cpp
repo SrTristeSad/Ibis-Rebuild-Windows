@@ -43,7 +43,28 @@ int main(int argc, char **argv)
     CHECK(calls == 2);
     CHECK(!a.action()->isEnabled());
     CHECK(a.action()->isChecked() == native->isChecked());
+    // Custom dispatch is used only after the shared guard succeeds and is
+    // responsible for invoking the native action once (or cancelling).
+    bool accept = false;
+    bool dispatchAllowed = true;
+    int dispatches = 0;
+    KisStudioCommandBinding custom(native, "Edit text", [&dispatchAllowed] { return dispatchAllowed; },
+        nullptr, [&](QAction *source) {
+            ++dispatches;
+            if (accept) source->trigger();
+        });
+    custom.action()->trigger();
+    CHECK(dispatches == 1 && calls == 2);
+    CHECK(custom.action()->isChecked() == native->isChecked());
+    accept = true;
+    custom.action()->trigger();
+    CHECK(dispatches == 2 && calls == 3);
+    CHECK(custom.action()->isChecked() == native->isChecked());
+    dispatchAllowed = false;
+    custom.action()->trigger();
+    CHECK(dispatches == 2 && calls == 3 && !custom.action()->isEnabled());
     delete native;
+    CHECK(!custom.action()->isEnabled());
     CHECK(!a.action()->isEnabled() && !b.action()->isEnabled());
     KisStudioCommandBinding missing(nullptr, "Unavailable", [] { return true; });
     CHECK(!missing.action()->isEnabled());

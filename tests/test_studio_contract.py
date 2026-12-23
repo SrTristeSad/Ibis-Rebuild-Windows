@@ -46,8 +46,24 @@ assert text is not None
 assert {"studio_text_insert", "studio_text_edit", "studio_vector_layer", "studio_select_shapes"} == names(text)
 assert bindings["studio_text_insert"] == bindings["studio_text_edit"] == "SvgTextTool"
 assert bindings["studio_vector_layer"] == "add_new_shape_layer"
-assert re.search(r'bind\("studio_text_edit"[^\n]+Context::EditableVectorLayer\);', adapter)
-assert 'node->inherits("KisShapeLayer") && node->isEditable(false)' in adapter
+assert re.search(r'bind\("studio_text_edit"[^\n]+Context::EditableTextLayer,', adapter)
+assert 'selected.size() != 1 || selected.first() != node || !node->isEditable(true)' in adapter
+assert 'dynamic_cast<KoSvgTextShape *>(shape)' in adapter
+assert 'text->isSelectable() && text->isVisible() && text->isShapeEditable()' in adapter
+assert 'QInputDialog::getItem' in adapter
+assert adapter.count('editableTextShapes().contains(target)') == 2
+assert 'm_view->activeNode() != targetLayer' in adapter
+assert 'canvas->shapeManager() != layer->shapeManager()' in adapter
+assert 'selection->select(target)' in adapter
+assert 'canvas->canvasWidget()->setFocus(Qt::OtherFocusReason)' in adapter
+assert 'createNode(' not in adapter and 'add_new_shape_layer' in adapter
+docker = (root / "plugins/dockers/layerdocker/LayerBox.cpp").read_text(encoding="utf-8")
+ui = ET.parse(root / "plugins/dockers/layerdocker/WdgLayerBox.ui")
+assert ui.find(".//widget[@name='bnStudioEditText']") is not None
+assert 'bnStudioEditText->setDefaultAction(editText)' in docker
+assert docker.count('bnStudioEditText->setDefaultAction(nullptr)') == 2
+assert 'm_filteringModel->nodeFromIndex(index) == activeNode' in docker
+assert 'menu.addAction(editText)' in docker
 main = (root / "libs/ui/KisMainWindow.cpp").read_text(encoding="utf-8")
 assert main.index("new KisStudioActionAdapter(") < main.index("guiFactory()->addClient(this)")
 assert main.index("notifyMainWindowIsBeingCreated(this)") < main.index("new KisStudioActionAdapter(")
@@ -56,4 +72,4 @@ cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
 assert "set(KRITA5_XMLGUI_VERSION 546)" in cmake
-print("OK: 24 bindings, 9 quick controls, native targets and original menus preserved.")
+print("OK: 24 bindings, 9 quick controls, native targets, layer text button and original menus preserved.")

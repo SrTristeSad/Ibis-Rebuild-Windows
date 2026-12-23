@@ -146,22 +146,31 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000..0af038d
+index 0000000..893e11f
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,238 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
 +#include "KisStudioCommandBinding.h"
 +
 +#include <QDebug>
++#include <QInputDialog>
++#include <QStringList>
++#include <QWidget>
++#include <KoShapeManager.h>
++#include <KoSelection.h>
++#include <KoSvgTextShape.h>
++#include <KoToolManager.h>
 +#include <kactioncollection.h>
 +#include <klocalizedstring.h>
 +
 +#include "KisDocument.h"
 +#include "KisViewManager.h"
 +#include "kis_image.h"
++#include "canvas/kis_canvas2.h"
++#include "kis_shape_layer.h"
 +#include "kis_node.h"
 +#include "kis_node_manager.h"
 +
@@ -197,14 +206,16 @@ index 0000000..0af038d
 +    // Text insertion delegates placement and automatic vector-layer creation
 +    // to SvgTextTool. Editing intentionally never issues a layer-add command.
 +    bind("studio_text_insert", "SvgTextTool", i18n("Text"), write);
-+    bind("studio_text_edit", "SvgTextTool", i18n("Edit Existing Text"), Context::EditableVectorLayer);
++    bind("studio_text_edit", "SvgTextTool", i18n("Edit Existing Text"), Context::EditableTextLayer,
++         [this](QAction *nativeAction) { editText(nativeAction); });
 +    bind("studio_vector_layer", "add_new_shape_layer", i18n("New Vector Layer"), write);
 +    bind("studio_select_shapes", "InteractionTool", i18n("Select Shapes"), document);
 +    bind("studio_filters", "filter_gallery", i18n("Filters"), write);
 +    bind("studio_export", "file_export_file", i18n("Export"), document);
 +
 +    connect(view, &KisViewManager::viewChanged, this, &KisStudioActionAdapter::observeDocument);
-+    connect(view->nodeManager(), &KisNodeManager::sigNodeActivated, this, &KisStudioActionAdapter::refresh);
++    connect(view->nodeManager(), &KisNodeManager::sigNodeActivated, this, &KisStudioActionAdapter::observeActiveLayer);
++    connect(view->nodeManager(), &KisNodeManager::sigUiNeedChangeSelectedNodes, this, &KisStudioActionAdapter::refresh);
 +    observeDocument();
 +}
 +
@@ -223,12 +234,11 @@ index 0000000..0af038d
 +    if (context == Context::WritableDocument) {
 +        return true;
 +    }
-+    const KisNodeSP node = m_view->activeNode();
-+    return node && node->inherits("KisShapeLayer") && node->isEditable(false);
++    return !editableTextShapes().isEmpty();
 +}
 +
 +void KisStudioActionAdapter::bind(const char *id, const char *nativeId,
-+                                  const QString &label, Context context)
++                                  const QString &label, Context context, std::function<void(QAction *)> dispatch)
 +{
 +    QAction *source = m_collection->action(QString::fromLatin1(nativeId));
 +    if (!source) {
@@ -236,7 +246,7 @@ index 0000000..0af038d
 +    }
 +    auto *binding = new KisStudioCommandBinding(source, label, [this, context] {
 +        return allows(context);
-+    }, this);
++    }, this, std::move(dispatch));
 +    m_collection->addAction(QString::fromLatin1(id), binding->action());
 +    m_bindings.append(binding);
 +}
@@ -254,7 +264,122 @@ index 0000000..0af038d
 +                                             this, &KisStudioActionAdapter::refresh);
 +        }
 +    }
++    observeActiveLayer();
++}
++
++void KisStudioActionAdapter::observeActiveLayer()
++{
++    disconnect(m_shapeChangeConnection);
++    disconnect(m_shapeSelectionConnection);
++    if (m_view && m_view->document()) {
++        const KisNodeSP node = m_view->activeNode();
++        auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
++        if (layer) {
++            KoShapeManager *manager = layer->shapeManager();
++            m_shapeChangeConnection = connect(manager, &KoShapeManager::contentChanged,
++                                              this, &KisStudioActionAdapter::refresh);
++            m_shapeSelectionConnection = connect(manager, &KoShapeManager::selectionChanged,
++                                                 this, &KisStudioActionAdapter::refresh);
++        }
++    }
 +    refresh();
++}
++
++QList<KoSvgTextShape *> KisStudioActionAdapter::editableTextShapes() const
++{
++    QList<KoSvgTextShape *> result;
++    if (!m_view || !m_view->document() || !m_view->document()->isReadWrite()) {
++        return result;
++    }
++    const KisNodeSP node = m_view->activeNode();
++    const KisNodeList selected = m_view->nodeManager()->selectedNodes();
++    auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
++    if (!layer || selected.size() != 1 || selected.first() != node || !node->isEditable(true)) {
++        return result;
++    }
++
++    // Only direct children: KoSelection promotes a nested text shape to its
++    // outer group. Never select a different object or a neighboring layer.
++    for (KoShape *shape : layer->shapes()) {
++        auto *text = dynamic_cast<KoSvgTextShape *>(shape);
++        if (text && text->isSelectable() && text->isVisible() && text->isShapeEditable()) {
++            result.append(text);
++        }
++    }
++    return result;
++}
++
++void KisStudioActionAdapter::editText(QAction *nativeAction)
++{
++    if (!allows(Context::EditableTextLayer) || !nativeAction || !nativeAction->isEnabled()) {
++        return;
++    }
++    const KisNodeSP targetLayer = m_view->activeNode();
++    const QPointer<KisDocument> document(m_view->document());
++    const QPointer<QAction> native(nativeAction);
++    const QPointer<KisStudioActionAdapter> self(this);
++    const QList<KoSvgTextShape *> candidates = editableTextShapes();
++    if (candidates.isEmpty()) {
++        return;
++    }
++
++    KoSvgTextShape *target = candidates.first();
++    if (candidates.size() > 1) {
++        QStringList labels;
++        for (int i = 0; i < candidates.size(); ++i) {
++            QString preview = candidates.at(i)->plainText().simplified();
++            if (preview.isEmpty()) {
++                preview = i18n("Empty text");
++            }
++            if (preview.size() > 64) {
++                preview = preview.left(64) + QStringLiteral("…");
++            }
++            labels << i18n("%1. %2", i + 1, preview);
++        }
++        bool accepted = false;
++        const QString choice = QInputDialog::getItem(m_view->mainWindowAsQWidget(),
++            i18n("Edit Existing Text"), i18n("Select the text to edit:"), labels, 0, false, &accepted);
++        const int chosen = labels.indexOf(choice);
++        if (!self || !accepted || chosen < 0) {
++            return;
++        }
++        target = candidates.at(chosen);
++    }
++
++    // Modal choice may have processed document or layer changes. Revalidate
++    // pointer membership without dereferencing a potentially deleted shape.
++    if (!self || !document || !native || !native->isEnabled() || !m_view
++        || m_view->document() != document.data() || m_view->activeNode() != targetLayer
++        || !editableTextShapes().contains(target)) {
++        return;
++    }
++
++    native->trigger();
++    if (!self || !m_view || !document || m_view->document() != document.data()
++        || m_view->activeNode() != targetLayer || !editableTextShapes().contains(target)
++        || KoToolManager::instance()->activeToolId() != QStringLiteral("SvgTextTool")) {
++        return;
++    }
++    KisCanvas2 *canvas = m_view->canvasBase();
++    auto *layer = dynamic_cast<KisShapeLayer *>(targetLayer.data());
++    if (!canvas || !layer) {
++        return;
++    }
++    canvas->setCurrentShapeManagerOwnerShape(nullptr);
++    if (canvas->shapeManager() != layer->shapeManager()) {
++        return;
++    }
++
++    KoSelection *selection = canvas->shapeManager()->selection();
++    if (selection->selectedShapes() != QList<KoShape *>{target}) {
++        selection->deselectAll();
++        selection->select(target);
++    }
++    // SvgTextTool observes the selected shape and enters native text mode.
++    // No new layer, direct pixel edits, or custom undo commands are needed.
++    if (canvas->canvasWidget()) {
++        canvas->canvasWidget()->setFocus(Qt::OtherFocusReason);
++    }
 +}
 +
 +void KisStudioActionAdapter::refresh()
@@ -265,10 +390,10 @@ index 0000000..0af038d
 +}
 diff --git a/libs/ui/KisStudioActionAdapter.h b/libs/ui/KisStudioActionAdapter.h
 new file mode 100644
-index 0000000..5fc091e
+index 0000000..74771bb
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,44 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +#ifndef KIS_STUDIO_ACTION_ADAPTER_H
 +#define KIS_STUDIO_ACTION_ADAPTER_H
@@ -276,7 +401,10 @@ index 0000000..5fc091e
 +#include <QList>
 +#include <QObject>
 +#include <QPointer>
++#include <functional>
 +
++class QAction;
++class KoSvgTextShape;
 +class KisKActionCollection;
 +class KisStudioCommandBinding;
 +class KisViewManager;
@@ -289,10 +417,14 @@ index 0000000..5fc091e
 +                           QObject *parent);
 +
 +private:
-+    enum class Context { Document, WritableDocument, EditableVectorLayer };
++    enum class Context { Document, WritableDocument, EditableTextLayer };
 +
 +    bool allows(Context context) const;
-+    void bind(const char *id, const char *nativeId, const QString &label, Context context);
++    void bind(const char *id, const char *nativeId, const QString &label, Context context,
++              std::function<void(QAction *)> dispatch = {});
++    QList<KoSvgTextShape *> editableTextShapes() const;
++    void editText(QAction *nativeAction);
++    void observeActiveLayer();
 +    void observeDocument();
 +    void refresh();
 +
@@ -301,15 +433,17 @@ index 0000000..5fc091e
 +    QList<KisStudioCommandBinding *> m_bindings;
 +    QMetaObject::Connection m_readWriteConnection;
 +    QMetaObject::Connection m_nodeChangeConnection;
++    QMetaObject::Connection m_shapeChangeConnection;
++    QMetaObject::Connection m_shapeSelectionConnection;
 +};
 +
 +#endif
 diff --git a/libs/ui/KisStudioCommandBinding.h b/libs/ui/KisStudioCommandBinding.h
 new file mode 100644
-index 0000000..4721629
+index 0000000..4c41d2e
 --- /dev/null
 +++ b/libs/ui/KisStudioCommandBinding.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,90 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +#ifndef KIS_STUDIO_COMMAND_BINDING_H
 +#define KIS_STUDIO_COMMAND_BINDING_H
@@ -327,12 +461,15 @@ index 0000000..4721629
 +{
 +public:
 +    using Guard = std::function<bool()>;
++    using Dispatch = std::function<void(QAction *)>;
 +
-+    KisStudioCommandBinding(QAction *source, const QString &label, Guard guard, QObject *parent = nullptr)
++    KisStudioCommandBinding(QAction *source, const QString &label, Guard guard, QObject *parent = nullptr,
++                            Dispatch dispatch = {})
 +        : QObject(parent)
 +        , m_source(source)
 +        , m_proxy(new QAction(label, this))
 +        , m_guard(std::move(guard))
++        , m_dispatch(std::move(dispatch))
 +    {
 +        m_proxy->setIconText(label);
 +        if (source) {
@@ -346,7 +483,14 @@ index 0000000..4721629
 +            // Revalidate even if the context changed between rendering and click.
 +            QPointer<KisStudioCommandBinding> self(this);
 +            if (canInvoke()) {
-+                m_source->trigger();
++                // Keep the dispatcher alive if a native modal operation closes
++                // the owning window. The default path is unchanged.
++                const Dispatch dispatch = m_dispatch;
++                if (dispatch) {
++                    dispatch(m_source.data());
++                } else {
++                    m_source->trigger();
++                }
 +            }
 +            if (self) {
 +                self->refresh();
@@ -367,7 +511,10 @@ index 0000000..4721629
 +        m_proxy->setChecked(m_source && m_source->isChecked());
 +        if (m_source) {
 +            m_proxy->setIcon(m_source->icon());
-+            m_proxy->setToolTip(m_source->toolTip());
++            const QString nativeTip = m_source->toolTip();
++            const QString label = m_proxy->text();
++            m_proxy->setToolTip(nativeTip.isEmpty() || nativeTip == label
++                ? label : label + QStringLiteral(" — ") + nativeTip);
 +            m_proxy->setStatusTip(m_source->statusTip());
 +        } else {
 +            m_proxy->setIcon(QIcon());
@@ -383,6 +530,111 @@ index 0000000..4721629
 +    QPointer<QAction> m_source;
 +    QPointer<QAction> m_proxy;
 +    Guard m_guard;
++    Dispatch m_dispatch;
 +};
 +
 +#endif
+diff --git a/plugins/dockers/layerdocker/LayerBox.cpp b/plugins/dockers/layerdocker/LayerBox.cpp
+index 0d4c566..d22785b 100644
+--- a/plugins/dockers/layerdocker/LayerBox.cpp
++++ b/plugins/dockers/layerdocker/LayerBox.cpp
+@@ -58,6 +58,7 @@
+ #include <KoProperties.h>
+ 
+ #include <kis_action.h>
++#include <kactioncollection.h>
+ #include "kis_action_manager.h"
+ #include "widgets/kis_cmb_composite.h"
+ #include "kis_slider_spin_box.h"
+@@ -568,6 +569,21 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+ 
+     m_canvas = dynamic_cast<KisCanvas2*>(canvas);
+ 
++    // Studio actions are registered after setViewManager(), so bind at
++    // canvas attachment time and never keep a previous canvas action.
++    if (QAction *oldAction = m_wdgLayerBox->bnStudioEditText->defaultAction()) {
++        m_wdgLayerBox->bnStudioEditText->setDefaultAction(nullptr);
++        m_wdgLayerBox->bnStudioEditText->removeAction(oldAction);
++    }
++    m_wdgLayerBox->bnStudioEditText->setEnabled(false);
++    if (m_canvas) {
++        QAction *editText = m_canvas->viewManager()->actionCollection()->action("studio_text_edit");
++        if (editText) {
++            m_wdgLayerBox->bnStudioEditText->setDefaultAction(editText);
++        }
++    }
++
++
+     if (m_canvas) {
+         m_image = m_canvas->image();
+         Q_EMIT imageChanged();
+@@ -640,6 +656,11 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+ void LayerBox::unsetCanvas()
+ {
+     setEnabled(false);
++    if (QAction *oldAction = m_wdgLayerBox->bnStudioEditText->defaultAction()) {
++        m_wdgLayerBox->bnStudioEditText->setDefaultAction(nullptr);
++        m_wdgLayerBox->bnStudioEditText->removeAction(oldAction);
++    }
++    m_wdgLayerBox->bnStudioEditText->setEnabled(false);
+     if (m_canvas) {
+         m_newLayerMenu->clear();
+     }
+@@ -1189,6 +1210,15 @@ void LayerBox::updateLayerOpMenu(const QModelIndex &index, QMenu &menu) {
+     if (index.isValid()) {
+         menu.addAction(m_propertiesAction);
+ 
++        // The clicked row must be the single active layer. Do not edit
++        // another layer just because it was previously active.
++        if (m_canvas && singleNode && activeNode && activeNode->inherits("KisShapeLayer")
++            && m_filteringModel->nodeFromIndex(index) == activeNode) {
++            if (QAction *editText = m_canvas->viewManager()->actionCollection()->action("studio_text_edit")) {
++                menu.addAction(editText);
++            }
++        }
++
+         KisLayerSP singleLayer = dynamic_cast<KisLayer*>(activeNode.data());
+ 
+         if (singleLayer) {
+diff --git a/plugins/dockers/layerdocker/WdgLayerBox.ui b/plugins/dockers/layerdocker/WdgLayerBox.ui
+index 3e1d256..3da0f0b 100644
+--- a/plugins/dockers/layerdocker/WdgLayerBox.ui
++++ b/plugins/dockers/layerdocker/WdgLayerBox.ui
+@@ -304,6 +304,37 @@
+        </property>
+       </widget>
+      </item>
++     <item>
++      <widget class="QToolButton" name="bnStudioEditText">
++       <property name="enabled">
++        <bool>false</bool>
++       </property>
++       <property name="minimumSize">
++        <size>
++         <width>28</width>
++         <height>28</height>
++        </size>
++       </property>
++       <property name="toolTip">
++        <string>Edit Existing Text</string>
++       </property>
++       <property name="text">
++        <string>Edit Text</string>
++       </property>
++       <property name="iconSize">
++        <size>
++         <width>22</width>
++         <height>22</height>
++        </size>
++       </property>
++       <property name="toolButtonStyle">
++        <enum>Qt::ToolButtonIconOnly</enum>
++       </property>
++       <property name="autoRaise">
++        <bool>true</bool>
++       </property>
++      </widget>
++     </item>
+      <item>
+       <spacer name="spacer">
+        <property name="orientation">

@@ -30,15 +30,26 @@ sem tentar reproduzi-los por uma QAction simples.
 
 - **Text**: ativa SvgTextTool. O clique no canvas usa a lógica nativa de
   inserção, inclusive a criação de camada vetorial quando necessária.
-- **Edit Existing Text**: disponível em camada vetorial editável de
-  documento gravável. Ativa a mesma ferramenta nativa; o usuário clica no
-  objeto textual desejado. Não cria automaticamente uma segunda camada.
+- **Edit Existing Text**: disponível para uma única camada vetorial selecionada e editável de
+  documento gravável que contenha texto editável. O painel de camadas
+  oferece um botão com a mesma ação e uma opção no menu contextual.
+  Quando há um objeto textual, ele é selecionado diretamente; quando há
+  vários, uma lista com prévias permite escolher ou cancelar. A operação
+  ativa SvgTextTool, seleciona o objeto e devolve o foco ao canvas.
+  Não adiciona uma camada nem rasteriza o texto.
 - **New Vector Layer**: solicita a criação de camada vetorial pelo comando
   original, que administra a operação e o histórico.
 
-Uma camada vetorial ainda pode conter formas que não sejam texto;
-o adaptador não promete que toda camada vetorial contenha um objeto textual.
-A seleção direta de um objeto pelo painel de camadas será uma etapa separada.
+Uma camada vetorial pode conter formas que não sejam texto. A ação
+desabilita quando não há texto diretamente selecionável, quando há várias
+camadas selecionadas ou quando o contexto é somente leitura, invisível ou
+bloqueado. Textos dentro de grupos de formas aninhados ainda exigem a
+navegação vetorial nativa; o Krita promove a seleção dos filhos de grupos
+para o grupo, portanto o adaptador não tenta forçar essa seleção.
+
+A lista de escolha pode processar eventos da interface: a camada,
+o documento e a pertinência do objeto escolhido são revalidados antes
+e depois da mudança de ferramenta, evitando operar sobre outra camada.
 
 ## Verificação
 
@@ -46,6 +57,6 @@ A seleção direta de um objeto pelo painel de camadas será uma etapa separada.
   rápidas, XML e hash CMake coerentes, integração no build e menus originais.
 - Teste Qt isolado: disparo único, estado compartilhado entre dois aliases,
   disponibilidade, destruição da ação nativa e mudança de contexto antes
-  de clicar.
+  de clicar, despacho personalizado e cancelamento sem disparar a ação nativa.
 - O build integral no Windows e a homologação da aplicação gráfica são
   necessários para afirmar funcionamento completo no editor.

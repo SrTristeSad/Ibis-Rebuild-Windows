@@ -17,6 +17,9 @@ outro editor nem tenta reproduzir sua aparência exata.
 - 24 comandos Studio com nomes estáveis, respeito ao estado das ações
   nativas e ao contexto de documento/camada. Inserir texto e editar texto
   existente são comandos distintos; ambos preservam o motor SVG do Krita.
+- Botão de edição de texto no painel de camadas e no menu contextual.
+  Seleciona automaticamente um objeto textual editável ou oferece uma lista
+  de escolha quando há vários objetos na mesma camada.
 - CI valida o patch e compila um pacote de desenvolvimento para MSYS2 CLANG64
   (Qt6). Não é ainda um instalador portátil ou uma versão final.
 - Os fluxos completos de texto, pressão, camadas e filtros ainda precisam de

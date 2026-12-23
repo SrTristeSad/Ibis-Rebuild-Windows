@@ -27,9 +27,10 @@ motor de traço, composição ou arquivo deve ser introduzida para esse fim.
 3. Selecionar por laço e varinha, transformar e desfazer. Confirmar que a
    ação não altera camadas não selecionadas.
 4. **Texto**: abrir uma obra, criar um texto pela ferramenta de texto ou
-   criar uma camada vetorial e inserir texto. Selecionar a camada vetorial novamente, usar Studio > Editable text >
-   Edit Existing Text e clicar no objeto textual para editar conteúdo, fonte e
-   alinhamento pela ferramenta nativa; salvar .kra, fechar,
+   criar uma camada vetorial e inserir texto. Selecionar a camada vetorial novamente e usar o botão de texto no
+   painel de camadas (também disponível no menu contextual ou Studio).
+   Com um objeto, deve entrar na edição direta; com vários, escolher a
+   prévia correta. Editar conteúdo, fonte e alinhamento pela ferramenta nativa; salvar .kra, fechar,
    reabrir e editar o mesmo conteúdo. Conferir desfazer/refazer. Não rasterizar.
 5. Criar uma camada, duplicá-la, bloquear alfa, agrupá-la e testar recorte.
    A herança alfa do Krita é própria de sua arquitetura de grupos.
@@ -38,6 +39,19 @@ motor de traço, composição ou arquivo deve ser introduzida para esse fim.
 7. Testar menu Studio, atalhos e barra com janela pequena, DPI elevado e
    tema claro/escuro.
 
-O adaptador já oferece comandos de inserção/reedição no menu Studio.
-A próxima etapa é expor esse fluxo no próprio painel de camadas e testar
-a persistência e edição dos objetos no Windows.
+## Cenários adicionais do painel de camadas
+
+- Camada de pintura, camada vetorial sem texto e vários nós selecionados:
+  botão desabilitado; nenhum texto novo deve ser criado.
+- Camada com texto bloqueada, oculta ou pertencente a documento somente
+  leitura: botão desabilitado.
+- Camada com dois textos: escolher o segundo, editar e verificar que o
+  primeiro permanece inalterado. Cancelar a escolha não deve mudar a obra.
+- Alternar entre duas obras e verificar se o botão acompanha a nova camada.
+- Desfazer a exclusão de um objeto de texto, selecionar sua camada e editar
+  novamente. Testar texto aninhado separadamente pelo fluxo nativo.
+- Clicar com botão direito em uma camada que não é a única ativa: o menu
+  jamais deve editar a camada ativa anterior.
+
+Os cenários acima ainda precisam ser homologados em uma aplicação
+compilada, com arquivos .kra reais.
