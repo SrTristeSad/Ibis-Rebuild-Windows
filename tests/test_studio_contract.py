@@ -36,8 +36,8 @@ bindings = dict(pairs)
 assert len(pairs) == len(bindings) == 25
 assert set(bindings.values()) <= registered, "native action not declared upstream"
 assert not (set(bindings) & registered), "Studio ID collides with a native ID"
-assert names(studio) | names(quick) == set(bindings) | {"paintop_options", "studio_brush_panel"}
-expected = {"studio_brush", "studio_eraser", "studio_brush_panel", "studio_fill", "studio_sampler",
+assert names(studio) | names(quick) == set(bindings) | {"paintop_options", "studio_brush_panel", "studio_color_panel"}
+expected = {"studio_brush", "studio_eraser", "studio_brush_panel", "studio_color_panel", "studio_fill", "studio_sampler",
             "studio_text_insert", "studio_text_edit", "studio_text_transform", "studio_lasso", "studio_transform",
             "studio_layer_new", "studio_filters"}
 assert names(quick) == expected, "quick toolbar changed unexpectedly"
@@ -71,8 +71,8 @@ assert "KisStudioActionAdapter.cpp" in (root / "libs/ui/CMakeLists.txt").read_te
 cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
-assert "set(KRITA5_XMLGUI_VERSION 548)" in cmake
-print("OK: 26 bindings, 12 quick controls, native targets, layer text button and original menus preserved.")
+assert "set(KRITA5_XMLGUI_VERSION 549)" in cmake
+print("OK: 27 bindings, 13 quick controls, native targets, layer text button and original menus preserved.")
 
 text_root = root / "plugins/dockers/textproperties"
 qml = (text_root / "qml/TextProperties.qml").read_text(encoding="utf-8")
@@ -212,3 +212,57 @@ assert "m_canvasConnections.clear()" in brush
 assert "PresetDockerDock::unsetCanvas()" in brush
 assert "KoCanvasResource::EraserMode" in brush
 print("OK: native preset selection, shared favorites, guarded brush/eraser mode and synchronized size/opacity (static checks).")
+
+# Native color selector, color-history popup, and palette resource.
+color_root = root / "plugins/dockers/advancedcolorselector"
+color_widget = (color_root / "kis_color_selector_ng_docker_widget.cpp").read_text(encoding="utf-8")
+history = (color_root / "kis_color_history.cpp").read_text(encoding="utf-8")
+history_header = (color_root / "kis_color_history.h").read_text(encoding="utf-8")
+palette_root = root / "plugins/dockers/palettedocker"
+palette = (palette_root / "palettedocker_dock.cpp").read_text(encoding="utf-8")
+palette_header = (palette_root / "palettedocker_dock.h").read_text(encoding="utf-8")
+assert "studio_color_panel" not in registered
+assert 'dockWidget(QStringLiteral("ColorSelectorNg"))' in adapter
+assert "colorPanelAction = panel->toggleViewAction()" in adapter
+assert 'return QString("ColorSelectorNg")' in (color_root / "colorselectorng.cpp").read_text()
+assert 'QString( "PaletteDocker" )' in (palette_root / "palettedocker.cpp").read_text()
+assert "new KisColorSelectorContainer(this)" in color_widget
+assert "new KisColorHistory(this)" in color_widget
+assert "new KisCommonColors(this)" in color_widget
+assert 'SIGNAL(triggered()), m_colorHistoryWidget, SLOT(showPopup())' in color_widget
+assert "if (hasActiveCanvas()) m_colorHistoryAction->trigger();" in color_widget
+assert 'action("studio_sampler")' in color_widget and 'action("studio_fill")' in color_widget
+assert "m_quickPicker->setDefaultAction(picker)" in color_widget
+assert "m_quickFill->setDefaultAction(fill)" in color_widget
+assert bindings["studio_sampler"] == "KritaSelected/KisToolColorSampler"
+assert bindings["studio_fill"] == "KritaFill/KisToolFill"
+assert "m_canvas->viewManager()->canvasBase() == m_canvas.data()" in color_widget
+assert "disconnect(m_quickViewConnection)" in color_widget
+assert "m_resourceProvider->disconnect(this)" in history
+assert "QPointer<KisCanvasResourceProvider> m_resourceProvider" in history_header
+assert "sigFGColorUsed(KoColor)" in history
+assert "m_document->colorHistory()" in history
+assert "m_resourceProvider->colorHistory()" in history
+assert 'QMetaObject::invokeMethod(palette, "showStudioFavorites"' in color_widget
+assert "void showStudioFavorites(bool addCurrent);" in palette_header
+assert "const KoColor color = m_resourceProvider->fgColor()" in palette
+assert "candidate->filename().startsWith(storedKey)" in palette
+assert 'config.writeEntry("favoritePaletteId", palette->resourceId())' in palette
+assert 'config.writeEntry("favoritePaletteKey", key)' in palette
+assert "resources.resourceForId(storedId).dynamicCast<KoColorSet>()" in palette
+assert "resources.addResourceDeduplicateFileName(palette, QString())" in palette
+assert "palette->setPaletteType(KoColorSet::KPL)" in palette
+assert "m_paletteChooser->setCurrentItem(palette)" in palette
+assert "m_model->colorSet() != palette" in palette
+assert "palette->isLocked()" in palette
+assert "entry.swatch.color() == color" in palette
+assert "swatch.setColor(color)" in palette
+assert "m_model->addSwatch(swatch, KoColorSet::GLOBAL_GROUP_NAME)" in palette
+assert "m_paletteEditor->saveNewPaletteVersion()" in palette
+assert "m_resourceProvider->setFGColor(entry.color())" in palette
+assert "sameCanvas()" in palette and "m_view->document() == document.data()" in palette
+native_palette = (root / "libs/widgets/KisPaletteModel.cpp").read_text()
+native_editor = (root / "libs/ui/KisPaletteEditor.cpp").read_text()
+assert "m_colorSet->addSwatch(entry, groupName)" in native_palette
+assert "updateResourceWithUserInput" in native_editor
+print("OK: native color selector, history, sampler/fill, and persistent native favorites palette (static checks).")

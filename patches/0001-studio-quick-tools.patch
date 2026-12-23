@@ -1,5 +1,5 @@
 diff --git a/krita/CMakeLists.txt b/krita/CMakeLists.txt
-index e47ec92..16d8cd5 100644
+index e47ec92..5b5985c 100644
 --- a/krita/CMakeLists.txt
 +++ b/krita/CMakeLists.txt
 @@ -126,17 +126,12 @@ endif()
@@ -14,20 +14,20 @@ index e47ec92..16d8cd5 100644
 -    set(KRITA5_XMLGUI_VERSION 543)
 -endif()
 +# The new Studio menu and Quick drawing toolbar apply to all platforms.
-+set(KRITA5_XMLGUI_VERSION 548)
++set(KRITA5_XMLGUI_VERSION 549)
  
  # After updating the version number properly, put the new hash that the CMake
  # error lists as the "actual hash" here.
 -set(krita5_xmlgui_hash_expected "b74fdc4f3bafac700be2db906a424542")
-+set(krita5_xmlgui_hash_expected "90199b042aec018a5f5938350b024eae")
++set(krita5_xmlgui_hash_expected "a4f703f2c3eb60f4b88236dd3301522a")
  
  # You can stop reading now, the stuff that follows doesn't need to be modified.
  # ==============================================================================
 diff --git a/krita/krita5.xmlgui b/krita/krita5.xmlgui
-index a1cd0da..44e87f4 100644
+index a1cd0da..f188163 100644
 --- a/krita/krita5.xmlgui
 +++ b/krita/krita5.xmlgui
-@@ -377,6 +377,50 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -377,6 +377,51 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
        <Action name="QMic"/>
        <Action name="QMicAgain"/>
      </Menu>
@@ -38,6 +38,7 @@ index a1cd0da..44e87f4 100644
 +        <Action name="studio_brush"/>
 +        <Action name="studio_eraser"/>
 +        <Action name="studio_brush_panel"/>
++        <Action name="studio_color_panel"/>
 +        <Action name="studio_fill"/>
 +        <Action name="studio_sampler"/>
 +        <Action name="studio_gradient"/>
@@ -78,7 +79,7 @@ index a1cd0da..44e87f4 100644
      <Menu name="tools">
        <text>&amp;Tools</text>
        <Menu name="scripts"><text>Scripts</text></Menu>
-@@ -459,6 +503,23 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -459,6 +504,24 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
      <Action name="select_layout"/>
      <Action name="workspaces"/>
    </ToolBar>
@@ -87,6 +88,7 @@ index a1cd0da..44e87f4 100644
 +    <Action name="studio_brush"/>
 +    <Action name="studio_eraser"/>
 +    <Action name="studio_brush_panel"/>
++    <Action name="studio_color_panel"/>
 +    <Action name="studio_fill"/>
 +    <Action name="studio_sampler"/>
 +    <Separator/>
@@ -222,10 +224,10 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000..1acab5b
+index 0000000..88787d3
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,320 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
@@ -278,6 +280,18 @@ index 0000000..1acab5b
 +        [this] { return allows(Context::Document); }, this);
 +    m_collection->addAction(QStringLiteral("studio_brush_panel"), brushPanelBinding->action());
 +    m_bindings.append(brushPanelBinding);
++    QAction *colorPanelAction = nullptr;
++    if (view->mainWindow()) {
++        if (auto *panel = view->mainWindow()->dockWidget(QStringLiteral("ColorSelectorNg"))) {
++            colorPanelAction = panel->toggleViewAction();
++            if (colorPanelAction->icon().isNull())
++                colorPanelAction->setIcon(KisIconUtils::loadIcon("palette-library"));
++        }
++    }
++    auto *colorPanelBinding = new KisStudioCommandBinding(colorPanelAction, i18n("Color Panel"),
++        [this] { return allows(Context::Document); }, this);
++    m_collection->addAction(QStringLiteral("studio_color_panel"), colorPanelBinding->action());
++    m_bindings.append(colorPanelBinding);
 +    bind("studio_fill", "KritaFill/KisToolFill", i18n("Fill"), write);
 +    bind("studio_sampler", "KritaSelected/KisToolColorSampler", i18n("Color Picker"), document);
 +    bind("studio_gradient", "KritaFill/KisToolGradient", i18n("Gradient"), write);
@@ -887,6 +901,252 @@ index 0b8afce..3880f18 100644
  public Q_SLOTS:
      void canvasResourceChanged(KisPaintOpPresetSP  preset);
      void slotThemeChanged();
+diff --git a/plugins/dockers/advancedcolorselector/kis_color_history.cpp b/plugins/dockers/advancedcolorselector/kis_color_history.cpp
+index df186d6..d6361cc 100644
+--- a/plugins/dockers/advancedcolorselector/kis_color_history.cpp
++++ b/plugins/dockers/advancedcolorselector/kis_color_history.cpp
+@@ -8,6 +8,7 @@
+ #include "kis_color_history.h"
+ #include "kis_canvas2.h"
+ #include "KisViewManager.h"
++#include "KisView.h"
+ #include "kis_canvas_resource_provider.h"
+ 
+ #include <KoCompositeOpRegistry.h>
+@@ -22,8 +23,8 @@ Q_GLOBAL_STATIC(KisColorHistoryNotifier, s_color_history_change_notifier);
+ 
+ KisColorHistory::KisColorHistory(QWidget *parent)
+     : KisColorPatches("lastUsedColors", parent)
+-    , m_document(0)
+-    , m_resourceProvider(0)
++    , m_document(nullptr)
++    , m_resourceProvider(nullptr)
+ {
+     m_clearButton = new QToolButton(this);
+     m_clearButton->setIcon(KisIconUtils::loadIcon("dialog-cancel-16"));
+@@ -41,15 +42,16 @@ KisColorHistory::KisColorHistory(QWidget *parent)
+ 
+ void KisColorHistory::unsetCanvas()
+ {
+-    m_resourceProvider = 0;
+-    m_document = 0;
++    if (m_resourceProvider) m_resourceProvider->disconnect(this);
++    m_resourceProvider = nullptr;
++    m_document = nullptr;
+ 
+     KisColorPatches::unsetCanvas();
+ }
+ 
+ void KisColorHistory::setCanvas(KisCanvas2 *canvas)
+ {
+-    if (!canvas) return;
++    if (!canvas || !canvas->imageView()) { unsetCanvas(); return; }
+ 
+     KisColorPatches::setCanvas(canvas);
+ 
+@@ -58,7 +60,7 @@ void KisColorHistory::setCanvas(KisCanvas2 *canvas)
+     }
+ 
+     m_resourceProvider = canvas->imageView()->resourceProvider();
+-    m_document = canvas->viewManager()->document();
++    m_document = canvas->imageView()->document();
+ 
+     setColors(colorHistory());
+ 
+diff --git a/plugins/dockers/advancedcolorselector/kis_color_history.h b/plugins/dockers/advancedcolorselector/kis_color_history.h
+index 36b11a8..26bfd16 100644
+--- a/plugins/dockers/advancedcolorselector/kis_color_history.h
++++ b/plugins/dockers/advancedcolorselector/kis_color_history.h
+@@ -8,6 +8,7 @@
+ #define KIS_COLOR_HISTORY_H
+ 
+ #include "kis_color_patches.h"
++#include <QPointer>
+ 
+ class QToolButton;
+ class KisCanvasResourceProvider;
+@@ -44,8 +45,8 @@ private:
+     bool m_history_per_document = false;
+ 
+     QToolButton* m_clearButton;
+-    KisDocument *m_document; // Color history is now stored in the document
+-    KisCanvasResourceProvider  *m_resourceProvider; // to disconnect...
++    QPointer<KisDocument> m_document; // Color history is now stored in the document
++    QPointer<KisCanvasResourceProvider> m_resourceProvider; // to disconnect...
+ };
+ 
+ // Singleton instance to update color history when there are multiple windows that must have it in sync.
+diff --git a/plugins/dockers/advancedcolorselector/kis_color_selector_ng_docker_widget.cpp b/plugins/dockers/advancedcolorselector/kis_color_selector_ng_docker_widget.cpp
+index 62020e1..85d0a34 100644
+--- a/plugins/dockers/advancedcolorselector/kis_color_selector_ng_docker_widget.cpp
++++ b/plugins/dockers/advancedcolorselector/kis_color_selector_ng_docker_widget.cpp
+@@ -10,6 +10,8 @@
+ #include <QVBoxLayout>
+ #include <QHBoxLayout>
+ #include <QToolButton>
++#include <QDockWidget>
++#include <klocalizedstring.h>
+ 
+ #include <kconfig.h>
+ #include <kconfiggroup.h>
+@@ -68,7 +70,36 @@ KisColorSelectorNgDockerWidget::KisColorSelectorNgDockerWidget(QWidget *parent)
+     m_fallbackSettingsButton->hide();
+ 
+     //layout
+-    m_widgetLayout = new QHBoxLayout(this);
++    auto *outerLayout = new QVBoxLayout(this);
++    outerLayout->setContentsMargins(0, 0, 0, 0);
++    outerLayout->setSpacing(3);
++
++    auto makeButton = [this](const QString &text) {
++        auto *button = new QToolButton(this);
++        button->setText(text);
++        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
++        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
++        return button;
++    };
++    auto *tools = new QHBoxLayout();
++    m_quickPicker = makeButton(i18n("Color Picker"));
++    m_quickFill = makeButton(i18n("Fill"));
++    tools->addWidget(m_quickPicker);
++    tools->addWidget(m_quickFill);
++    outerLayout->addLayout(tools);
++
++    auto *colors = new QHBoxLayout();
++    m_quickHistory = makeButton(i18n("History"));
++    m_quickFavorites = makeButton(i18n("Favorites"));
++    m_quickAddFavorite = makeButton(i18n("+ Favorite"));
++    m_quickAddFavorite->setToolTip(i18n("Save the current foreground color to the favorites palette"));
++    colors->addWidget(m_quickHistory);
++    colors->addWidget(m_quickFavorites);
++    colors->addWidget(m_quickAddFavorite);
++    outerLayout->addLayout(colors);
++
++    m_widgetLayout = new QHBoxLayout();
++    outerLayout->addLayout(m_widgetLayout, 1);
+     m_widgetLayout->setSpacing(0);
+     m_widgetLayout->setContentsMargins(0, 0, 0, 0);
+ 
+@@ -128,11 +159,26 @@ KisColorSelectorNgDockerWidget::KisColorSelectorNgDockerWidget(QWidget *parent)
+     connect(m_commonColorsAction, SIGNAL(triggered()), m_commonColorsWidget, SLOT(showPopup()), Qt::UniqueConnection);
+ 
+     connect(m_fallbackSettingsButton, SIGNAL(clicked()), this, SLOT(openSettings()));
++    connect(m_quickHistory, &QToolButton::clicked, this, [this] {
++        if (hasActiveCanvas()) m_colorHistoryAction->trigger();
++    });
++    connect(m_quickFavorites, &QToolButton::clicked, this, [this] { openFavorites(false); });
++    connect(m_quickAddFavorite, &QToolButton::clicked, this, [this] { openFavorites(true); });
++    updateQuickActions();
+ }
+ 
+ void KisColorSelectorNgDockerWidget::unsetCanvas()
+ {
++    disconnect(m_quickViewConnection);
++    if (m_canvas && m_canvas->viewManager()) {
++        auto *collection = m_canvas->viewManager()->actionCollection();
++        if (collection->action("show_color_history") == m_colorHistoryAction)
++            collection->takeAction(m_colorHistoryAction);
++        if (collection->action("show_common_colors") == m_commonColorsAction)
++            collection->takeAction(m_commonColorsAction);
++    }
+     m_canvas = 0;
++    updateQuickActions();
+     m_commonColorsWidget->unsetCanvas();
+     m_colorHistoryWidget->unsetCanvas();
+     m_colorSelectorContainer->unsetCanvas();
+@@ -140,11 +186,18 @@ void KisColorSelectorNgDockerWidget::unsetCanvas()
+ 
+ void KisColorSelectorNgDockerWidget::setCanvas(KisCanvas2 *canvas)
+ {
+-    if (m_canvas) {
++    disconnect(m_quickViewConnection);
++    if (!canvas) {
++        unsetCanvas();
++        return;
++    }
++    if (m_canvas && m_canvas->viewManager()) {
+         m_canvas->disconnect(this);
+         KisKActionCollection *ac = m_canvas->viewManager()->actionCollection();
+-        ac->takeAction(ac->action("show_color_history"));
+-        ac->takeAction(ac->action("show_common_colors"));
++        if (ac->action("show_color_history") == m_colorHistoryAction)
++            ac->takeAction(m_colorHistoryAction);
++        if (ac->action("show_common_colors") == m_commonColorsAction)
++            ac->takeAction(m_commonColorsAction);
+     }
+ 
+     m_canvas = canvas;
+@@ -160,8 +213,49 @@ void KisColorSelectorNgDockerWidget::setCanvas(KisCanvas2 *canvas)
+         actionCollection->addAction("show_common_colors", m_commonColorsAction);
+ 
+         connect(m_canvas->viewManager()->mainWindow(), SIGNAL(themeChanged()), m_colorSelectorContainer, SLOT(slotUpdateIcons()), Qt::UniqueConnection);
++        m_quickViewConnection = connect(canvas->viewManager(), &KisViewManager::viewChanged,
++                                        this, &KisColorSelectorNgDockerWidget::updateQuickActions);
+     }
++    updateQuickActions();
++}
++
++bool KisColorSelectorNgDockerWidget::hasActiveCanvas() const
++{
++    return m_canvas && m_canvas->viewManager()
++        && m_canvas->viewManager()->canvasBase() == m_canvas.data()
++        && m_canvas->viewManager()->document();
++}
++
++void KisColorSelectorNgDockerWidget::updateQuickActions()
++{
++    auto *view = hasActiveCanvas() ? m_canvas->viewManager() : nullptr;
++    // The adapter shares the actual sampler and fill actions, including their
++    // enabled/checked state; the native tools own the canvas interactions.
++    auto *picker = view ? view->actionCollection()->action("studio_sampler") : nullptr;
++    auto *fill = view ? view->actionCollection()->action("studio_fill") : nullptr;
++    m_quickPicker->setDefaultAction(picker);
++    m_quickFill->setDefaultAction(fill);
++    if (!picker) m_quickPicker->setText(i18n("Color Picker"));
++    if (!fill) m_quickFill->setText(i18n("Fill"));
++    m_quickPicker->setEnabled(picker && picker->isEnabled());
++    m_quickFill->setEnabled(fill && fill->isEnabled());
++    m_quickHistory->setEnabled(view != nullptr);
++    const bool paletteAvailable = view && view->mainWindow()
++        && view->mainWindow()->dockWidget(QStringLiteral("PaletteDocker"));
++    m_quickFavorites->setEnabled(paletteAvailable);
++    m_quickAddFavorite->setEnabled(paletteAvailable);
++}
+ 
++void KisColorSelectorNgDockerWidget::openFavorites(bool addCurrent)
++{
++    if (!hasActiveCanvas()) return;
++    auto *window = m_canvas->viewManager()->mainWindow();
++    if (!window) return;
++    // Dock plugins stay independent; invoke the public Qt slot of the
++    // native palette docker rather than duplicating its palette model.
++    if (auto *palette = window->dockWidget(QStringLiteral("PaletteDocker")))
++        QMetaObject::invokeMethod(palette, "showStudioFavorites", Qt::DirectConnection,
++                                  Q_ARG(bool, addCurrent));
+ }
+ 
+ void KisColorSelectorNgDockerWidget::openSettings()
+diff --git a/plugins/dockers/advancedcolorselector/kis_color_selector_ng_docker_widget.h b/plugins/dockers/advancedcolorselector/kis_color_selector_ng_docker_widget.h
+index f521758..d9b6b9f 100644
+--- a/plugins/dockers/advancedcolorselector/kis_color_selector_ng_docker_widget.h
++++ b/plugins/dockers/advancedcolorselector/kis_color_selector_ng_docker_widget.h
+@@ -40,6 +40,16 @@ protected Q_SLOTS:
+     void updateLayout();
+ 
+ private:
++    void updateQuickActions();
++    void openFavorites(bool addCurrent);
++    bool hasActiveCanvas() const;
++    QToolButton *m_quickPicker;
++    QToolButton *m_quickFill;
++    QToolButton *m_quickHistory;
++    QToolButton *m_quickFavorites;
++    QToolButton *m_quickAddFavorite;
++    QMetaObject::Connection m_quickViewConnection;
++
+     KisColorSelectorContainer* m_colorSelectorContainer;
+     KisColorHistory* m_colorHistoryWidget;
+     KisCommonColors* m_commonColorsWidget;
 diff --git a/plugins/dockers/layerdocker/LayerBox.cpp b/plugins/dockers/layerdocker/LayerBox.cpp
 index 0d4c566..7f790a8 100644
 --- a/plugins/dockers/layerdocker/LayerBox.cpp
@@ -1213,6 +1473,145 @@ index 3e1d256..d4ff2d2 100644
    <tabstop>bnDelete</tabstop>
   </tabstops>
   <resources/>
+diff --git a/plugins/dockers/palettedocker/palettedocker_dock.cpp b/plugins/dockers/palettedocker/palettedocker_dock.cpp
+index a2a433b..228152a 100644
+--- a/plugins/dockers/palettedocker/palettedocker_dock.cpp
++++ b/plugins/dockers/palettedocker/palettedocker_dock.cpp
+@@ -18,6 +18,11 @@
+ #include <QFormLayout>
+ #include <QLineEdit>
+ #include <QString>
++#include <QUuid>
++#include <QMessageBox>
++#include <KConfigGroup>
++#include <KSharedConfig>
++#include <KisResourceModel.h>
+ 
+ #include <kundo2stack.h>
+ #include <KisSqueezedComboBox.h>
+@@ -346,6 +351,106 @@ void PaletteDockerDock::slotSavePalette()
+ }
+ 
+ 
++void PaletteDockerDock::showStudioFavorites(bool addCurrent)
++{
++    if (!m_view || !m_view->document() || !m_view->canvasBase() || !m_resourceProvider
++        || m_resourceProvider != m_view->canvasResourceProvider()
++        || m_resourceProvider->resourceManager() != m_view->canvasBase()->resourceManager()) return;
++
++    const QPointer<PaletteDockerDock> self(this);
++    const QPointer<KisCanvas2> canvas(m_view->canvasBase());
++    const QPointer<KisDocument> document(m_view->document());
++    const KoColor color = m_resourceProvider->fgColor();
++    auto sameCanvas = [&] {
++        return self && canvas && document && m_view && m_view->canvasBase() == canvas.data()
++            && m_view->document() == document.data() && m_resourceProvider
++            && m_resourceProvider == m_view->canvasResourceProvider()
++            && m_resourceProvider->resourceManager() == canvas->resourceManager();
++    };
++
++    KConfigGroup config(KSharedConfig::openConfig(), "studioColorSelector");
++    const int storedId = config.readEntry("favoritePaletteId", -1);
++    const QString storedKey = config.readEntry("favoritePaletteKey", QString());
++    KisResourceModel resources(ResourceType::Palettes);
++    KoColorSetSP palette;
++    // The unique filename prefix protects against resource-ID reuse and is
++    // stable across native versioned saves. Only active resources are used.
++    auto matchesKey = [&storedKey](const KoColorSetSP &candidate) {
++        return candidate && candidate->valid() && !storedKey.isEmpty()
++            && candidate->filename().startsWith(storedKey);
++    };
++    if (storedId >= 0) palette = resources.resourceForId(storedId).dynamicCast<KoColorSet>();
++    if (!matchesKey(palette)) {
++        palette.clear();
++        if (!storedKey.isEmpty()) {
++            for (int row = 0; row < resources.rowCount(); ++row) {
++                const auto candidate = resources.resourceForIndex(resources.index(row, 0)).dynamicCast<KoColorSet>();
++                if (matchesKey(candidate)) {
++                    palette = candidate;
++                    break;
++                }
++            }
++        }
++    }
++    if (!palette) {
++        if (!storedKey.isEmpty()) {
++            const auto choice = QMessageBox::question(this, i18n("Favorites palette missing"),
++                i18n("The previous favorites palette is unavailable. Create a new empty favorites palette?"),
++                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
++            if (!sameCanvas() || choice != QMessageBox::Yes) return;
++        }
++        const QString key = QStringLiteral("studio-favorites-")
++            + QUuid::createUuid().toString(QUuid::WithoutBraces);
++        palette.reset(new KoColorSet());
++        palette->setPaletteType(KoColorSet::KPL);
++        palette->setName(i18n("Studio Favorites"));
++        palette->setFilename(key + palette->defaultFileExtension());
++        palette->setValid(true);
++        // The default native resource storage is global, not the current
++        // document. Deduplication prevents overwriting any other palette.
++        if (!resources.addResourceDeduplicateFileName(palette, QString()) || palette->resourceId() < 0) {
++            QMessageBox::warning(this, i18n("Favorites"), i18n("Could not create the favorites palette."));
++            return;
++        }
++        config.writeEntry("favoritePaletteKey", key);
++    }
++    config.writeEntry("favoritePaletteId", palette->resourceId());
++    config.sync();
++    if (!sameCanvas()) return;
++
++    show();
++    raise();
++    m_paletteChooser->setCurrentItem(palette);
++    if (!sameCanvas()) return;
++    if (m_currentColorSet != palette) slotSetColorSet(palette);
++    if (!sameCanvas() || m_currentColorSet != palette || m_model->colorSet() != palette) return;
++    if (!addCurrent) return;
++    if (palette->isLocked()) {
++        QMessageBox::information(this, i18n("Favorites"), i18n("Unlock the favorites palette before adding a color."));
++        return;
++    }
++
++    // Preserve the original KoColor, including its profile and channel
++    // precision. Equal native colors are not inserted twice.
++    for (const auto &name : palette->swatchGroupNames()) {
++        const auto group = palette->getGroup(name);
++        if (!group) continue;
++        for (const auto &entry : group->infoList()) {
++            if (entry.swatch.color() == color) return;
++        }
++    }
++    KisSwatch swatch;
++    swatch.setColor(color);
++    swatch.setName(i18nc("Name of a favorite color swatch", "Color %1", palette->colorCount() + 1));
++    swatch.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
++    m_model->addSwatch(swatch, KoColorSet::GLOBAL_GROUP_NAME);
++    // Native palette undo and versioned resource persistence; no RGB-only
++    // conversion, separate swatch files or custom history.
++    m_paletteEditor->saveNewPaletteVersion();
++    if (self) slotUpdateLblPaletteName();
++}
++
++
+ void PaletteDockerDock::slotAddColor()
+ {
+     if (m_resourceProvider) {
+diff --git a/plugins/dockers/palettedocker/palettedocker_dock.h b/plugins/dockers/palettedocker/palettedocker_dock.h
+index e202816..1b7aa2c 100644
+--- a/plugins/dockers/palettedocker/palettedocker_dock.h
++++ b/plugins/dockers/palettedocker/palettedocker_dock.h
+@@ -54,6 +54,11 @@ public: //KoResourceServerObserver
+     void removingResource(QSharedPointer<KoColorSet> resource) override;
+     void resourceChanged(QSharedPointer<KoColorSet> resource) override;
+ 
++public Q_SLOTS:
++    // Called by the compact color selector; native palette storage and view
++    // remain the owner of the favorite swatches.
++    void showStudioFavorites(bool addCurrent);
++
+ private Q_SLOTS:
+     void slotContextMenu(const QModelIndex &);
+ 
 diff --git a/plugins/dockers/presetdocker/presetdocker_dock.cpp b/plugins/dockers/presetdocker/presetdocker_dock.cpp
 index 45b495f..278ef05 100644
 --- a/plugins/dockers/presetdocker/presetdocker_dock.cpp

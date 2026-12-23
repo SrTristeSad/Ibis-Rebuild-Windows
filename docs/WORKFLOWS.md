@@ -157,3 +157,30 @@ funcional do aplicativo compilado ainda deve ser feita no Windows.
 A borracha rápida é o modo de composição nativo E do pincel atual, não um
 novo preset. A compilação e os testes interativos no Windows continuam
 necessários.
+
+## Seletor rápido de cores
+
+- Abrir Color Panel, escolher uma cor no seletor e desenhar. Conferir
+  a cor ativa na barra original e a mesma amostra no histórico nativo
+  (o histórico registra cores usadas, não meramente escolhidas).
+- Abrir History, selecionar cor antiga e testar modo global e por
+  documento; alternar obras, janelas e fechar a última vista.
+- Clicar + Favorite; deve criar/selecionar Studio Favorites, salvar a
+  cor e abrir PaletteDocker. Repetir com outra cor e a mesma cor;
+  confirmar que a repetição exata não cria segunda amostra.
+- Abrir Favorites, selecionar uma cor, verificar cor original e
+  perfil/precisão num documento não sRGB. Remover/editar amostras,
+  desfazer/refazer e salvar com o docker original. Reiniciar o Krita,
+  conferir persistência e exportar a paleta KPL pelo gerenciador nativo.
+- Bloquear a paleta e tentar adicionar; remover a paleta e cancelar a
+  substituição. Verificar que outra paleta não é sobrescrita, inclusive
+  se tiver nome igual. Trocar de documento antes de confirmar diálogos.
+- Clicar Color Picker, amostrar um pixel do canvas, testar configurações
+  nativas de conta-gotas. Clicar Fill e preencher uma área delimitada,
+  testar tolerância, referência de outras camadas e undo/redo.
+- Conferir as ações originais, camada bloqueada, documento somente leitura,
+  tema claro/escuro, dock estreito e pressão da mesa.
+
+A validação de compilação e o teste da aplicação gráfica continuam
+pendentes. As alterações não implementam outro seletor, formato de
+paleta, motor de preenchimento ou algoritmo de conta-gotas.

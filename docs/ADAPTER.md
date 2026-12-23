@@ -11,7 +11,7 @@ Studio (XMLGUI, toolbar, futuros painéis)
     -> canvas, histórico, camadas e arquivos .kra originais
 ```
 
-`KisStudioActionAdapter` registra 26 comandos em cada janela, depois
+`KisStudioActionAdapter` registra 27 comandos em cada janela, depois
 do registro das ações nativas e antes de construir o XMLGUI.
 `KisStudioCommandBinding` é o ponto comum de encaminhamento: só executa
 se a ação nativa estiver disponível, habilitada e o contexto permitir.
@@ -60,7 +60,7 @@ e depois da mudança de ferramenta, evitando operar sobre outra camada.
 
 ## Verificação
 
-- Contrato estático: IDs únicos, destinos declarados upstream, doze ações
+- Contrato estático: IDs únicos, destinos declarados upstream, treze ações
   rápidas, XML e hash CMake coerentes, integração no build e menus originais.
 - Teste Qt isolado: disparo único, estado compartilhado entre dois aliases,
   disponibilidade, destruição da ação nativa e mudança de contexto antes
@@ -111,3 +111,24 @@ da borracha permanecem sob controle do Krita. O painel observa a troca de
 preset, recursos do canvas, mudança de ferramenta e documento, e não
 edita uma camada bloqueada ou documento somente leitura. A sincronização
 bloqueia sinais dos controles para não reenviar as alterações.
+
+### Seleção rápida de cores
+
+studio_color_panel alterna a visibilidade do docker ColorSelectorNg.
+O seletor, as cores comuns e o histórico nativos são preservados. History
+abre o popup KisColorHistory (cores efetivamente usadas, com o escopo
+global/por documento configurado pelo usuário). Color Picker e Fill usam
+as ações Studio já vinculadas às ferramentas nativas de amostragem e
+preenchimento. O usuário continua escolhendo opções de preenchimento
+nativas e clicando no canvas; o botão não preenche a obra automaticamente.
+
+Favorites abre PaletteDocker e seleciona uma paleta KPL global criada no
+primeiro uso por KisResourceModel. + Favorite adiciona a cor de primeiro
+plano (KoColor, preserva perfil e precisão) pelo KisPaletteModel e salva
+a versão com KisPaletteEditor. A configuração guarda apenas o ID do
+recurso e um prefixo único de arquivo para reconhecer a paleta; não guarda
+as cores. A paleta pode ser editada, removida, exportada e usada no sistema
+original de paletas. Cores KoColor exatamente iguais não são repetidas;
+paletas bloqueadas não são alteradas. A substituição de uma paleta
+indisponível exige confirmação. A mudança de canvas é revalidada após
+diálogos/seleção de paleta e o histórico desconecta o provider anterior.
