@@ -1,0 +1,115 @@
+diff --git a/krita/CMakeLists.txt b/krita/CMakeLists.txt
+index e47ec92..36eae2b 100644
+--- a/krita/CMakeLists.txt
++++ b/krita/CMakeLists.txt
+@@ -126,17 +126,12 @@ endif()
+ # make a change that applies to all systems, remove any conditions. The version
+ # you specify should always be one higher than any version number you see here,
+ # no matter what you're doing. Do not re-use versions.
+-if(ANDROID)
+-    # Android had interface scaling and supporter benefit menu options added.
+-    set(KRITA5_XMLGUI_VERSION 544)
+-else()
+-    # Other systems aren't affected, they keep using the previous version.
+-    set(KRITA5_XMLGUI_VERSION 543)
+-endif()
++# The new Studio menu and Quick drawing toolbar apply to all platforms.
++set(KRITA5_XMLGUI_VERSION 545)
+ 
+ # After updating the version number properly, put the new hash that the CMake
+ # error lists as the "actual hash" here.
+-set(krita5_xmlgui_hash_expected "b74fdc4f3bafac700be2db906a424542")
++set(krita5_xmlgui_hash_expected "4b4add22d46db0f135842469a2bb150b")
+ 
+ # You can stop reading now, the stuff that follows doesn't need to be modified.
+ # ==============================================================================
+diff --git a/krita/krita5.xmlgui b/krita/krita5.xmlgui
+index a1cd0da..c2b3cd8 100644
+--- a/krita/krita5.xmlgui
++++ b/krita/krita5.xmlgui
+@@ -377,6 +377,47 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+       <Action name="QMic"/>
+       <Action name="QMicAgain"/>
+     </Menu>
++    <Menu name="rebuildStudio">
++      <text>&amp;Studio</text>
++      <Menu name="rebuildPainting">
++        <text>Paint</text>
++        <Action name="KritaShape/KisToolBrush"/>
++        <Action name="erase_action"/>
++        <Action name="KritaFill/KisToolFill"/>
++        <Action name="KritaSelected/KisToolColorSampler"/>
++        <Action name="KritaFill/KisToolGradient"/>
++        <Action name="paintop_options"/>
++      </Menu>
++      <Menu name="rebuildSelection">
++        <text>Selection and transform</text>
++        <Action name="KisToolSelectOutline"/>
++        <Action name="KisToolSelectContiguous"/>
++        <Action name="select_all"/>
++        <Action name="deselect"/>
++        <Separator/>
++        <Action name="KisToolTransform"/>
++        <Action name="KritaTransform/KisToolMove"/>
++      </Menu>
++      <Menu name="rebuildLayers">
++        <text>Layers</text>
++        <Action name="add_new_paint_layer"/>
++        <Action name="add_new_group_layer"/>
++        <Action name="duplicatelayer"/>
++        <Action name="layer_properties"/>
++        <Separator/>
++        <Action name="toggle_layer_alpha_lock"/>
++        <Action name="toggle_layer_inherit_alpha"/>
++        <Action name="create_quick_clipping_group"/>
++      </Menu>
++      <Menu name="rebuildText">
++        <text>Editable text</text>
++        <Action name="SvgTextTool"/>
++        <Action name="add_new_shape_layer"/>
++        <Action name="InteractionTool"/>
++      </Menu>
++      <Action name="filter_gallery"/>
++      <Action name="file_export_file"/>
++    </Menu>
+     <Menu name="tools">
+       <text>&amp;Tools</text>
+       <Menu name="scripts"><text>Scripts</text></Menu>
+@@ -459,6 +500,20 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+     <Action name="select_layout"/>
+     <Action name="workspaces"/>
+   </ToolBar>
++  <ToolBar name="rebuildQuickTools" fullWidth="true" position="top">
++    <Text>Quick drawing</Text>
++    <Action name="KritaShape/KisToolBrush"/>
++    <Action name="erase_action"/>
++    <Action name="KritaFill/KisToolFill"/>
++    <Action name="KritaSelected/KisToolColorSampler"/>
++    <Separator/>
++    <Action name="SvgTextTool"/>
++    <Action name="KisToolSelectOutline"/>
++    <Action name="KisToolTransform"/>
++    <Separator/>
++    <Action name="add_new_paint_layer"/>
++    <Action name="filter_gallery"/>
++  </ToolBar>
+   <ToolBar name="customToolBar1" fullWidth="false" position="top">
+     <Text>Custom toolbar 1</Text>
+   </ToolBar>
+diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
+index d611b3a..9d939ef 100644
+--- a/libs/ui/KisMainWindow.cpp
++++ b/libs/ui/KisMainWindow.cpp
+@@ -3210,6 +3210,12 @@ void KisMainWindow::applyToolBarLayout()
+         toolBar->layout()->setSpacing(4);
+         toolBar->setStyleSheet("QToolBar { border: none }"); // has a border in "Fusion" style that people don't like
+ 
++        // Our compact drawing bar is the discoverable entry point for beginners.
++        // Keep the existing Krita action objects and their enabled/checked state.
++        if (toolBar->objectName() == QStringLiteral("rebuildQuickTools")) {
++            toolBar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
++        }
++
+         // Hide text for buttons with an icon in the toolbar
+         Q_FOREACH (QAction *ac, toolBar->actions()){
+             if (ac->icon().pixmap(QSize(1,1)).isNull() == false){

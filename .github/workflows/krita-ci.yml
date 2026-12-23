@@ -1,0 +1,47 @@
+name: Krita foundation
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: krita-foundation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source-contract:
+    name: Validate upstream and Studio patch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned source and apply changes
+        run: bash scripts/prepare-source.sh
+      - name: Validate native action mappings
+        run: python3 tests/test_studio_contract.py upstream/krita
+  windows:
+    name: Compile and smoke test Windows x64
+    needs: source-contract
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            base-devel
+            curl
+            git
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+      - name: Build patched Krita and verify version
+        shell: msys2 {0}
+        run: bash scripts/build-msys2.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rebuild-studio-windows-x64-development
+          path: artifacts/
+          if-no-files-found: error
