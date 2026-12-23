@@ -73,3 +73,31 @@ digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
 assert "set(KRITA5_XMLGUI_VERSION 546)" in cmake
 print("OK: 24 bindings, 9 quick controls, native targets, layer text button and original menus preserved.")
+
+text_root = root / "plugins/dockers/textproperties"
+qml = (text_root / "qml/TextProperties.qml").read_text(encoding="utf-8")
+observer = (text_root / "TextPropertiesCanvasObserver.cpp").read_text(encoding="utf-8")
+header = (text_root / "TextPropertiesCanvasObserver.h").read_text(encoding="utf-8")
+assert "property bool advancedFormatting: false" in qml
+assert "visible: !root.advancedFormatting" in qml
+assert "visible: root.advancedFormatting" in qml
+for control in ("FontFamily", "FontSize", "TextAlign"):
+    assert control + " {" in qml
+for native_tab in ("Paragraph", "Character", "Preset"):
+    assert f'"{native_tab}"' in qml
+for command in ("chooseQuickFill", "chooseQuickOutline", "chooseQuickOutlineWidth", "removeQuickOutline"):
+    assert command + "()" in qml and command + "()" in header and command + "()" in observer
+assert "enabled: canvasObserver.quickTextEditable" in qml
+assert "characterProperties.spanSelection" in qml
+assert "selectedEditableShapes()" in observer and "isReadWrite()" in observer
+assert "activeNode()->isEditable(true)" in observer
+assert "KoSvgTextProperties::FillId" in observer and "KoSvgTextProperties::StrokeId" in observer
+assert "KoSvgText::BackgroundProperty(fill)" in observer
+assert "KoSvgText::StrokeProperty(stroke)" in observer
+assert "new KoShapeStroke(*old)" in observer
+assert "data.tristate.remove(id)" in observer
+assert "model->textData.set(data)" in observer and "slotCharacterPropertiesChanged();" in observer
+assert observer.count("model->textData.get() != before") == 3
+assert "fontFamilies = fontFamilies.slice();" in (text_root / "qml/FontFamily.qml").read_text()
+assert "onToggled: setAlignmentFromButtons" not in (text_root / "qml/TextAlign.qml").read_text()
+print("OK: quick text controls, native models, editable selection guards and advanced tabs preserved (static checks).")

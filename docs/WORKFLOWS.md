@@ -55,3 +55,28 @@ motor de traço, composição ou arquivo deve ser introduzida para esse fim.
 
 Os cenários acima ainda precisam ser homologados em uma aplicação
 compilada, com arquivos .kra reais.
+
+## Formatação rápida de texto
+
+Ao selecionar um texto editável com a ferramenta de texto, o docker Text
+Properties abre no modo rápido. Fonte, tamanho e alinhamento reutilizam os
+controles QML nativos. Cor e contorno usam o modelo de propriedade SVG, com
+diálogos Qt de cor/largura e comandos de edição do Krita. Sem seleção de
+caracteres, aplica ao objeto; com trecho selecionado, fonte, tamanho, cor e
+contorno aplicam ao trecho. Alinhamento usa o modelo de parágrafo.
+
+- Conferir que fonte principal muda sem remover fontes de fallback, tamanho
+  mantém a unidade, e alinhamento não altera a obra ao apenas abrir o painel.
+- Escolher preenchimento e contorno RGBA; modificar a largura em pontos;
+  remover o contorno; cancelar os diálogos sem editar o documento.
+- Conferir undo/redo de cada operação e round-trip de .kra.
+- Em estilos mistos, a largura não pode ser ajustada até escolher um contorno
+  uniforme. Cor explícita converte o preenchimento/contorno selecionado em
+  cor sólida; não altera outros objetos.
+- Alternar entre duas obras e duas camadas; bloquear camada e alternar
+  ferramenta. Controles rápidos devem ser desabilitados fora de texto editável.
+- O botão de modo avançado mantém as abas Paragraph, Character e Preset.
+- Testar painel estreito, tema claro/escuro e seleção parcial de texto.
+
+A aplicação e verificações estáticas do patch não substituem a homologação
+interativa da interface e das propriedades SVG no Windows.

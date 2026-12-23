@@ -84,3 +84,7 @@ binários, inclua as licenças e disponibilize a fonte correspondente completa
 - [Código upstream](https://invent.kde.org/graphics/krita)
 - [Licença do Krita no commit fixado](https://github.com/KDE/krita/blob/bd6e8d061d2f0388c5b10278786cf0fe62e3135f/COPYING)
 - [Histórico de releases](https://krita.org/en/release-history/)
+
+O painel de propriedades de texto também oferece formatação rápida (fonte,
+tamanho, cor, contorno vetorial e alinhamento), mantendo o painel avançado
+nativo acessível. Consulte [os critérios de teste](docs/WORKFLOWS.md).

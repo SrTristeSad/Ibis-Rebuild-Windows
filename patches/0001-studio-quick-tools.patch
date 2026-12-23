@@ -638,3 +638,538 @@ index 3e1d256..3da0f0b 100644
       <item>
        <spacer name="spacer">
         <property name="orientation">
+diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
+index dc9de85..f759349 100644
+--- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
++++ b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
+@@ -16,6 +16,19 @@
+ 
+ #include <lager/state.hpp>
+ #include <QApplication>
++#include <QColorDialog>
++#include <QBrush>
++#include <QInputDialog>
++#include <KoColorBackground.h>
++#include <KoShapeStroke.h>
++#include <KoSelectedShapesProxy.h>
++#include <KoSelection.h>
++#include <KoSvgTextShape.h>
++#include <KoToolManager.h>
++#include <KisDocument.h>
++#include <kis_node.h>
++#include <kis_node_manager.h>
++#include <kis_image.h>
+ 
+ #include "TextPropertyConfigDialog.h"
+ #include "CssStylePresetEditDialog.h"
+@@ -38,6 +51,9 @@ struct TextPropertiesCanvasObserver::Private {
+     qreal currentDpi{72.0};
+     QStringList locales;
+     bool hasFocus {true};
++    QMetaObject::Connection quickSelectionConnection;
++    QMetaObject::Connection quickImageConnection;
++    QMetaObject::Connection quickDocumentConnection;
+ };
+ 
+ TextPropertiesCanvasObserver::TextPropertiesCanvasObserver(QObject *parent)
+@@ -63,6 +79,12 @@ TextPropertiesCanvasObserver::TextPropertiesCanvasObserver(QObject *parent)
+             this, SIGNAL(textPropertiesChanged()));
+     connect(d->characterModel, SIGNAL(textPropertyChanged()),
+             this, SIGNAL(characterPropertiesChanged()));
++    connect(this, &TextPropertiesCanvasObserver::textPropertiesChanged,
++            this, &TextPropertiesCanvasObserver::quickFormatChanged);
++    connect(this, &TextPropertiesCanvasObserver::characterPropertiesChanged,
++            this, &TextPropertiesCanvasObserver::quickFormatChanged);
++    connect(KoToolManager::instance(), &KoToolManager::changedTool,
++            this, &TextPropertiesCanvasObserver::quickFormatChanged);
+ }
+ 
+ TextPropertiesCanvasObserver::~TextPropertiesCanvasObserver()
+@@ -73,6 +95,8 @@ TextPropertiesCanvasObserver::~TextPropertiesCanvasObserver()
+ void TextPropertiesCanvasObserver::setViewManager(KisViewManager *kisview)
+ {
+     d->provider = kisview->canvasResourceProvider();
++    connect(kisview->nodeManager(), &KisNodeManager::sigNodeActivated,
++            this, &TextPropertiesCanvasObserver::quickFormatChanged, Qt::UniqueConnection);
+     if (d->provider) {
+         connect(d->provider, SIGNAL(sigTextPropertiesChanged()),
+                 this, SLOT(slotCanvasTextPropertiesChanged()));
+@@ -103,7 +127,23 @@ void TextPropertiesCanvasObserver::setCanvas(KoCanvasBase *canvas)
+ 
+     KIS_ASSERT(canvas);
+ 
++    disconnect(d->quickSelectionConnection);
++    disconnect(d->quickImageConnection);
++    disconnect(d->quickDocumentConnection);
+     m_canvas = dynamic_cast<KisCanvas2*>(canvas);
++    if (m_canvas && m_canvas->selectedShapesProxy()) {
++        d->quickSelectionConnection = connect(m_canvas->selectedShapesProxy(), SIGNAL(selectionChanged()),
++                                               this, SIGNAL(quickFormatChanged()));
++    }
++    if (m_canvas && m_canvas->currentImage()) {
++        d->quickImageConnection = connect(m_canvas->currentImage().data(), &KisImage::sigNodeChanged,
++                                          this, &TextPropertiesCanvasObserver::quickFormatChanged);
++    }
++    if (m_canvas && m_canvas->viewManager() && m_canvas->viewManager()->document()) {
++        d->quickDocumentConnection = connect(m_canvas->viewManager()->document(), &KisDocument::sigReadWriteChanged,
++                                             this, &TextPropertiesCanvasObserver::quickFormatChanged);
++    }
++    Q_EMIT quickFormatChanged();
+     if (m_canvas && m_canvas->currentImage()) {
+         d->currentDpi = m_canvas->currentImage()->xRes() * 72.0;
+         Q_EMIT dpiChanged();
+@@ -112,7 +152,11 @@ void TextPropertiesCanvasObserver::setCanvas(KoCanvasBase *canvas)
+ 
+ void TextPropertiesCanvasObserver::unsetCanvas()
+ {
++    disconnect(d->quickSelectionConnection);
++    disconnect(d->quickImageConnection);
++    disconnect(d->quickDocumentConnection);
+     m_canvas = 0;
++    Q_EMIT quickFormatChanged();
+ }
+ 
+ qreal TextPropertiesCanvasObserver::dpi() const
+@@ -265,3 +309,166 @@ void TextPropertiesCanvasObserver::cloneAndEditPreset(KoResourceSP resource)
+         KisResourceUserOperations::addResourceWithUserInput(qApp->activeWindow(), preset);
+     }
+ }
++
++namespace {
++QVariant quickValue(const KoSvgTextPropertyData &data, KoSvgTextProperties::PropertyId id)
++{
++    if (data.tristate.contains(id)) {
++        return QVariant();
++    }
++    return data.commonProperties.property(id, data.inheritedProperties.propertyOrDefault(id));
++}
++}
++
++KoSvgTextShape *TextPropertiesCanvasObserver::quickShape() const
++{
++    if (!m_canvas || !d->provider || !m_canvas->viewManager() ||
++        KoToolManager::instance()->activeToolId() != QStringLiteral("SvgTextTool")) {
++        return nullptr;
++    }
++    auto *view = m_canvas->viewManager();
++    if (!view->document() || !view->document()->isReadWrite() ||
++        !view->activeNode() || !view->activeNode()->isEditable(true) ||
++        !m_canvas->selectedShapesProxy() || !m_canvas->selectedShapesProxy()->selection()) {
++        return nullptr;
++    }
++    const auto shapes = m_canvas->selectedShapesProxy()->selection()->selectedEditableShapes();
++    return shapes.size() == 1 ? dynamic_cast<KoSvgTextShape *>(shapes.first()) : nullptr;
++}
++
++bool TextPropertiesCanvasObserver::quickTextEditable() const
++{
++    return quickShape() && d->textModel->enabled();
++}
++
++KoSvgTextPropertiesModel *TextPropertiesCanvasObserver::quickModel() const
++{
++    if (!quickTextEditable()) return nullptr;
++    // Same scope rule as the native CSS preset editor: a selected span or
++    // the text object. Alignment continues to use the paragraph model.
++    return d->characterModel->enabled() && d->characterModel->spanSelection()
++        ? d->characterModel : d->textModel;
++}
++
++QColor TextPropertiesCanvasObserver::quickFill() const
++{
++    auto *model = quickModel();
++    if (!model) return QColor();
++    auto fill = quickValue(model->textData.get(), KoSvgTextProperties::FillId)
++                    .value<KoSvgText::BackgroundProperty>().property;
++    auto solid = qSharedPointerDynamicCast<KoColorBackground>(fill);
++    return solid ? solid->color() : QColor();
++}
++
++QColor TextPropertiesCanvasObserver::quickOutline() const
++{
++    auto *model = quickModel();
++    if (!model) return QColor();
++    auto stroke = quickValue(model->textData.get(), KoSvgTextProperties::StrokeId)
++                      .value<KoSvgText::StrokeProperty>().property;
++    auto solid = qSharedPointerDynamicCast<KoShapeStroke>(stroke);
++    return solid && !solid->lineBrush().gradient() && solid->isVisible() ? solid->color() : QColor();
++}
++
++qreal TextPropertiesCanvasObserver::quickOutlineWidth() const
++{
++    auto *model = quickModel();
++    if (!model) return -1;
++    const auto value = quickValue(model->textData.get(), KoSvgTextProperties::StrokeId);
++    if (!value.isValid()) return -1;
++    auto stroke = value.value<KoSvgText::StrokeProperty>().property;
++    if (!stroke) return 0;
++    auto solid = qSharedPointerDynamicCast<KoShapeStroke>(stroke);
++    return solid ? solid->lineWidth() : -1;
++}
++
++void TextPropertiesCanvasObserver::setQuickProperty(KoSvgTextPropertiesModel *model,
++    KoSvgTextProperties::PropertyId id, const QVariant &value)
++{
++    if (!model || model != quickModel()) return;
++    KoSvgTextPropertyData data = model->textData.get();
++    data.commonProperties.setProperty(id, value);
++    data.tristate.remove(id);
++    // Use the native property model, provider, and text undo commands.
++    model->textData.set(data);
++    // Flush the update now rather than leaving a pending quick edit after a
++    // selection change. The normal compressor will subsequently see no diff.
++    if (model == d->characterModel) slotCharacterPropertiesChanged();
++    else slotTextPropertiesChanged();
++}
++
++void TextPropertiesCanvasObserver::chooseQuickFill()
++{
++    auto *model = quickModel();
++    if (!model) return;
++    const QPointer<TextPropertiesCanvasObserver> self(this);
++    const QPointer<KisCanvas2> canvas(m_canvas);
++    auto *shape = quickShape();
++    const auto before = model->textData.get();
++    const QColor previous = quickFill();
++    const QColor color = QColorDialog::getColor(previous.isValid() ? previous : QColor(Qt::black),
++        qApp->activeWindow(), i18n("Text Color"), QColorDialog::ShowAlphaChannel);
++    if (!self || !color.isValid() || !canvas || m_canvas != canvas ||
++        quickShape() != shape || quickModel() != model || model->textData.get() != before) return;
++    QSharedPointer<KoColorBackground> fill(new KoColorBackground());
++    fill->setColor(color);
++    setQuickProperty(model, KoSvgTextProperties::FillId,
++                     QVariant::fromValue(KoSvgText::BackgroundProperty(fill)));
++}
++
++void TextPropertiesCanvasObserver::chooseQuickOutline()
++{
++    auto *model = quickModel();
++    if (!model) return;
++    const QPointer<TextPropertiesCanvasObserver> self(this);
++    const QPointer<KisCanvas2> canvas(m_canvas);
++    auto *shape = quickShape();
++    const auto before = model->textData.get();
++    const QColor previous = quickOutline();
++    const QColor color = QColorDialog::getColor(previous.isValid() ? previous : QColor(Qt::black),
++        qApp->activeWindow(), i18n("Outline Color"), QColorDialog::ShowAlphaChannel);
++    if (!self || !color.isValid() || !canvas || m_canvas != canvas ||
++        quickShape() != shape || quickModel() != model || model->textData.get() != before) return;
++    auto old = qSharedPointerDynamicCast<KoShapeStroke>(
++        quickValue(before, KoSvgTextProperties::StrokeId).value<KoSvgText::StrokeProperty>().property);
++    QSharedPointer<KoShapeStroke> stroke(old ? new KoShapeStroke(*old) : new KoShapeStroke(1.0));
++    if (stroke->lineWidth() <= 0) stroke->setLineWidth(1.0);
++    stroke->setLineBrush(QBrush());
++    stroke->setColor(color);
++    setQuickProperty(model, KoSvgTextProperties::StrokeId,
++                     QVariant::fromValue(KoSvgText::StrokeProperty(stroke)));
++}
++
++void TextPropertiesCanvasObserver::chooseQuickOutlineWidth()
++{
++    auto *model = quickModel();
++    if (!model) return;
++    const QPointer<TextPropertiesCanvasObserver> self(this);
++    const QPointer<KisCanvas2> canvas(m_canvas);
++    auto *shape = quickShape();
++    const auto before = model->textData.get();
++    const qreal currentWidth = quickOutlineWidth();
++    // Do not erase mixed/unsupported strokes to change their widths.
++    if (currentWidth < 0) return;
++    bool ok = false;
++    const qreal width = QInputDialog::getDouble(qApp->activeWindow(), i18n("Outline Width"),
++        i18n("Width (pt):"), currentWidth, 0.0, qMax(1000.0, double(currentWidth)), 2, &ok);
++    if (!self || !ok || !canvas || m_canvas != canvas ||
++        quickShape() != shape || quickModel() != model || model->textData.get() != before) return;
++    if (width == 0) {
++        removeQuickOutline();
++        return;
++    }
++    auto old = qSharedPointerDynamicCast<KoShapeStroke>(
++        quickValue(before, KoSvgTextProperties::StrokeId).value<KoSvgText::StrokeProperty>().property);
++    QSharedPointer<KoShapeStroke> stroke(old ? new KoShapeStroke(*old) : new KoShapeStroke(width));
++    stroke->setLineWidth(width);
++    setQuickProperty(model, KoSvgTextProperties::StrokeId,
++                     QVariant::fromValue(KoSvgText::StrokeProperty(stroke)));
++}
++
++void TextPropertiesCanvasObserver::removeQuickOutline()
++{
++    setQuickProperty(quickModel(), KoSvgTextProperties::StrokeId,
++                     QVariant::fromValue(KoSvgText::StrokeProperty()));
++}
+diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.h b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.h
+index 7a3c4be..1d32a03 100644
+--- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.h
++++ b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.h
+@@ -7,6 +7,7 @@
+ #define TEXTPROPERTIESMANAGER_H
+ 
+ #include <QObject>
++#include <QColor>
+ #include <kis_mainwindow_observer.h>
+ 
+ #include <kis_canvas2.h>
+@@ -25,6 +26,8 @@
+  * properties between qml and cpp. Given that the rootobject only exists when
+  * the qml successfully loads, this should require way less checks.
+  */
++class KoSvgTextShape;
++
+ class TextPropertiesCanvasObserver : public QObject, public KisMainwindowObserver
+ {
+     Q_OBJECT
+@@ -40,6 +43,12 @@ class TextPropertiesCanvasObserver : public QObject, public KisMainwindowObserve
+      * whether we want to retrieve the new text property data from the canvas
+      *  resource provider (hasFocus = false).
+      */
++    Q_PROPERTY(bool quickTextEditable READ quickTextEditable NOTIFY quickFormatChanged)
++    Q_PROPERTY(bool quickFillIsSolid READ quickFillIsSolid NOTIFY quickFormatChanged)
++    Q_PROPERTY(bool quickOutlineIsSolid READ quickOutlineIsSolid NOTIFY quickFormatChanged)
++    Q_PROPERTY(QColor quickFill READ quickFill NOTIFY quickFormatChanged)
++    Q_PROPERTY(QColor quickOutline READ quickOutline NOTIFY quickFormatChanged)
++    Q_PROPERTY(qreal quickOutlineWidth READ quickOutlineWidth NOTIFY quickFormatChanged)
+     Q_PROPERTY(bool hasFocus READ hasFocus WRITE setHasFocus NOTIFY hasFocusChanged)
+ public:
+     explicit TextPropertiesCanvasObserver(QObject *parent = nullptr);
+@@ -59,7 +68,19 @@ public:
+     bool hasFocus() const;
+     void setHasFocus(const bool focus);
+ 
++    bool quickTextEditable() const;
++    QColor quickFill() const;
++    bool quickFillIsSolid() const { return quickFill().isValid(); }
++    bool quickOutlineIsSolid() const { return quickOutline().isValid(); }
++    QColor quickOutline() const;
++    qreal quickOutlineWidth() const;
++
+ public Q_SLOTS:
++    void chooseQuickFill();
++    void chooseQuickOutline();
++    void chooseQuickOutlineWidth();
++    void removeQuickOutline();
++
+     void slotCanvasTextPropertiesChanged();
+     void slotCanvasCharacterPropertiesChanged();
+     void slotTextPropertiesChanged();
+@@ -72,6 +93,7 @@ public Q_SLOTS:
+     void editPreset(KoResourceSP resource);
+     void cloneAndEditPreset(KoResourceSP resource);
+ Q_SIGNALS:
++    void quickFormatChanged();
+     void dpiChanged();
+     void localesChanged();
+     void textPropertiesChanged();
+@@ -79,6 +101,9 @@ Q_SIGNALS:
+     void characterPropertiesChanged();
+     void hasFocusChanged();
+ private:
++    KoSvgTextPropertiesModel *quickModel() const;
++    KoSvgTextShape *quickShape() const;
++    void setQuickProperty(KoSvgTextPropertiesModel *model, KoSvgTextProperties::PropertyId id, const QVariant &value);
+     struct Private;
+     const QScopedPointer<Private> d;
+     QPointer<KisCanvas2> m_canvas;
+diff --git a/plugins/dockers/textproperties/qml/FontFamily.qml b/plugins/dockers/textproperties/qml/FontFamily.qml
+index 729ae04..0059750 100644
+--- a/plugins/dockers/textproperties/qml/FontFamily.qml
++++ b/plugins/dockers/textproperties/qml/FontFamily.qml
+@@ -85,7 +85,7 @@ CollapsibleGroupProperty {
+                     fontFamilies[0] = resourceName;
+ 
+                     //Force update font families, as changing an element in an array no longer calls onChanged
+-                    fontFamilies = [fontFamilies];
++                    fontFamilies = fontFamilies.slice();
+ 
+                 } else {
+                     fontFamilies = [resourceName];
+diff --git a/plugins/dockers/textproperties/qml/TextAlign.qml b/plugins/dockers/textproperties/qml/TextAlign.qml
+index e77c30c..c99473c 100644
+--- a/plugins/dockers/textproperties/qml/TextAlign.qml
++++ b/plugins/dockers/textproperties/qml/TextAlign.qml
+@@ -110,6 +110,8 @@ CollapsibleGroupProperty {
+     }
+ 
+     function setButtonsChecked() {
++        const wasBlocked = blockSignals;
++        blockSignals = true;
+         if (properties.textAnchorState !== KoSvgTextPropertiesModel.PropertyUnset) {
+             if (textAnchor === KoSvgText.AnchorStart) {
+                 alignStartBtn.checked = true;
+@@ -168,6 +170,7 @@ CollapsibleGroupProperty {
+             alignMiddleBtn.checked = false;
+             alignEndBtn.checked = false;
+         }
++        blockSignals = wasBlocked;
+     }
+ 
+     function setAlignmentFromButtons() {
+@@ -233,7 +236,7 @@ CollapsibleGroupProperty {
+                 icon.color: palette.buttonText;
+                 ButtonGroup.group: alignGroup;
+                 Layout.preferredWidth: height;
+-                onToggled: setAlignmentFromButtons();
++                onClicked: setAlignmentFromButtons();
+             }
+             Kis.GroupButton {
+                 id: alignMiddleBtn;
+@@ -245,7 +248,7 @@ CollapsibleGroupProperty {
+                 icon.color: palette.buttonText;
+                 ButtonGroup.group: alignGroup;
+                 Layout.preferredWidth: height;
+-                onToggled: {
++                onClicked: {
+                     setAlignmentFromButtons();
+                 }
+             }
+@@ -260,7 +263,7 @@ CollapsibleGroupProperty {
+                 icon.color: palette.buttonText;
+                 ButtonGroup.group: alignGroup;
+                 Layout.preferredWidth: height;
+-                onToggled: setAlignmentFromButtons();
++                onClicked: setAlignmentFromButtons();
+             }
+         Item {
+             Layout.fillWidth: true;
+@@ -275,7 +278,7 @@ CollapsibleGroupProperty {
+             icon.color: palette.buttonText;
+             icon.source: "qrc:///16_light_format-justify-fill.svg";
+             Layout.preferredWidth: height;
+-            onToggled: setAlignmentFromButtons();
++            onClicked: setAlignmentFromButtons();
+         }
+         }
+     }
+diff --git a/plugins/dockers/textproperties/qml/TextProperties.qml b/plugins/dockers/textproperties/qml/TextProperties.qml
+index dc49471..27bafc3 100644
+--- a/plugins/dockers/textproperties/qml/TextProperties.qml
++++ b/plugins/dockers/textproperties/qml/TextProperties.qml
+@@ -55,11 +55,120 @@ Control {
+         setProperties();
+     }
+ 
++    property bool advancedFormatting: false;
++    readonly property KoSvgTextPropertiesModel quickCharacterModel:
++        canvasObserver.characterProperties.enabled && canvasObserver.characterProperties.spanSelection
++            ? canvasObserver.characterProperties : canvasObserver.textProperties;
++
++    Button {
++        id: modeSwitch;
++        anchors.top: parent.top;
++        anchors.right: parent.right;
++        anchors.left: parent.left;
++        text: root.advancedFormatting ? i18n("Show Quick Formatting") : i18n("Show Advanced Formatting");
++        onClicked: root.advancedFormatting = !root.advancedFormatting;
++    }
++
++    ScrollView {
++        id: quickFormatting;
++        anchors.top: modeSwitch.bottom;
++        anchors.bottom: parent.bottom;
++        anchors.right: parent.right;
++        anchors.left: parent.left;
++        visible: !root.advancedFormatting;
++        clip: true;
++        contentWidth: availableWidth;
++
++        ColumnLayout {
++            width: quickFormatting.availableWidth;
++            spacing: 5;
++
++            Label {
++                Layout.fillWidth: true;
++                wrapMode: Text.WordWrap;
++                text: !canvasObserver.quickTextEditable ? i18n("Select an editable text object.")
++                      : canvasObserver.characterProperties.enabled && canvasObserver.characterProperties.spanSelection
++                          ? i18n("Formatting selected characters (alignment applies to the paragraph).")
++                          : i18n("Formatting the text object.");
++            }
++
++            ColumnLayout {
++                Layout.fillWidth: true;
++                enabled: canvasObserver.quickTextEditable;
++                FontFamily {
++                    Layout.fillWidth: true;
++                    parentPropertyType: TextPropertyConfigModel.Character;
++                    properties: root.quickCharacterModel;
++                    dpi: root.canvasDPI;
++                    locales: canvasObserver.locales;
++                }
++                FontSize {
++                    Layout.fillWidth: true;
++                    parentPropertyType: TextPropertyConfigModel.Character;
++                    properties: root.quickCharacterModel;
++                    dpi: root.canvasDPI;
++                }
++                RowLayout {
++                    Layout.fillWidth: true;
++                    Button {
++                        Layout.fillWidth: true;
++                        text: i18n("Text Color");
++                        onClicked: canvasObserver.chooseQuickFill();
++                    }
++                    Rectangle {
++                        Layout.preferredWidth: 28;
++                        Layout.preferredHeight: 24;
++                        border.color: root.palette.mid;
++                        color: canvasObserver.quickFillIsSolid ? canvasObserver.quickFill : "transparent";
++                        // An invalid QColor represents mixed, non-solid or absent fill.
++                        visible: canvasObserver.quickFillIsSolid;
++                    }
++                }
++                RowLayout {
++                    Layout.fillWidth: true;
++                    Button {
++                        Layout.fillWidth: true;
++                        text: i18n("Outline Color");
++                        onClicked: canvasObserver.chooseQuickOutline();
++                    }
++                    Rectangle {
++                        Layout.preferredWidth: 28;
++                        Layout.preferredHeight: 24;
++                        border.color: root.palette.mid;
++                        color: canvasObserver.quickOutlineIsSolid ? canvasObserver.quickOutline : "transparent";
++                        visible: canvasObserver.quickOutlineIsSolid;
++                    }
++                }
++                RowLayout {
++                    Layout.fillWidth: true;
++                    Button {
++                        Layout.fillWidth: true;
++                        enabled: canvasObserver.quickOutlineWidth >= 0;
++                        text: enabled ? i18n("Width: %1 pt", canvasObserver.quickOutlineWidth.toFixed(2))
++                                      : i18n("Mixed outline widths");
++                        onClicked: canvasObserver.chooseQuickOutlineWidth();
++                    }
++                    Button {
++                        text: i18n("Remove");
++                        onClicked: canvasObserver.removeQuickOutline();
++                    }
++                }
++                TextAlign {
++                    Layout.fillWidth: true;
++                    parentPropertyType: TextPropertyConfigModel.Paragraph;
++                    properties: canvasObserver.textProperties;
++                    dpi: root.canvasDPI;
++                }
++            }
++        }
++    }
++
+     TabBar {
+         id: tabs
++        visible: root.advancedFormatting;
+         anchors.right: parent.right;
+         anchors.left: parent.left;
+-        anchors.top: parent.top;
++        anchors.top: modeSwitch.bottom;
+         Kis.TabButtonBase {
+             text: i18nc("@title:tab", "Paragraph")
+         }
+@@ -72,6 +181,7 @@ Control {
+     }
+ 
+     StackLayout {
++        visible: root.advancedFormatting;
+         currentIndex: tabs.currentIndex;
+         anchors.bottom: parent.bottom;
+         anchors.right: parent.right;

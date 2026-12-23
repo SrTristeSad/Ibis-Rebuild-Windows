@@ -60,3 +60,14 @@ e depois da mudança de ferramenta, evitando operar sobre outra camada.
   de clicar, despacho personalizado e cancelamento sem disparar a ação nativa.
 - O build integral no Windows e a homologação da aplicação gráfica são
   necessários para afirmar funcionamento completo no editor.
+
+### Formatação rápida do texto
+
+O docker nativo TextProperties recebe um modo inicial compacto; o modo avançado
+continua disponível. Os controles existentes FontFamily, FontSize e TextAlign
+são reaproveitados. Preenchimento e contorno passam por
+KoSvgTextPropertyData/KoSvgTextPropertiesModel e KisTextPropertiesManager,
+sem modificar pixels ou criar uma segunda pilha de undo. Escolher uma cor tem
+semântica de cor sólida; largura copia o contorno existente em vez de mutá-lo
+em lugar. Os diálogos validam novamente a obra, objeto e propriedades após
+fechar, e cancelar não aplica alterações.
