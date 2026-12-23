@@ -20,6 +20,13 @@ jobs:
         run: bash scripts/prepare-source.sh
       - name: Validate native action mappings
         run: python3 tests/test_studio_contract.py upstream/krita
+      - name: Install Qt for binding unit tests
+        run: sudo apt-get update && sudo apt-get install -y qt6-base-dev
+      - name: Compile and test the command adapter
+        run: |
+          g++ -std=c++17 -fPIC -I upstream/krita/libs/ui tests/test_studio_binding.cpp \
+            $(pkg-config --cflags --libs Qt6Widgets) -o /tmp/test-studio-binding
+          QT_QPA_PLATFORM=offscreen /tmp/test-studio-binding
   windows:
     name: Compile and smoke test Windows x64
     needs: source-contract

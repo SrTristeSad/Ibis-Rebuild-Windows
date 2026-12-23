@@ -11,8 +11,12 @@ outro editor nem tenta reproduzir sua aparência exata.
   `bd6e8d061d2f0388c5b10278786cf0fe62e3135f`, tag `v6.0.4.1`.
   Esta fonte produz Krita 5.3.4.1 com Qt5 ou 6.0.4.1 com Qt6.
 - Primeira interface: menu **Studio** e barra **Quick drawing**, ligados
-  às ações nativas do Krita. Não há outro motor de desenho nem botões
-  simulados. Os menus originais permanecem disponíveis.
+  a uma camada de adaptação C++/Qt que encaminha comandos para as ações
+  nativas do Krita. Não há outro motor de desenho nem botões simulados.
+  Os menus originais permanecem disponíveis.
+- 24 comandos Studio com nomes estáveis, respeito ao estado das ações
+  nativas e ao contexto de documento/camada. Inserir texto e editar texto
+  existente são comandos distintos; ambos preservam o motor SVG do Krita.
 - CI valida o patch e compila um pacote de desenvolvimento para MSYS2 CLANG64
   (Qt6). Não é ainda um instalador portátil ou uma versão final.
 - Os fluxos completos de texto, pressão, camadas e filtros ainda precisam de
@@ -30,10 +34,12 @@ cd Ibis-Rebuild-Windows
 bash scripts/prepare-source.sh
 ```
 
-O script verifica a revisão fixa, aplica os patches locais e não força o
-reset de mudanças. Para desenvolver, edite a fonte em `upstream/krita`,
-revise o diff e registre a mudança como um novo patch em `patches/`. A
-origem permanece independente, o que facilita atualizações controladas.
+O script verifica a revisão fixa, aplica o patch cumulativo local e não
+força o reset de mudanças. Para atualizar de uma versão com outro patch já
+aplicado, use um checkout limpo ou preserve suas alterações antes de
+reaplicar. Para desenvolver, edite a fonte em `upstream/krita`, revise o diff
+e atualize o patch cumulativo em `patches/`. A origem permanece
+independente, o que facilita atualizações controladas.
 
 ## Compilar
 
@@ -58,7 +64,8 @@ em Qt5, se desejado; esse perfil ainda não é validado pela CI.
 
 ## Desenvolvimento
 
-Veja [fluxos e critérios de aceite](docs/WORKFLOWS.md). O objetivo não é
+Veja [arquitetura do adaptador](docs/ADAPTER.md) e
+[fluxos e critérios de aceite](docs/WORKFLOWS.md). O objetivo não é
 igualdade de pixels com outro aplicativo, mas praticidade operacional,
 edição não destrutiva e continuidade do formato nativo .kra.
 

@@ -1,5 +1,5 @@
 diff --git a/krita/CMakeLists.txt b/krita/CMakeLists.txt
-index e47ec92..36eae2b 100644
+index e47ec92..0f8a050 100644
 --- a/krita/CMakeLists.txt
 +++ b/krita/CMakeLists.txt
 @@ -126,17 +126,12 @@ endif()
@@ -14,20 +14,20 @@ index e47ec92..36eae2b 100644
 -    set(KRITA5_XMLGUI_VERSION 543)
 -endif()
 +# The new Studio menu and Quick drawing toolbar apply to all platforms.
-+set(KRITA5_XMLGUI_VERSION 545)
++set(KRITA5_XMLGUI_VERSION 546)
  
  # After updating the version number properly, put the new hash that the CMake
  # error lists as the "actual hash" here.
 -set(krita5_xmlgui_hash_expected "b74fdc4f3bafac700be2db906a424542")
-+set(krita5_xmlgui_hash_expected "4b4add22d46db0f135842469a2bb150b")
++set(krita5_xmlgui_hash_expected "8505185a1a0c267911ba1a4b30201065")
  
  # You can stop reading now, the stuff that follows doesn't need to be modified.
  # ==============================================================================
 diff --git a/krita/krita5.xmlgui b/krita/krita5.xmlgui
-index a1cd0da..c2b3cd8 100644
+index a1cd0da..08bc0da 100644
 --- a/krita/krita5.xmlgui
 +++ b/krita/krita5.xmlgui
-@@ -377,6 +377,47 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -377,6 +377,48 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
        <Action name="QMic"/>
        <Action name="QMicAgain"/>
      </Menu>
@@ -35,72 +35,103 @@ index a1cd0da..c2b3cd8 100644
 +      <text>&amp;Studio</text>
 +      <Menu name="rebuildPainting">
 +        <text>Paint</text>
-+        <Action name="KritaShape/KisToolBrush"/>
-+        <Action name="erase_action"/>
-+        <Action name="KritaFill/KisToolFill"/>
-+        <Action name="KritaSelected/KisToolColorSampler"/>
-+        <Action name="KritaFill/KisToolGradient"/>
++        <Action name="studio_brush"/>
++        <Action name="studio_eraser"/>
++        <Action name="studio_fill"/>
++        <Action name="studio_sampler"/>
++        <Action name="studio_gradient"/>
 +        <Action name="paintop_options"/>
 +      </Menu>
 +      <Menu name="rebuildSelection">
 +        <text>Selection and transform</text>
-+        <Action name="KisToolSelectOutline"/>
-+        <Action name="KisToolSelectContiguous"/>
-+        <Action name="select_all"/>
-+        <Action name="deselect"/>
++        <Action name="studio_lasso"/>
++        <Action name="studio_wand"/>
++        <Action name="studio_select_all"/>
++        <Action name="studio_deselect"/>
 +        <Separator/>
-+        <Action name="KisToolTransform"/>
-+        <Action name="KritaTransform/KisToolMove"/>
++        <Action name="studio_transform"/>
++        <Action name="studio_move"/>
 +      </Menu>
 +      <Menu name="rebuildLayers">
 +        <text>Layers</text>
-+        <Action name="add_new_paint_layer"/>
-+        <Action name="add_new_group_layer"/>
-+        <Action name="duplicatelayer"/>
-+        <Action name="layer_properties"/>
++        <Action name="studio_layer_new"/>
++        <Action name="studio_layer_group"/>
++        <Action name="studio_layer_duplicate"/>
++        <Action name="studio_layer_properties"/>
 +        <Separator/>
-+        <Action name="toggle_layer_alpha_lock"/>
-+        <Action name="toggle_layer_inherit_alpha"/>
-+        <Action name="create_quick_clipping_group"/>
++        <Action name="studio_alpha_lock"/>
++        <Action name="studio_alpha_inherit"/>
++        <Action name="studio_clipping_group"/>
 +      </Menu>
 +      <Menu name="rebuildText">
 +        <text>Editable text</text>
-+        <Action name="SvgTextTool"/>
-+        <Action name="add_new_shape_layer"/>
-+        <Action name="InteractionTool"/>
++        <Action name="studio_text_insert"/>
++        <Action name="studio_text_edit"/>
++        <Action name="studio_vector_layer"/>
++        <Action name="studio_select_shapes"/>
 +      </Menu>
-+      <Action name="filter_gallery"/>
-+      <Action name="file_export_file"/>
++      <Action name="studio_filters"/>
++      <Action name="studio_export"/>
 +    </Menu>
      <Menu name="tools">
        <text>&amp;Tools</text>
        <Menu name="scripts"><text>Scripts</text></Menu>
-@@ -459,6 +500,20 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -459,6 +501,20 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
      <Action name="select_layout"/>
      <Action name="workspaces"/>
    </ToolBar>
 +  <ToolBar name="rebuildQuickTools" fullWidth="true" position="top">
 +    <Text>Quick drawing</Text>
-+    <Action name="KritaShape/KisToolBrush"/>
-+    <Action name="erase_action"/>
-+    <Action name="KritaFill/KisToolFill"/>
-+    <Action name="KritaSelected/KisToolColorSampler"/>
++    <Action name="studio_brush"/>
++    <Action name="studio_eraser"/>
++    <Action name="studio_fill"/>
++    <Action name="studio_sampler"/>
 +    <Separator/>
-+    <Action name="SvgTextTool"/>
-+    <Action name="KisToolSelectOutline"/>
-+    <Action name="KisToolTransform"/>
++    <Action name="studio_text_insert"/>
++    <Action name="studio_lasso"/>
++    <Action name="studio_transform"/>
 +    <Separator/>
-+    <Action name="add_new_paint_layer"/>
-+    <Action name="filter_gallery"/>
++    <Action name="studio_layer_new"/>
++    <Action name="studio_filters"/>
 +  </ToolBar>
    <ToolBar name="customToolBar1" fullWidth="false" position="top">
      <Text>Custom toolbar 1</Text>
    </ToolBar>
+diff --git a/libs/ui/CMakeLists.txt b/libs/ui/CMakeLists.txt
+index 767bc9b..236745c 100644
+--- a/libs/ui/CMakeLists.txt
++++ b/libs/ui/CMakeLists.txt
+@@ -433,6 +433,7 @@ set(kritaui_LIB_SRCS
+     KisImportUserFeedbackInterface.cpp
+     kis_async_action_feedback.cpp
+     KisMainWindow.cpp
++    KisStudioActionAdapter.cpp
+     KisOpenPane.cpp
+     KisPart.cpp
+     KisTemplate.cpp
 diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
-index d611b3a..9d939ef 100644
+index d611b3a..dd26fe2 100644
 --- a/libs/ui/KisMainWindow.cpp
 +++ b/libs/ui/KisMainWindow.cpp
-@@ -3210,6 +3210,12 @@ void KisMainWindow::applyToolBarLayout()
+@@ -139,6 +139,7 @@
+ #include "kis_statusbar.h"
+ #include "KisView.h"
+ #include "KisViewManager.h"
++#include "KisStudioActionAdapter.h"
+ #include "thememanager.h"
+ #include "kis_animation_importer.h"
+ #include "dialogs/kis_dlg_import_image_sequence.h"
+@@ -593,6 +594,9 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+     // Make sure the python plugins create their actions in time
+     KisPart::instance()->notifyMainWindowIsBeingCreated(this);
+ 
++    // Bind the Studio UI only after native actions have been registered.
++    new KisStudioActionAdapter(actionCollection(), d->viewManager, this);
++
+     // If we have customized the toolbars, load that first
+     setLocalXMLFile(KoResourcePaths::locateLocal("data", "krita5.xmlgui"));
+     setXMLFile(":/kxmlgui5/krita5.xmlgui");
+@@ -3210,6 +3214,12 @@ void KisMainWindow::applyToolBarLayout()
          toolBar->layout()->setSpacing(4);
          toolBar->setStyleSheet("QToolBar { border: none }"); // has a border in "Fusion" style that people don't like
  
@@ -113,3 +144,245 @@ index d611b3a..9d939ef 100644
          // Hide text for buttons with an icon in the toolbar
          Q_FOREACH (QAction *ac, toolBar->actions()){
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
+diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
+new file mode 100644
+index 0000000..0af038d
+--- /dev/null
++++ b/libs/ui/KisStudioActionAdapter.cpp
+@@ -0,0 +1,113 @@
++// SPDX-License-Identifier: GPL-3.0-only
++
++#include "KisStudioActionAdapter.h"
++#include "KisStudioCommandBinding.h"
++
++#include <QDebug>
++#include <kactioncollection.h>
++#include <klocalizedstring.h>
++
++#include "KisDocument.h"
++#include "KisViewManager.h"
++#include "kis_image.h"
++#include "kis_node.h"
++#include "kis_node_manager.h"
++
++KisStudioActionAdapter::KisStudioActionAdapter(KisKActionCollection *collection,
++                                               KisViewManager *view, QObject *parent)
++    : QObject(parent)
++    , m_collection(collection)
++    , m_view(view)
++{
++    const Context write = Context::WritableDocument;
++    const Context document = Context::Document;
++
++    bind("studio_brush", "KritaShape/KisToolBrush", i18n("Brush"), write);
++    bind("studio_eraser", "erase_action", i18n("Eraser Mode"), write);
++    bind("studio_fill", "KritaFill/KisToolFill", i18n("Fill"), write);
++    bind("studio_sampler", "KritaSelected/KisToolColorSampler", i18n("Color Picker"), document);
++    bind("studio_gradient", "KritaFill/KisToolGradient", i18n("Gradient"), write);
++    bind("studio_lasso", "KisToolSelectOutline", i18n("Lasso"), document);
++    bind("studio_wand", "KisToolSelectContiguous", i18n("Magic Wand"), document);
++    bind("studio_select_all", "select_all", i18n("Select All"), document);
++    bind("studio_deselect", "deselect", i18n("Deselect"), document);
++    bind("studio_transform", "KisToolTransform", i18n("Transform"), write);
++    bind("studio_move", "KritaTransform/KisToolMove", i18n("Move"), write);
++
++    bind("studio_layer_new", "add_new_paint_layer", i18n("New Paint Layer"), write);
++    bind("studio_layer_group", "add_new_group_layer", i18n("New Group"), write);
++    bind("studio_layer_duplicate", "duplicatelayer", i18n("Duplicate Layer"), write);
++    bind("studio_layer_properties", "layer_properties", i18n("Layer Properties"), write);
++    bind("studio_alpha_lock", "toggle_layer_alpha_lock", i18n("Alpha Lock"), write);
++    bind("studio_alpha_inherit", "toggle_layer_inherit_alpha", i18n("Inherit Alpha"), write);
++    bind("studio_clipping_group", "create_quick_clipping_group", i18n("Create Clipping Group"), write);
++
++    // Text insertion delegates placement and automatic vector-layer creation
++    // to SvgTextTool. Editing intentionally never issues a layer-add command.
++    bind("studio_text_insert", "SvgTextTool", i18n("Text"), write);
++    bind("studio_text_edit", "SvgTextTool", i18n("Edit Existing Text"), Context::EditableVectorLayer);
++    bind("studio_vector_layer", "add_new_shape_layer", i18n("New Vector Layer"), write);
++    bind("studio_select_shapes", "InteractionTool", i18n("Select Shapes"), document);
++    bind("studio_filters", "filter_gallery", i18n("Filters"), write);
++    bind("studio_export", "file_export_file", i18n("Export"), document);
++
++    connect(view, &KisViewManager::viewChanged, this, &KisStudioActionAdapter::observeDocument);
++    connect(view->nodeManager(), &KisNodeManager::sigNodeActivated, this, &KisStudioActionAdapter::refresh);
++    observeDocument();
++}
++
++bool KisStudioActionAdapter::allows(Context context) const
++{
++    KisDocument *document = m_view ? m_view->document() : nullptr;
++    if (!document) {
++        return false;
++    }
++    if (context == Context::Document) {
++        return true;
++    }
++    if (!document->isReadWrite()) {
++        return false;
++    }
++    if (context == Context::WritableDocument) {
++        return true;
++    }
++    const KisNodeSP node = m_view->activeNode();
++    return node && node->inherits("KisShapeLayer") && node->isEditable(false);
++}
++
++void KisStudioActionAdapter::bind(const char *id, const char *nativeId,
++                                  const QString &label, Context context)
++{
++    QAction *source = m_collection->action(QString::fromLatin1(nativeId));
++    if (!source) {
++        qWarning() << "Studio native action unavailable:" << nativeId;
++    }
++    auto *binding = new KisStudioCommandBinding(source, label, [this, context] {
++        return allows(context);
++    }, this);
++    m_collection->addAction(QString::fromLatin1(id), binding->action());
++    m_bindings.append(binding);
++}
++
++void KisStudioActionAdapter::observeDocument()
++{
++    disconnect(m_readWriteConnection);
++    disconnect(m_nodeChangeConnection);
++    KisDocument *document = m_view ? m_view->document() : nullptr;
++    if (document) {
++        m_readWriteConnection = connect(document, &KisDocument::sigReadWriteChanged,
++                                        this, &KisStudioActionAdapter::refresh);
++        if (document->image()) {
++            m_nodeChangeConnection = connect(document->image().data(), &KisImage::sigNodeChanged,
++                                             this, &KisStudioActionAdapter::refresh);
++        }
++    }
++    refresh();
++}
++
++void KisStudioActionAdapter::refresh()
++{
++    for (KisStudioCommandBinding *binding : m_bindings) {
++        binding->refresh();
++    }
++}
+diff --git a/libs/ui/KisStudioActionAdapter.h b/libs/ui/KisStudioActionAdapter.h
+new file mode 100644
+index 0000000..5fc091e
+--- /dev/null
++++ b/libs/ui/KisStudioActionAdapter.h
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef KIS_STUDIO_ACTION_ADAPTER_H
++#define KIS_STUDIO_ACTION_ADAPTER_H
++
++#include <QList>
++#include <QObject>
++#include <QPointer>
++
++class KisKActionCollection;
++class KisStudioCommandBinding;
++class KisViewManager;
++
++// Translates stable Studio command IDs into Krita's existing actions.
++class KisStudioActionAdapter : public QObject
++{
++public:
++    KisStudioActionAdapter(KisKActionCollection *collection, KisViewManager *view,
++                           QObject *parent);
++
++private:
++    enum class Context { Document, WritableDocument, EditableVectorLayer };
++
++    bool allows(Context context) const;
++    void bind(const char *id, const char *nativeId, const QString &label, Context context);
++    void observeDocument();
++    void refresh();
++
++    KisKActionCollection *m_collection;
++    QPointer<KisViewManager> m_view;
++    QList<KisStudioCommandBinding *> m_bindings;
++    QMetaObject::Connection m_readWriteConnection;
++    QMetaObject::Connection m_nodeChangeConnection;
++};
++
++#endif
+diff --git a/libs/ui/KisStudioCommandBinding.h b/libs/ui/KisStudioCommandBinding.h
+new file mode 100644
+index 0000000..4721629
+--- /dev/null
++++ b/libs/ui/KisStudioCommandBinding.h
+@@ -0,0 +1,76 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef KIS_STUDIO_COMMAND_BINDING_H
++#define KIS_STUDIO_COMMAND_BINDING_H
++
++#include <QAction>
++#include <QIcon>
++#include <QObject>
++#include <QPointer>
++#include <functional>
++#include <utility>
++
++// One presentation action, one real engine action. No painting or document
++// state lives here. The original QAction owns the operation and its shortcut.
++class KisStudioCommandBinding : public QObject
++{
++public:
++    using Guard = std::function<bool()>;
++
++    KisStudioCommandBinding(QAction *source, const QString &label, Guard guard, QObject *parent = nullptr)
++        : QObject(parent)
++        , m_source(source)
++        , m_proxy(new QAction(label, this))
++        , m_guard(std::move(guard))
++    {
++        m_proxy->setIconText(label);
++        if (source) {
++            connect(source, &QAction::changed, this, &KisStudioCommandBinding::refresh);
++            connect(source, &QObject::destroyed, this, [this] {
++                m_source = nullptr;
++                refresh();
++            });
++        }
++        connect(m_proxy.data(), &QAction::triggered, this, [this] {
++            // Revalidate even if the context changed between rendering and click.
++            QPointer<KisStudioCommandBinding> self(this);
++            if (canInvoke()) {
++                m_source->trigger();
++            }
++            if (self) {
++                self->refresh();
++            }
++        });
++        refresh();
++    }
++
++    QAction *action() const { return m_proxy.data(); }
++
++    void refresh()
++    {
++        if (!m_proxy) {
++            return;
++        }
++        m_proxy->setEnabled(canInvoke());
++        m_proxy->setCheckable(m_source && m_source->isCheckable());
++        m_proxy->setChecked(m_source && m_source->isChecked());
++        if (m_source) {
++            m_proxy->setIcon(m_source->icon());
++            m_proxy->setToolTip(m_source->toolTip());
++            m_proxy->setStatusTip(m_source->statusTip());
++        } else {
++            m_proxy->setIcon(QIcon());
++        }
++    }
++
++private:
++    bool canInvoke() const
++    {
++        return m_source && m_source->isEnabled() && (!m_guard || m_guard());
++    }
++
++    QPointer<QAction> m_source;
++    QPointer<QAction> m_proxy;
++    Guard m_guard;
++};
++
++#endif

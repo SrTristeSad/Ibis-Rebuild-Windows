@@ -1,4 +1,4 @@
-"""Static integration contract, not a GUI or engine test."""
+"""Static integration checks against the pinned upstream sources."""
 # SPDX-License-Identifier: GPL-3.0-only
 import hashlib
 import re
@@ -29,18 +29,31 @@ for kind in ("Menu", "ToolBar"):
 registered = names(old)
 for action_file in root.rglob("*.action"):
     registered.update(re.findall(r'<Action\s+name="([^"]+)"', action_file.read_text(encoding="utf-8")))
-unknown = (names(studio) | names(quick)) - registered
-assert not unknown, f"unmapped action IDs: {unknown}"
 
-expected = {"KritaShape/KisToolBrush", "erase_action", "KritaFill/KisToolFill",
-            "KritaSelected/KisToolColorSampler", "SvgTextTool", "KisToolSelectOutline",
-            "KisToolTransform", "add_new_paint_layer", "filter_gallery"}
+adapter = (root / "libs/ui/KisStudioActionAdapter.cpp").read_text(encoding="utf-8")
+pairs = re.findall(r'bind\("([^"]+)", "([^"]+)"', adapter)
+bindings = dict(pairs)
+assert len(pairs) == len(bindings) == 24
+assert set(bindings.values()) <= registered, "native action not declared upstream"
+assert not (set(bindings) & registered), "Studio ID collides with a native ID"
+assert names(studio) | names(quick) == set(bindings) | {"paintop_options"}
+expected = {"studio_brush", "studio_eraser", "studio_fill", "studio_sampler",
+            "studio_text_insert", "studio_lasso", "studio_transform",
+            "studio_layer_new", "studio_filters"}
 assert names(quick) == expected, "quick toolbar changed unexpectedly"
 text = studio.find("k:Menu[@name='rebuildText']", namespace)
 assert text is not None
-assert {"SvgTextTool", "add_new_shape_layer", "InteractionTool"} <= names(text)
+assert {"studio_text_insert", "studio_text_edit", "studio_vector_layer", "studio_select_shapes"} == names(text)
+assert bindings["studio_text_insert"] == bindings["studio_text_edit"] == "SvgTextTool"
+assert bindings["studio_vector_layer"] == "add_new_shape_layer"
+assert re.search(r'bind\("studio_text_edit"[^\n]+Context::EditableVectorLayer\);', adapter)
+assert 'node->inherits("KisShapeLayer") && node->isEditable(false)' in adapter
+main = (root / "libs/ui/KisMainWindow.cpp").read_text(encoding="utf-8")
+assert main.index("new KisStudioActionAdapter(") < main.index("guiFactory()->addClient(this)")
+assert main.index("notifyMainWindowIsBeingCreated(this)") < main.index("new KisStudioActionAdapter(")
+assert "KisStudioActionAdapter.cpp" in (root / "libs/ui/CMakeLists.txt").read_text()
 cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
-assert "set(KRITA5_XMLGUI_VERSION 545)" in cmake
-print(f"OK: {len(names(quick))} quick controls, {len(names(studio))} studio actions, XML guard and original menus preserved.")
+assert "set(KRITA5_XMLGUI_VERSION 546)" in cmake
+print("OK: 24 bindings, 9 quick controls, native targets and original menus preserved.")

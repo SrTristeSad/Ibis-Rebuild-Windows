@@ -27,8 +27,9 @@ motor de traço, composição ou arquivo deve ser introduzida para esse fim.
 3. Selecionar por laço e varinha, transformar e desfazer. Confirmar que a
    ação não altera camadas não selecionadas.
 4. **Texto**: abrir uma obra, criar um texto pela ferramenta de texto ou
-   criar uma camada vetorial e inserir texto. Selecionar de novo, editar
-   conteúdo, fonte e alinhamento pela ferramenta nativa; salvar .kra, fechar,
+   criar uma camada vetorial e inserir texto. Selecionar a camada vetorial novamente, usar Studio > Editable text >
+   Edit Existing Text e clicar no objeto textual para editar conteúdo, fonte e
+   alinhamento pela ferramenta nativa; salvar .kra, fechar,
    reabrir e editar o mesmo conteúdo. Conferir desfazer/refazer. Não rasterizar.
 5. Criar uma camada, duplicá-la, bloquear alfa, agrupá-la e testar recorte.
    A herança alfa do Krita é própria de sua arquitetura de grupos.
@@ -37,6 +38,6 @@ motor de traço, composição ou arquivo deve ser introduzida para esse fim.
 7. Testar menu Studio, atalhos e barra com janela pequena, DPI elevado e
    tema claro/escuro.
 
-Próxima implementação após a primeira compilação homologada: fluxo de
-edição de texto a partir do painel de camadas, com ações explícitas de
-inserção/reedição, mantendo o texto vetorial original e sua persistência.
+O adaptador já oferece comandos de inserção/reedição no menu Studio.
+A próxima etapa é expor esse fluxo no próprio painel de camadas e testar
+a persistência e edição dos objetos no Windows.
