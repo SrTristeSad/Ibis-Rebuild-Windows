@@ -80,3 +80,28 @@ contorno aplicam ao trecho. Alinhamento usa o modelo de parágrafo.
 
 A aplicação e verificações estáticas do patch não substituem a homologação
 interativa da interface e das propriedades SVG no Windows.
+
+## Transformação vetorial do texto
+
+1. Selecionar a camada de texto e clicar **Transform Text** (ou
+   **Move, Rotate, Resize** no painel rápido).
+2. Mover arrastando dentro da caixa; redimensionar pelas alças; girar
+   arrastando logo fora de um canto. Shift mantém proporções ao
+   redimensionar. Ctrl redimensiona a partir do centro; Alt/Ctrl
+   ao girar encaixa em passos de 45 graus.
+3. Usar **Edit Existing Text** para voltar à edição do mesmo texto,
+   sem nova seleção quando somente esse objeto está selecionado.
+4. Confirmar que mover, girar, escalar e desfazer/refazer são operações
+   vetoriais e que texto, fonte, contorno e outras camadas permanecem
+   editáveis. Salvar .kra, fechar e verificar após reabrir.
+5. Repetir com texto rotacionado, múltiplos objetos na mesma camada,
+   outros objetos vetoriais na camada, camada bloqueada e dois documentos.
+   Sem seleção inequívoca, cancelar o seletor não deve alterar a obra.
+6. Testar com mouse e mesa digitalizadora; testar alças com zoom e DPI alto.
+   O modo de dimensões exatas continua nas opções nativas da ferramenta.
+
+A escala segue as regras originais do Krita, incluindo suas particularidades
+para texto em caminho ou contornos. Depois de entrar na ferramenta vetorial,
+também é possível selecionar outras formas clicando nelas; o adaptador não
+restringe o comportamento geral do Krita. Testes interativos no Windows
+continuam pendentes.

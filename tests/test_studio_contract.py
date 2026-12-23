@@ -33,17 +33,17 @@ for action_file in root.rglob("*.action"):
 adapter = (root / "libs/ui/KisStudioActionAdapter.cpp").read_text(encoding="utf-8")
 pairs = re.findall(r'bind\("([^"]+)", "([^"]+)"', adapter)
 bindings = dict(pairs)
-assert len(pairs) == len(bindings) == 24
+assert len(pairs) == len(bindings) == 25
 assert set(bindings.values()) <= registered, "native action not declared upstream"
 assert not (set(bindings) & registered), "Studio ID collides with a native ID"
 assert names(studio) | names(quick) == set(bindings) | {"paintop_options"}
 expected = {"studio_brush", "studio_eraser", "studio_fill", "studio_sampler",
-            "studio_text_insert", "studio_lasso", "studio_transform",
+            "studio_text_insert", "studio_text_edit", "studio_text_transform", "studio_lasso", "studio_transform",
             "studio_layer_new", "studio_filters"}
 assert names(quick) == expected, "quick toolbar changed unexpectedly"
 text = studio.find("k:Menu[@name='rebuildText']", namespace)
 assert text is not None
-assert {"studio_text_insert", "studio_text_edit", "studio_vector_layer", "studio_select_shapes"} == names(text)
+assert {"studio_text_insert", "studio_text_edit", "studio_text_transform", "studio_vector_layer", "studio_select_shapes"} == names(text)
 assert bindings["studio_text_insert"] == bindings["studio_text_edit"] == "SvgTextTool"
 assert bindings["studio_vector_layer"] == "add_new_shape_layer"
 assert re.search(r'bind\("studio_text_edit"[^\n]+Context::EditableTextLayer,', adapter)
@@ -71,8 +71,8 @@ assert "KisStudioActionAdapter.cpp" in (root / "libs/ui/CMakeLists.txt").read_te
 cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
-assert "set(KRITA5_XMLGUI_VERSION 546)" in cmake
-print("OK: 24 bindings, 9 quick controls, native targets, layer text button and original menus preserved.")
+assert "set(KRITA5_XMLGUI_VERSION 547)" in cmake
+print("OK: 25 bindings, 11 quick controls, native targets, layer text button and original menus preserved.")
 
 text_root = root / "plugins/dockers/textproperties"
 qml = (text_root / "qml/TextProperties.qml").read_text(encoding="utf-8")
@@ -101,3 +101,34 @@ assert observer.count("model->textData.get() != before") == 3
 assert "fontFamilies = fontFamilies.slice();" in (text_root / "qml/FontFamily.qml").read_text()
 assert "onToggled: setAlignmentFromButtons" not in (text_root / "qml/TextAlign.qml").read_text()
 print("OK: quick text controls, native models, editable selection guards and advanced tabs preserved (static checks).")
+
+# The selected text is retained across both modes, and the vector engine
+# performs real interactions and records its own undo commands.
+assert bindings["studio_text_transform"] == bindings["studio_select_shapes"] == "InteractionTool"
+assert re.search(r'bind\("studio_text_transform"[^\n]+Context::EditableTextLayer,', adapter)
+assert 'activateTextTool(nativeAction, QStringLiteral("InteractionTool")' in adapter
+assert 'activateTextTool(nativeAction, QStringLiteral("SvgTextTool")' in adapter
+assert "candidates.contains(selectedText)" in adapter and "target = selectedText;" in adapter
+assert "if (!target && candidates.size() == 1)" in adapter
+assert "if (!target) {" in adapter
+assert "activeToolId() != toolId" in adapter
+assert ui.find(".//widget[@name='bnStudioTransformText']") is not None
+assert 'bnStudioTransformText->setDefaultAction(transformText)' in docker
+assert docker.count('bnStudioTransformText->setDefaultAction(nullptr)') == 2
+assert 'menu.addAction(transformText)' in docker
+assert "canvasObserver.switchQuickTextTool()" in qml
+assert "canvasObserver.quickTextSwitchAvailable" in qml
+assert "canvasObserver.quickTextTransforming" in qml
+assert 'transforming ? "studio_text_edit" : "studio_text_transform"' in observer
+assert "selectedQuickTextShape() != shape" in observer
+native = root / "plugins/tools/defaulttool/defaulttool"
+default_tool = (native / "DefaultTool.cpp").read_text(encoding="utf-8")
+for strategy, command in (("Move", "KoShapeMoveCommand"), ("Rotate", "KoShapeTransformCommand"), ("Resize", "KoShapeResizeCommand")):
+    assert "new Shape" + strategy + "Strategy" in default_tool
+    impl = (native / f"Shape{strategy}Strategy.cpp").read_text(encoding="utf-8")
+    assert "selectedEditableShapes()" in impl
+    assert "new " + command in impl and "createCommand()" in impl
+assert 'KoInteractionTool_ID' in (native / "DefaultToolFactory.cpp").read_text(encoding="utf-8")
+assert "Qt::ShiftModifier" in (native / "ShapeResizeStrategy.cpp").read_text(encoding="utf-8")
+assert "Qt::AltModifier | Qt::ControlModifier" in (native / "ShapeRotateStrategy.cpp").read_text(encoding="utf-8")
+print("OK: selected text retained; transformation delegates to native vector move, rotate, resize and undo strategies (static checks).")

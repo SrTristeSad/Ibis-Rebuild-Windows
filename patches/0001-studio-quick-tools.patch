@@ -1,5 +1,5 @@
 diff --git a/krita/CMakeLists.txt b/krita/CMakeLists.txt
-index e47ec92..0f8a050 100644
+index e47ec92..be1013b 100644
 --- a/krita/CMakeLists.txt
 +++ b/krita/CMakeLists.txt
 @@ -126,17 +126,12 @@ endif()
@@ -14,20 +14,20 @@ index e47ec92..0f8a050 100644
 -    set(KRITA5_XMLGUI_VERSION 543)
 -endif()
 +# The new Studio menu and Quick drawing toolbar apply to all platforms.
-+set(KRITA5_XMLGUI_VERSION 546)
++set(KRITA5_XMLGUI_VERSION 547)
  
  # After updating the version number properly, put the new hash that the CMake
  # error lists as the "actual hash" here.
 -set(krita5_xmlgui_hash_expected "b74fdc4f3bafac700be2db906a424542")
-+set(krita5_xmlgui_hash_expected "8505185a1a0c267911ba1a4b30201065")
++set(krita5_xmlgui_hash_expected "1cfc4d3a25b0c66215c633818f785fc6")
  
  # You can stop reading now, the stuff that follows doesn't need to be modified.
  # ==============================================================================
 diff --git a/krita/krita5.xmlgui b/krita/krita5.xmlgui
-index a1cd0da..08bc0da 100644
+index a1cd0da..5d0f7e8 100644
 --- a/krita/krita5.xmlgui
 +++ b/krita/krita5.xmlgui
-@@ -377,6 +377,48 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -377,6 +377,49 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
        <Action name="QMic"/>
        <Action name="QMicAgain"/>
      </Menu>
@@ -67,6 +67,7 @@ index a1cd0da..08bc0da 100644
 +        <text>Editable text</text>
 +        <Action name="studio_text_insert"/>
 +        <Action name="studio_text_edit"/>
++        <Action name="studio_text_transform"/>
 +        <Action name="studio_vector_layer"/>
 +        <Action name="studio_select_shapes"/>
 +      </Menu>
@@ -76,7 +77,7 @@ index a1cd0da..08bc0da 100644
      <Menu name="tools">
        <text>&amp;Tools</text>
        <Menu name="scripts"><text>Scripts</text></Menu>
-@@ -459,6 +501,20 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -459,6 +502,22 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
      <Action name="select_layout"/>
      <Action name="workspaces"/>
    </ToolBar>
@@ -88,6 +89,8 @@ index a1cd0da..08bc0da 100644
 +    <Action name="studio_sampler"/>
 +    <Separator/>
 +    <Action name="studio_text_insert"/>
++    <Action name="studio_text_edit"/>
++    <Action name="studio_text_transform"/>
 +    <Action name="studio_lasso"/>
 +    <Action name="studio_transform"/>
 +    <Separator/>
@@ -146,10 +149,10 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000..893e11f
+index 0000000..ee954d2
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,270 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
@@ -207,7 +210,15 @@ index 0000000..893e11f
 +    // to SvgTextTool. Editing intentionally never issues a layer-add command.
 +    bind("studio_text_insert", "SvgTextTool", i18n("Text"), write);
 +    bind("studio_text_edit", "SvgTextTool", i18n("Edit Existing Text"), Context::EditableTextLayer,
-+         [this](QAction *nativeAction) { editText(nativeAction); });
++         [this](QAction *nativeAction) {
++             activateTextTool(nativeAction, QStringLiteral("SvgTextTool"), i18n("Edit Existing Text"));
++         });
++    // Transform the vector text object, not the contents of the layer.
++    // InteractionTool owns its canvas handles, snapping and undo commands.
++    bind("studio_text_transform", "InteractionTool", i18n("Transform Text"), Context::EditableTextLayer,
++         [this](QAction *nativeAction) {
++             activateTextTool(nativeAction, QStringLiteral("InteractionTool"), i18n("Transform Text"));
++         });
 +    bind("studio_vector_layer", "add_new_shape_layer", i18n("New Vector Layer"), write);
 +    bind("studio_select_shapes", "InteractionTool", i18n("Select Shapes"), document);
 +    bind("studio_filters", "filter_gallery", i18n("Filters"), write);
@@ -309,7 +320,8 @@ index 0000000..893e11f
 +    return result;
 +}
 +
-+void KisStudioActionAdapter::editText(QAction *nativeAction)
++void KisStudioActionAdapter::activateTextTool(QAction *nativeAction, const QString &toolId,
++                                               const QString &dialogTitle)
 +{
 +    if (!allows(Context::EditableTextLayer) || !nativeAction || !nativeAction->isEnabled()) {
 +        return;
@@ -323,8 +335,25 @@ index 0000000..893e11f
 +        return;
 +    }
 +
-+    KoSvgTextShape *target = candidates.first();
-+    if (candidates.size() > 1) {
++    // Switching between editing and transformation must keep the exact
++    // selected text, even on a layer containing multiple text objects.
++    KoSvgTextShape *target = nullptr;
++    KisCanvas2 *initialCanvas = m_view->canvasBase();
++    auto *initialLayer = dynamic_cast<KisShapeLayer *>(targetLayer.data());
++    if (initialCanvas && initialLayer && initialCanvas->shapeManager() == initialLayer->shapeManager()
++        && initialCanvas->shapeManager()->selection()) {
++        const auto selection = initialCanvas->shapeManager()->selection()->selectedShapes();
++        if (selection.size() == 1) {
++            auto *selectedText = dynamic_cast<KoSvgTextShape *>(selection.first());
++            if (candidates.contains(selectedText)) {
++                target = selectedText;
++            }
++        }
++    }
++    if (!target && candidates.size() == 1) {
++        target = candidates.first();
++    }
++    if (!target) {
 +        QStringList labels;
 +        for (int i = 0; i < candidates.size(); ++i) {
 +            QString preview = candidates.at(i)->plainText().simplified();
@@ -338,7 +367,7 @@ index 0000000..893e11f
 +        }
 +        bool accepted = false;
 +        const QString choice = QInputDialog::getItem(m_view->mainWindowAsQWidget(),
-+            i18n("Edit Existing Text"), i18n("Select the text to edit:"), labels, 0, false, &accepted);
++            dialogTitle, i18n("Select the text object:"), labels, 0, false, &accepted);
 +        const int chosen = labels.indexOf(choice);
 +        if (!self || !accepted || chosen < 0) {
 +            return;
@@ -354,10 +383,12 @@ index 0000000..893e11f
 +        return;
 +    }
 +
-+    native->trigger();
++    if (KoToolManager::instance()->activeToolId() != toolId) {
++        native->trigger();
++    }
 +    if (!self || !m_view || !document || m_view->document() != document.data()
 +        || m_view->activeNode() != targetLayer || !editableTextShapes().contains(target)
-+        || KoToolManager::instance()->activeToolId() != QStringLiteral("SvgTextTool")) {
++        || KoToolManager::instance()->activeToolId() != toolId) {
 +        return;
 +    }
 +    KisCanvas2 *canvas = m_view->canvasBase();
@@ -371,11 +402,15 @@ index 0000000..893e11f
 +    }
 +
 +    KoSelection *selection = canvas->shapeManager()->selection();
++    if (!selection) {
++        return;
++    }
 +    if (selection->selectedShapes() != QList<KoShape *>{target}) {
 +        selection->deselectAll();
 +        selection->select(target);
 +    }
-+    // SvgTextTool observes the selected shape and enters native text mode.
++    // Both native tools observe selection changes. SvgTextTool edits the
++    // characters; InteractionTool displays the vector transformation handles.
 +    // No new layer, direct pixel edits, or custom undo commands are needed.
 +    if (canvas->canvasWidget()) {
 +        canvas->canvasWidget()->setFocus(Qt::OtherFocusReason);
@@ -390,7 +425,7 @@ index 0000000..893e11f
 +}
 diff --git a/libs/ui/KisStudioActionAdapter.h b/libs/ui/KisStudioActionAdapter.h
 new file mode 100644
-index 0000000..74771bb
+index 0000000..a934dcd
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.h
 @@ -0,0 +1,44 @@
@@ -423,7 +458,7 @@ index 0000000..74771bb
 +    void bind(const char *id, const char *nativeId, const QString &label, Context context,
 +              std::function<void(QAction *)> dispatch = {});
 +    QList<KoSvgTextShape *> editableTextShapes() const;
-+    void editText(QAction *nativeAction);
++    void activateTextTool(QAction *nativeAction, const QString &toolId, const QString &dialogTitle);
 +    void observeActiveLayer();
 +    void observeDocument();
 +    void refresh();
@@ -535,7 +570,7 @@ index 0000000..4c41d2e
 +
 +#endif
 diff --git a/plugins/dockers/layerdocker/LayerBox.cpp b/plugins/dockers/layerdocker/LayerBox.cpp
-index 0d4c566..d22785b 100644
+index 0d4c566..b1214f5 100644
 --- a/plugins/dockers/layerdocker/LayerBox.cpp
 +++ b/plugins/dockers/layerdocker/LayerBox.cpp
 @@ -58,6 +58,7 @@
@@ -546,7 +581,7 @@ index 0d4c566..d22785b 100644
  #include "kis_action_manager.h"
  #include "widgets/kis_cmb_composite.h"
  #include "kis_slider_spin_box.h"
-@@ -568,6 +569,21 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+@@ -568,6 +569,32 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
  
      m_canvas = dynamic_cast<KisCanvas2*>(canvas);
  
@@ -563,12 +598,23 @@ index 0d4c566..d22785b 100644
 +            m_wdgLayerBox->bnStudioEditText->setDefaultAction(editText);
 +        }
 +    }
++    if (QAction *oldAction = m_wdgLayerBox->bnStudioTransformText->defaultAction()) {
++        m_wdgLayerBox->bnStudioTransformText->setDefaultAction(nullptr);
++        m_wdgLayerBox->bnStudioTransformText->removeAction(oldAction);
++    }
++    m_wdgLayerBox->bnStudioTransformText->setEnabled(false);
++    if (m_canvas) {
++        QAction *transformText = m_canvas->viewManager()->actionCollection()->action("studio_text_transform");
++        if (transformText) {
++            m_wdgLayerBox->bnStudioTransformText->setDefaultAction(transformText);
++        }
++    }
 +
 +
      if (m_canvas) {
          m_image = m_canvas->image();
          Q_EMIT imageChanged();
-@@ -640,6 +656,11 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+@@ -640,6 +667,16 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
  void LayerBox::unsetCanvas()
  {
      setEnabled(false);
@@ -577,10 +623,15 @@ index 0d4c566..d22785b 100644
 +        m_wdgLayerBox->bnStudioEditText->removeAction(oldAction);
 +    }
 +    m_wdgLayerBox->bnStudioEditText->setEnabled(false);
++    if (QAction *oldAction = m_wdgLayerBox->bnStudioTransformText->defaultAction()) {
++        m_wdgLayerBox->bnStudioTransformText->setDefaultAction(nullptr);
++        m_wdgLayerBox->bnStudioTransformText->removeAction(oldAction);
++    }
++    m_wdgLayerBox->bnStudioTransformText->setEnabled(false);
      if (m_canvas) {
          m_newLayerMenu->clear();
      }
-@@ -1189,6 +1210,15 @@ void LayerBox::updateLayerOpMenu(const QModelIndex &index, QMenu &menu) {
+@@ -1189,6 +1226,18 @@ void LayerBox::updateLayerOpMenu(const QModelIndex &index, QMenu &menu) {
      if (index.isValid()) {
          menu.addAction(m_propertiesAction);
  
@@ -591,16 +642,19 @@ index 0d4c566..d22785b 100644
 +            if (QAction *editText = m_canvas->viewManager()->actionCollection()->action("studio_text_edit")) {
 +                menu.addAction(editText);
 +            }
++            if (QAction *transformText = m_canvas->viewManager()->actionCollection()->action("studio_text_transform")) {
++                menu.addAction(transformText);
++            }
 +        }
 +
          KisLayerSP singleLayer = dynamic_cast<KisLayer*>(activeNode.data());
  
          if (singleLayer) {
 diff --git a/plugins/dockers/layerdocker/WdgLayerBox.ui b/plugins/dockers/layerdocker/WdgLayerBox.ui
-index 3e1d256..3da0f0b 100644
+index 3e1d256..55b0bf8 100644
 --- a/plugins/dockers/layerdocker/WdgLayerBox.ui
 +++ b/plugins/dockers/layerdocker/WdgLayerBox.ui
-@@ -304,6 +304,37 @@
+@@ -304,6 +304,68 @@
         </property>
        </widget>
       </item>
@@ -635,17 +689,51 @@ index 3e1d256..3da0f0b 100644
 +       </property>
 +      </widget>
 +     </item>
++     <item>
++      <widget class="QToolButton" name="bnStudioTransformText">
++       <property name="enabled">
++        <bool>false</bool>
++       </property>
++       <property name="minimumSize">
++        <size>
++         <width>28</width>
++         <height>28</height>
++        </size>
++       </property>
++       <property name="toolTip">
++        <string>Move, rotate or resize text</string>
++       </property>
++       <property name="text">
++        <string>Transform Text</string>
++       </property>
++       <property name="iconSize">
++        <size>
++         <width>22</width>
++         <height>22</height>
++        </size>
++       </property>
++       <property name="toolButtonStyle">
++        <enum>Qt::ToolButtonIconOnly</enum>
++       </property>
++       <property name="autoRaise">
++        <bool>true</bool>
++       </property>
++      </widget>
++     </item>
       <item>
        <spacer name="spacer">
         <property name="orientation">
 diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
-index dc9de85..1b53b15 100644
+index dc9de85..b8a7498 100644
 --- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 +++ b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
-@@ -16,6 +16,19 @@
+@@ -16,6 +16,22 @@
  
  #include <lager/state.hpp>
  #include <QApplication>
++#include <QAction>
++#include <kactioncollection.h>
++#include <kis_shape_layer.h>
 +#include <QColorDialog>
 +#include <QBrush>
 +#include <QInputDialog>
@@ -662,7 +750,7 @@ index dc9de85..1b53b15 100644
  
  #include "TextPropertyConfigDialog.h"
  #include "CssStylePresetEditDialog.h"
-@@ -38,6 +51,9 @@ struct TextPropertiesCanvasObserver::Private {
+@@ -38,6 +54,9 @@ struct TextPropertiesCanvasObserver::Private {
      qreal currentDpi{72.0};
      QStringList locales;
      bool hasFocus {true};
@@ -672,7 +760,7 @@ index dc9de85..1b53b15 100644
  };
  
  TextPropertiesCanvasObserver::TextPropertiesCanvasObserver(QObject *parent)
-@@ -63,6 +79,12 @@ TextPropertiesCanvasObserver::TextPropertiesCanvasObserver(QObject *parent)
+@@ -63,6 +82,12 @@ TextPropertiesCanvasObserver::TextPropertiesCanvasObserver(QObject *parent)
              this, SIGNAL(textPropertiesChanged()));
      connect(d->characterModel, SIGNAL(textPropertyChanged()),
              this, SIGNAL(characterPropertiesChanged()));
@@ -685,7 +773,7 @@ index dc9de85..1b53b15 100644
  }
  
  TextPropertiesCanvasObserver::~TextPropertiesCanvasObserver()
-@@ -73,6 +95,8 @@ TextPropertiesCanvasObserver::~TextPropertiesCanvasObserver()
+@@ -73,6 +98,8 @@ TextPropertiesCanvasObserver::~TextPropertiesCanvasObserver()
  void TextPropertiesCanvasObserver::setViewManager(KisViewManager *kisview)
  {
      d->provider = kisview->canvasResourceProvider();
@@ -694,7 +782,7 @@ index dc9de85..1b53b15 100644
      if (d->provider) {
          connect(d->provider, SIGNAL(sigTextPropertiesChanged()),
                  this, SLOT(slotCanvasTextPropertiesChanged()));
-@@ -103,7 +127,23 @@ void TextPropertiesCanvasObserver::setCanvas(KoCanvasBase *canvas)
+@@ -103,7 +130,23 @@ void TextPropertiesCanvasObserver::setCanvas(KoCanvasBase *canvas)
  
      KIS_ASSERT(canvas);
  
@@ -718,7 +806,7 @@ index dc9de85..1b53b15 100644
      if (m_canvas && m_canvas->currentImage()) {
          d->currentDpi = m_canvas->currentImage()->xRes() * 72.0;
          Q_EMIT dpiChanged();
-@@ -112,7 +152,11 @@ void TextPropertiesCanvasObserver::setCanvas(KoCanvasBase *canvas)
+@@ -112,7 +155,11 @@ void TextPropertiesCanvasObserver::setCanvas(KoCanvasBase *canvas)
  
  void TextPropertiesCanvasObserver::unsetCanvas()
  {
@@ -730,7 +818,7 @@ index dc9de85..1b53b15 100644
  }
  
  qreal TextPropertiesCanvasObserver::dpi() const
-@@ -265,3 +309,169 @@ void TextPropertiesCanvasObserver::cloneAndEditPreset(KoResourceSP resource)
+@@ -265,3 +312,221 @@ void TextPropertiesCanvasObserver::cloneAndEditPreset(KoResourceSP resource)
          KisResourceUserOperations::addResourceWithUserInput(qApp->activeWindow(), preset);
      }
  }
@@ -745,10 +833,9 @@ index dc9de85..1b53b15 100644
 +}
 +}
 +
-+KoSvgTextShape *TextPropertiesCanvasObserver::quickShape() const
++KoSvgTextShape *TextPropertiesCanvasObserver::selectedQuickTextShape() const
 +{
-+    if (!m_canvas || !d->provider || !m_canvas->viewManager() ||
-+        KoToolManager::instance()->activeToolId() != QStringLiteral("SvgTextTool")) {
++    if (!m_canvas || !d->provider || !m_canvas->viewManager()) {
 +        return nullptr;
 +    }
 +    auto *view = m_canvas->viewManager();
@@ -759,6 +846,59 @@ index dc9de85..1b53b15 100644
 +    }
 +    const auto shapes = m_canvas->selectedShapesProxy()->selection()->selectedEditableShapes();
 +    return shapes.size() == 1 ? dynamic_cast<KoSvgTextShape *>(shapes.first()) : nullptr;
++}
++
++KoSvgTextShape *TextPropertiesCanvasObserver::quickShape() const
++{
++    return KoToolManager::instance()->activeToolId() == QStringLiteral("SvgTextTool")
++        ? selectedQuickTextShape() : nullptr;
++}
++
++bool TextPropertiesCanvasObserver::quickTextTransforming() const
++{
++    return KoToolManager::instance()->activeToolId() == QStringLiteral("InteractionTool")
++        && selectedQuickTextShape();
++}
++
++bool TextPropertiesCanvasObserver::quickTextSwitchAvailable() const
++{
++    auto *shape = selectedQuickTextShape();
++    if (!shape || (!quickShape() && !quickTextTransforming())) return false;
++    auto *view = m_canvas->viewManager();
++    const auto node = view->activeNode();
++    const auto selected = view->nodeManager()->selectedNodes();
++    auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
++    return layer && selected.size() == 1 && selected.first() == node
++        && layer->shapes().contains(shape);
++}
++
++void TextPropertiesCanvasObserver::switchQuickTextTool()
++{
++    if (!quickTextSwitchAvailable()) return;
++    // The same guarded action is used by the layer panel and menus. Finish
++    // pending native property edits before leaving the text tool.
++    const bool transforming = quickTextTransforming();
++    auto *action = m_canvas->viewManager()->actionCollection()->action(
++        transforming ? "studio_text_edit" : "studio_text_transform");
++    if (!action || !action->isEnabled()) return;
++    const QPointer<QAction> guardedAction(action);
++    const QPointer<TextPropertiesCanvasObserver> self(this);
++    const QPointer<KisCanvas2> canvas(m_canvas);
++    auto *shape = selectedQuickTextShape();
++    if (!transforming) {
++        if (d->textToProviderCompressor.isActive()) {
++            d->textToProviderCompressor.stop();
++            slotTextPropertiesChanged();
++        }
++        if (!self || !canvas || m_canvas != canvas || quickShape() != shape) return;
++        if (d->characterToProviderCompressor.isActive()) {
++            d->characterToProviderCompressor.stop();
++            slotCharacterPropertiesChanged();
++        }
++    }
++    if (!self || !canvas || m_canvas != canvas || selectedQuickTextShape() != shape
++        || !quickTextSwitchAvailable() || quickTextTransforming() != transforming) return;
++    if (guardedAction && guardedAction->isEnabled()) guardedAction->trigger();
 +}
 +
 +bool TextPropertiesCanvasObserver::quickTextEditable() const
@@ -901,7 +1041,7 @@ index dc9de85..1b53b15 100644
 +                     QVariant::fromValue(KoSvgText::StrokeProperty()));
 +}
 diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.h b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.h
-index 7a3c4be..1d32a03 100644
+index 7a3c4be..dcd0413 100644
 --- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.h
 +++ b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.h
 @@ -7,6 +7,7 @@
@@ -921,10 +1061,12 @@ index 7a3c4be..1d32a03 100644
  class TextPropertiesCanvasObserver : public QObject, public KisMainwindowObserver
  {
      Q_OBJECT
-@@ -40,6 +43,12 @@ class TextPropertiesCanvasObserver : public QObject, public KisMainwindowObserve
+@@ -40,6 +43,14 @@ class TextPropertiesCanvasObserver : public QObject, public KisMainwindowObserve
       * whether we want to retrieve the new text property data from the canvas
       *  resource provider (hasFocus = false).
       */
++    Q_PROPERTY(bool quickTextTransforming READ quickTextTransforming NOTIFY quickFormatChanged)
++    Q_PROPERTY(bool quickTextSwitchAvailable READ quickTextSwitchAvailable NOTIFY quickFormatChanged)
 +    Q_PROPERTY(bool quickTextEditable READ quickTextEditable NOTIFY quickFormatChanged)
 +    Q_PROPERTY(bool quickFillIsSolid READ quickFillIsSolid NOTIFY quickFormatChanged)
 +    Q_PROPERTY(bool quickOutlineIsSolid READ quickOutlineIsSolid NOTIFY quickFormatChanged)
@@ -934,11 +1076,13 @@ index 7a3c4be..1d32a03 100644
      Q_PROPERTY(bool hasFocus READ hasFocus WRITE setHasFocus NOTIFY hasFocusChanged)
  public:
      explicit TextPropertiesCanvasObserver(QObject *parent = nullptr);
-@@ -59,7 +68,19 @@ public:
+@@ -59,7 +70,22 @@ public:
      bool hasFocus() const;
      void setHasFocus(const bool focus);
  
 +    bool quickTextEditable() const;
++    bool quickTextTransforming() const;
++    bool quickTextSwitchAvailable() const;
 +    QColor quickFill() const;
 +    bool quickFillIsSolid() const { return quickFill().isValid(); }
 +    bool quickOutlineIsSolid() const { return quickOutline().isValid(); }
@@ -946,6 +1090,7 @@ index 7a3c4be..1d32a03 100644
 +    qreal quickOutlineWidth() const;
 +
  public Q_SLOTS:
++    void switchQuickTextTool();
 +    void chooseQuickFill();
 +    void chooseQuickOutline();
 +    void chooseQuickOutlineWidth();
@@ -954,7 +1099,7 @@ index 7a3c4be..1d32a03 100644
      void slotCanvasTextPropertiesChanged();
      void slotCanvasCharacterPropertiesChanged();
      void slotTextPropertiesChanged();
-@@ -72,6 +93,7 @@ public Q_SLOTS:
+@@ -72,6 +98,7 @@ public Q_SLOTS:
      void editPreset(KoResourceSP resource);
      void cloneAndEditPreset(KoResourceSP resource);
  Q_SIGNALS:
@@ -962,12 +1107,13 @@ index 7a3c4be..1d32a03 100644
      void dpiChanged();
      void localesChanged();
      void textPropertiesChanged();
-@@ -79,6 +101,9 @@ Q_SIGNALS:
+@@ -79,6 +106,10 @@ Q_SIGNALS:
      void characterPropertiesChanged();
      void hasFocusChanged();
  private:
 +    KoSvgTextPropertiesModel *quickModel() const;
 +    KoSvgTextShape *quickShape() const;
++    KoSvgTextShape *selectedQuickTextShape() const;
 +    void setQuickProperty(KoSvgTextPropertiesModel *model, KoSvgTextProperties::PropertyId id, const QVariant &value);
      struct Private;
      const QScopedPointer<Private> d;
@@ -1043,10 +1189,10 @@ index e77c30c..c99473c 100644
          }
      }
 diff --git a/plugins/dockers/textproperties/qml/TextProperties.qml b/plugins/dockers/textproperties/qml/TextProperties.qml
-index dc49471..27bafc3 100644
+index dc49471..3f79326 100644
 --- a/plugins/dockers/textproperties/qml/TextProperties.qml
 +++ b/plugins/dockers/textproperties/qml/TextProperties.qml
-@@ -55,11 +55,120 @@ Control {
+@@ -55,11 +55,129 @@ Control {
          setProperties();
      }
  
@@ -1078,10 +1224,19 @@ index dc49471..27bafc3 100644
 +            width: quickFormatting.availableWidth;
 +            spacing: 5;
 +
++            Button {
++                Layout.fillWidth: true;
++                visible: canvasObserver.quickTextSwitchAvailable;
++                text: canvasObserver.quickTextTransforming ? i18n("Edit Text") : i18n("Move, Rotate, Resize");
++                onClicked: canvasObserver.switchQuickTextTool();
++            }
++
 +            Label {
 +                Layout.fillWidth: true;
 +                wrapMode: Text.WordWrap;
-+                text: !canvasObserver.quickTextEditable ? i18n("Select an editable text object.")
++                text: canvasObserver.quickTextTransforming
++                      ? i18n("Drag inside to move, a handle to resize, or just outside a corner to rotate. Shift keeps proportions.")
++                      : !canvasObserver.quickTextEditable ? i18n("Select an editable text object.")
 +                      : canvasObserver.characterProperties.enabled && canvasObserver.characterProperties.spanSelection
 +                          ? i18n("Formatting selected characters (alignment applies to the paragraph).")
 +                          : i18n("Formatting the text object.");
@@ -1168,7 +1323,7 @@ index dc49471..27bafc3 100644
          Kis.TabButtonBase {
              text: i18nc("@title:tab", "Paragraph")
          }
-@@ -72,6 +181,7 @@ Control {
+@@ -72,6 +190,7 @@ Control {
      }
  
      StackLayout {

@@ -11,7 +11,7 @@ Studio (XMLGUI, toolbar, futuros painéis)
     -> canvas, histórico, camadas e arquivos .kra originais
 ```
 
-`KisStudioActionAdapter` registra 24 comandos em cada janela, depois
+`KisStudioActionAdapter` registra 25 comandos em cada janela, depois
 do registro das ações nativas e antes de construir o XMLGUI.
 `KisStudioCommandBinding` é o ponto comum de encaminhamento: só executa
 se a ação nativa estiver disponível, habilitada e o contexto permitir.
@@ -33,10 +33,17 @@ sem tentar reproduzi-los por uma QAction simples.
 - **Edit Existing Text**: disponível para uma única camada vetorial selecionada e editável de
   documento gravável que contenha texto editável. O painel de camadas
   oferece um botão com a mesma ação e uma opção no menu contextual.
-  Quando há um objeto textual, ele é selecionado diretamente; quando há
-  vários, uma lista com prévias permite escolher ou cancelar. A operação
+  Quando já há um texto selecionado, ele é mantido. Caso contrário,
+  um único objeto é selecionado diretamente ou uma lista com prévias
+  permite escolher entre vários objetos. A operação
   ativa SvgTextTool, seleciona o objeto e devolve o foco ao canvas.
   Não adiciona uma camada nem rasteriza o texto.
+- **Transform Text**: usa o mesmo seletor de objeto, porém ativa
+  InteractionTool (seleção vetorial). O Krita desenha as alças e usa
+  ShapeMoveStrategy, ShapeResizeStrategy e ShapeRotateStrategy e os
+  respectivos comandos de undo. O botão de edição retorna ao texto
+  selecionado. A barra rápida, o painel de camadas, o menu contextual
+  e o painel de formatação rápida oferecem a troca de modo.
 - **New Vector Layer**: solicita a criação de camada vetorial pelo comando
   original, que administra a operação e o histórico.
 
@@ -53,7 +60,7 @@ e depois da mudança de ferramenta, evitando operar sobre outra camada.
 
 ## Verificação
 
-- Contrato estático: IDs únicos, destinos declarados upstream, nove ações
+- Contrato estático: IDs únicos, destinos declarados upstream, onze ações
   rápidas, XML e hash CMake coerentes, integração no build e menus originais.
 - Teste Qt isolado: disparo único, estado compartilhado entre dois aliases,
   disponibilidade, destruição da ação nativa e mudança de contexto antes
