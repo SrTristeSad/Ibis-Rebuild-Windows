@@ -639,7 +639,7 @@ index 3e1d256..3da0f0b 100644
        <spacer name="spacer">
         <property name="orientation">
 diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
-index dc9de85..f759349 100644
+index dc9de85..1b53b15 100644
 --- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 +++ b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 @@ -16,6 +16,19 @@
@@ -730,7 +730,7 @@ index dc9de85..f759349 100644
  }
  
  qreal TextPropertiesCanvasObserver::dpi() const
-@@ -265,3 +309,166 @@ void TextPropertiesCanvasObserver::cloneAndEditPreset(KoResourceSP resource)
+@@ -265,3 +309,169 @@ void TextPropertiesCanvasObserver::cloneAndEditPreset(KoResourceSP resource)
          KisResourceUserOperations::addResourceWithUserInput(qApp->activeWindow(), preset);
      }
  }
@@ -799,8 +799,11 @@ index dc9de85..f759349 100644
 +{
 +    auto *model = quickModel();
 +    if (!model) return -1;
-+    const auto value = quickValue(model->textData.get(), KoSvgTextProperties::StrokeId);
-+    if (!value.isValid()) return -1;
++    const auto data = model->textData.get();
++    if (data.tristate.contains(KoSvgTextProperties::StrokeId)) return -1;
++    const auto value = quickValue(data, KoSvgTextProperties::StrokeId);
++    // A missing SVG stroke property means no outline, not a mixed style.
++    if (!value.isValid()) return 0;
 +    auto stroke = value.value<KoSvgText::StrokeProperty>().property;
 +    if (!stroke) return 0;
 +    auto solid = qSharedPointerDynamicCast<KoShapeStroke>(stroke);
