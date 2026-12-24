@@ -205,3 +205,29 @@ paleta, motor de preenchimento ou algoritmo de conta-gotas.
   disponibilidade e que Transform geral continua acessível separadamente.
 - Salvar/reabrir .kra, testar zoom, DPI, temas, painel estreito e atalhos
   originais. Homologação interativa no Windows ainda necessária.
+
+## Filtros e efeitos rápidos
+
+- Abrir Studio > Filters and effects, escolher desfoque gaussiano,
+  nitidez, HSV, balanço de cor, dessaturação e inversão. Verificar que
+  efeitos instantâneos também abrem diálogo quando acionados pelo Studio,
+  enquanto menus originais conservam comportamento.
+- Ajustar raio, saturação/valor e demais controles próprios; alternar
+  Preview. Com intensidade 0%, conferir pixels originais e ausência
+  de stroke/auto-keyframe; com 100%, comparar exatamente ao filtro nativo.
+- Testar 25/50/75% com pixels RGB opacos e transparentes, seleção vazia,
+  seleção retangular e bordas suaves. O resultado deve misturar pixels
+  filtrados e originais, não simplesmente mudar raio ou saturação.
+- Mover slider rapidamente e clicar OK antes da atualização visual;
+  confirmar o último valor, desfazer/refazer, repetir último filtro e
+  reabrir ajustes. Cancelar deve restaurar pixels originais.
+- Alternar obras, camada bloqueada/somente leitura e mudança de camada
+  durante preview; confirmar que nenhuma outra obra sofre alterações.
+- Verificar máscara de filtro a 100%, botão indisponível em intensidade
+  parcial, filtros multiframe e LOD em obras grandes. Comparar perfis
+  de cor e imagens HDR. A prévia depende do tempo de processamento
+  do filtro e do hardware.
+- Rodar o teste nativo testFilterIntensityCopy no alvo kis_painter_test
+  quando BUILD_TESTING estiver habilitado. A CI de desenvolvimento atual
+  usa validações estáticas/Qt isoladas e compila o editor sem a suíte
+  completa de testes nativos; homologação gráfica ainda pendente.

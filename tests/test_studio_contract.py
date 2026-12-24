@@ -34,7 +34,7 @@ for action_file in root.rglob("*.action"):
 adapter = (root / "libs/ui/KisStudioActionAdapter.cpp").read_text(encoding="utf-8")
 pairs = re.findall(r'bind\("([^"]+)", "([^"]+)"', adapter)
 bindings = dict(pairs)
-assert len(pairs) == len(bindings) == 37
+assert len(pairs) == len(bindings) == 45
 assert set(bindings.values()) <= registered, "native action not declared upstream"
 assert not (set(bindings) & registered), "Studio ID collides with a native ID"
 assert names(studio) | names(quick) | names(selection_quick) == set(bindings) | {"paintop_options", "studio_brush_panel", "studio_color_panel", "studio_selection_options"}
@@ -72,8 +72,8 @@ assert "KisStudioActionAdapter.cpp" in (root / "libs/ui/CMakeLists.txt").read_te
 cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
-assert "set(KRITA5_XMLGUI_VERSION 550)" in cmake
-print("OK: 40 bindings, 13 drawing controls, native targets, layer text button and original menus preserved.")
+assert "set(KRITA5_XMLGUI_VERSION 551)" in cmake
+print("OK: 48 bindings, 13 drawing controls, native targets, layer text button and original menus preserved.")
 
 text_root = root / "plugins/dockers/textproperties"
 qml = (text_root / "qml/TextProperties.qml").read_text(encoding="utf-8")
@@ -313,3 +313,60 @@ assert 'createAction("enable_sap")' in native_selection
 assert 'SLOT(enableSelectionActionsPanel(bool))' in native_selection
 assert "selection->hasNonEmptyPixelSelection()" in native_selection
 print("OK: 10 quick selection controls, native action bar, tool options, and guarded pixel-selection transform (static checks).")
+
+# Quick effects always open the native dialog, even when the original
+# effect has no config widget. Strength is shared by preview and apply,
+# does not change native filter algorithms, and cannot create a partial mask.
+effects = studio.find("k:Menu[@name='rebuildEffects']", namespace)
+assert effects is not None
+expected_effects = {
+    "studio_filter_blur": "gaussian blur",
+    "studio_filter_sharpen": "sharpen",
+    "studio_filter_hsv": "hsvadjustment",
+    "studio_filter_balance": "colorbalance",
+    "studio_filter_gray": "desaturate",
+    "studio_filter_invert": "invert",
+}
+for command, effect in expected_effects.items():
+    assert bindings[command] == "krita_filter_" + effect
+    assert 'showStudioFilterDialog(QStringLiteral("' + effect + '"))' in adapter
+assert names(effects) == set(expected_effects) | {"studio_filters", "studio_filter_repeat", "studio_filter_reopen"}
+assert bindings["studio_filter_repeat"] == "filter_apply_again"
+assert bindings["studio_filter_reopen"] == "filter_apply_reprompt"
+assert "Context::EditableFilterLayer" in adapter and "node->hasEditablePaintDevice()" in adapter
+dialog = (root / "libs/ui/dialogs/kis_dlg_filter.cpp").read_text(encoding="utf-8")
+manager = (root / "libs/ui/kis_filter_manager.cc").read_text(encoding="utf-8")
+stroke = (root / "libs/ui/tool/strokes/kis_filter_stroke_strategy.cpp").read_text(encoding="utf-8")
+painter = (root / "libs/image/kis_painter.cc").read_text(encoding="utf-8")
+copy = painter.split("void KisPainter::copyAreaWithOpacity(", 1)[1].split("KisPaintDeviceSP KisPainter::convertToAlphaAsAlpha", 1)[0]
+assert "d->intensity->setRange(0, 100)" in dialog
+assert "d->intensity->setValue(100)" in dialog
+assert "d->updateCompressor.start()" in dialog and "d->updateCompressor.stop()" in dialog
+assert "d->previewDirty = !startApplyingFilter(config)" in dialog
+assert "d->previewDirty || !d->filterManager->isStrokeRunning()" in dialog
+assert "return d->filterManager->applyWithIntensity(config, d->intensity->value())" in dialog
+assert "d->intensity->value() == 0" in dialog
+assert "d->intensity->value() != 100" in dialog and "valid && fullStrength" in dialog
+assert "d->view->activeNode() == d->node" in dialog
+assert "showFilterDialog(filterId, nullptr, true, 100)" in manager
+assert "forceDialog || filter->showConfigurationWidget()" in manager
+assert "applyWithIntensity(d->lastConfiguration, d->lastIntensityPercent)" in manager
+assert "showFilterDialog(d->lastConfiguration->name(), d->lastConfiguration, true, d->lastIntensityPercent)" in manager
+assert "d->lastIntensityPercent = d->currentlyAppliedIntensityPercent" in manager
+assert "d->strokeImage->cancelStroke(d->currentStrokeId)" in manager
+assert "d->strokeImage->endStroke(d->currentStrokeId)" in manager
+assert "intensityPercent == 0" in manager and "return false; // no stroke" in manager
+assert "intensityPercent(rhs.intensityPercent)" in stroke
+assert "KisPainter::copyAreaWithOpacity(shared->filterDevice, shared->targetDevice()," in stroke
+assert "m_d->intensityPercent / 100.0" in stroke
+assert "opacity <= 0.0" in copy and "opacity >= 1.0" in copy
+assert "copyAreaOptimized(rect.topLeft(), src, dst, rect, selection)" in copy
+assert "painter.setCompositeOpId(COMPOSITE_COPY)" in copy
+assert "painter.setSelection(selection)" in copy and "painter.setOpacityF(opacity)" in copy
+assert "painter.bitBlt(clipped.topLeft(), src, clipped)" in copy
+composite = (root / "libs/pigment/compositeops/KoCompositeOpCopy2.h").read_text(encoding="utf-8")
+assert "opacity = mul(maskAlpha, opacity)" in composite and "lerp(dstAlpha, srcAlpha, opacity)" in composite
+native_test = (root / "libs/image/tests/kis_painter_test.cpp").read_text(encoding="utf-8")
+assert "void KisPainterTest::testFilterIntensityCopy()" in native_test
+assert "selection, 0.5" in native_test and "color.alpha() - 191" in native_test
+print("OK: native filter shortcuts, compressed preview, guarded apply, exact full strength and native COPY opacity (static checks).")

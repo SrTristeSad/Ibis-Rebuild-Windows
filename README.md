@@ -14,7 +14,7 @@ outro editor nem tenta reproduzir sua aparência exata.
   a uma camada de adaptação C++/Qt que encaminha comandos para as ações
   nativas do Krita. Não há outro motor de desenho nem botões simulados.
   Os menus originais permanecem disponíveis.
-- 40 comandos Studio com nomes estáveis, respeito ao estado das ações
+- 48 comandos Studio com nomes estáveis, respeito ao estado das ações
   nativas e ao contexto de documento/camada. Inserir texto e editar texto
   existente são comandos distintos; ambos preservam o motor SVG do Krita.
 - Botões de editar e transformar texto no painel de camadas, menu contextual,
@@ -110,3 +110,9 @@ deselecionar, transformação de pixels selecionados e acesso ao docker
 Tool Options e à barra contextual de seleção nativa. O menu Studio oferece
 também seleção poligonal, cores semelhantes, restaurar seleção, aumentar,
 reduzir, suavizar bordas e exibir/ocultar a seleção.
+
+O menu **Filters and effects** reúne seis efeitos comuns, a galeria nativa
+e ações de repetir/reajustar. O diálogo de filtro possui intensidade de
+0 a 100%, prévia cancelável no canvas e parâmetros específicos de cada
+efeito. Intensidade parcial usa o COPY nativo; a máscara de filtro
+continua disponível a 100%.

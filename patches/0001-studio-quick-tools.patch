@@ -1,5 +1,5 @@
 diff --git a/krita/CMakeLists.txt b/krita/CMakeLists.txt
-index e47ec927517c033362716ef9bee15e1c65be87a9..4f3df7f0394177b723b1300c07dc2b645e94f2ef 100644
+index e47ec92..be59774 100644
 --- a/krita/CMakeLists.txt
 +++ b/krita/CMakeLists.txt
 @@ -126,17 +126,12 @@ endif()
@@ -14,20 +14,20 @@ index e47ec927517c033362716ef9bee15e1c65be87a9..4f3df7f0394177b723b1300c07dc2b64
 -    set(KRITA5_XMLGUI_VERSION 543)
 -endif()
 +# The new Studio menu and Quick drawing toolbar apply to all platforms.
-+set(KRITA5_XMLGUI_VERSION 550)
++set(KRITA5_XMLGUI_VERSION 551)
  
  # After updating the version number properly, put the new hash that the CMake
  # error lists as the "actual hash" here.
 -set(krita5_xmlgui_hash_expected "b74fdc4f3bafac700be2db906a424542")
-+set(krita5_xmlgui_hash_expected "305d234012821e02d964cd493a18025d")
++set(krita5_xmlgui_hash_expected "2846875a7c854c21e455c62848cef28e")
  
  # You can stop reading now, the stuff that follows doesn't need to be modified.
  # ==============================================================================
 diff --git a/krita/krita5.xmlgui b/krita/krita5.xmlgui
-index a1cd0dae8c4ca1970d4d0371ed9b23149823ac8b..55c94dba1c614d6e2a953ee9d09c750b4ab61b14 100644
+index a1cd0da..4f434db 100644
 --- a/krita/krita5.xmlgui
 +++ b/krita/krita5.xmlgui
-@@ -377,6 +377,66 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -377,6 +377,79 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
        <Action name="QMic"/>
        <Action name="QMicAgain"/>
      </Menu>
@@ -88,13 +88,26 @@ index a1cd0dae8c4ca1970d4d0371ed9b23149823ac8b..55c94dba1c614d6e2a953ee9d09c750b
 +        <Action name="studio_vector_layer"/>
 +        <Action name="studio_select_shapes"/>
 +      </Menu>
-+      <Action name="studio_filters"/>
++      <Menu name="rebuildEffects">
++        <text>Filters and effects</text>
++        <Action name="studio_filters"/>
++        <Separator/>
++        <Action name="studio_filter_blur"/>
++        <Action name="studio_filter_sharpen"/>
++        <Action name="studio_filter_hsv"/>
++        <Action name="studio_filter_balance"/>
++        <Action name="studio_filter_gray"/>
++        <Action name="studio_filter_invert"/>
++        <Separator/>
++        <Action name="studio_filter_repeat"/>
++        <Action name="studio_filter_reopen"/>
++      </Menu>
 +      <Action name="studio_export"/>
 +    </Menu>
      <Menu name="tools">
        <text>&amp;Tools</text>
        <Menu name="scripts"><text>Scripts</text></Menu>
-@@ -459,6 +519,39 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -459,6 +532,39 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
      <Action name="select_layout"/>
      <Action name="workspaces"/>
    </ToolBar>
@@ -175,6 +188,123 @@ index caa8ec2..ca643d1 100644
  
      /// Emitted upon update and used to update the canvas.
      void forwardUpdate();
+diff --git a/libs/image/kis_painter.cc b/libs/image/kis_painter.cc
+index cdf67cc..e110a8e 100644
+--- a/libs/image/kis_painter.cc
++++ b/libs/image/kis_painter.cc
+@@ -199,6 +199,27 @@ void KisPainter::copyAreaOptimized(const QPoint &dstPt,
+     }
+ }
+ 
++void KisPainter::copyAreaWithOpacity(KisPaintDeviceSP src, KisPaintDeviceSP dst,
++                                     const QRect &rect, KisSelectionSP selection, qreal opacity)
++{
++    if (opacity <= 0.0 || rect.isEmpty()) return;
++    if (opacity >= 1.0) {
++        copyAreaOptimized(rect.topLeft(), src, dst, rect, selection);
++        return;
++    }
++    const QRect clipped = selection ? rect & selection->selectedRect() : rect;
++    if (clipped.isEmpty() || ((src->extent() & clipped).isEmpty()
++                            && (dst->extent() & clipped).isEmpty())) return;
++
++    // COPY mixes alpha and premultiplied colors, and multiplies opacity
++    // by the native selection. OVER is not equivalent (e.g. alpha filters).
++    KisPainter painter(dst);
++    painter.setSelection(selection);
++    painter.setCompositeOpId(COMPOSITE_COPY);
++    painter.setOpacityF(opacity);
++    painter.bitBlt(clipped.topLeft(), src, clipped);
++}
++
+ KisPaintDeviceSP KisPainter::convertToAlphaAsAlpha(KisPaintDeviceSP src)
+ {
+     const KoColorSpace *srcCS = src->colorSpace();
+diff --git a/libs/image/kis_painter.h b/libs/image/kis_painter.h
+index f9a90a4..e30c7dc 100644
+--- a/libs/image/kis_painter.h
++++ b/libs/image/kis_painter.h
+@@ -94,6 +94,11 @@ public:
+                                   const QRect &originalSrcRect,
+                                   KisSelectionSP selection);
+ 
++    /// Copy pixels at the same coordinates with native COPY opacity and selection.
++    /// 0 is a no-op; 1 uses the original optimized path.
++    static void copyAreaWithOpacity(KisPaintDeviceSP src, KisPaintDeviceSP dst,
++                                    const QRect &rect, KisSelectionSP selection, qreal opacity);
++
+     static KisPaintDeviceSP convertToAlphaAsAlpha(KisPaintDeviceSP src);
+     static KisPaintDeviceSP convertToAlphaAsGray(KisPaintDeviceSP src);
+ 
+diff --git a/libs/image/tests/kis_painter_test.cpp b/libs/image/tests/kis_painter_test.cpp
+index 6efa6e0..87141a5 100644
+--- a/libs/image/tests/kis_painter_test.cpp
++++ b/libs/image/tests/kis_painter_test.cpp
+@@ -671,6 +671,52 @@ void KisPainterTest::testOptimizedCopying()
+ 
+ }
+ 
++void KisPainterTest::testFilterIntensityCopy()
++{
++    const KoColorSpace *cs = KoColorSpaceRegistry::instance()->rgb8();
++    KisPaintDeviceSP src = new KisPaintDevice(cs);
++    KisPaintDeviceSP dst = new KisPaintDevice(cs);
++    const QRect rect(0, 0, 3, 1);
++    src->fill(rect, KoColor(Qt::red, cs));
++    dst->fill(rect, KoColor(Qt::blue, cs));
++    KisPainter::copyAreaWithOpacity(src, dst, rect, nullptr, 0.0);
++    QColor color;
++    dst->pixel(0, 0, &color);
++    QCOMPARE(color, QColor(Qt::blue));
++
++    KisSelectionSP selection = new KisSelection();
++    selection->pixelSelection()->select(QRect(0, 0, 1, 1), 255);
++    selection->pixelSelection()->select(QRect(1, 0, 1, 1), 128);
++    selection->updateProjection();
++    KisPainter::copyAreaWithOpacity(src, dst, rect, selection, 0.5);
++    dst->pixel(0, 0, &color);
++    QVERIFY(qAbs(color.red() - 128) <= 2);
++    QVERIFY(qAbs(color.blue() - 127) <= 2);
++    QCOMPARE(color.alpha(), 255);
++    dst->pixel(1, 0, &color);
++    QVERIFY(qAbs(color.red() - 64) <= 2);
++    QVERIFY(qAbs(color.blue() - 191) <= 2);
++    dst->pixel(2, 0, &color);
++    QCOMPARE(color, QColor(Qt::blue));
++
++    // Transparent filter results are blended as COPY, not painted OVER.
++    src->clear();
++    dst->fill(rect, KoColor(Qt::blue, cs));
++    KisPainter::copyAreaWithOpacity(src, dst, rect, selection, 0.5);
++    dst->pixel(0, 0, &color);
++    QVERIFY(qAbs(color.alpha() - 128) <= 2);
++    dst->pixel(1, 0, &color);
++    QVERIFY(qAbs(color.alpha() - 191) <= 2);
++    dst->pixel(2, 0, &color);
++    QCOMPARE(color.alpha(), 255);
++
++    src->fill(rect, KoColor(Qt::red, cs));
++    dst->fill(rect, KoColor(Qt::blue, cs));
++    KisPainter::copyAreaWithOpacity(src, dst, rect, nullptr, 1.0);
++    dst->pixel(0, 0, &color);
++    QCOMPARE(color, QColor(Qt::red));
++}
++
+ KISTEST_MAIN(KisPainterTest)
+ 
+ 
+diff --git a/libs/image/tests/kis_painter_test.h b/libs/image/tests/kis_painter_test.h
+index 868b7e4..4a72a0d 100644
+--- a/libs/image/tests/kis_painter_test.h
++++ b/libs/image/tests/kis_painter_test.h
+@@ -51,6 +51,7 @@ private Q_SLOTS:
+ 
+ 
+     void testOptimizedCopying();
++    void testFilterIntensityCopy();
+ };
+ 
+ #endif
 diff --git a/libs/resourcewidgets/KisResourceItemChooser.cpp b/libs/resourcewidgets/KisResourceItemChooser.cpp
 index bdbc266..f59d276 100644
 --- a/libs/resourcewidgets/KisResourceItemChooser.cpp
@@ -254,10 +384,10 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..45673587e0cbda0cdfdc858aca9b159550611980
+index 0000000..256ec1b
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,383 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
@@ -286,6 +416,7 @@ index 0000000000000000000000000000000000000000..45673587e0cbda0cdfdc858aca9b1595
 +#include "kis_node.h"
 +#include "kis_node_manager.h"
 +#include "kis_selection_manager.h"
++#include "kis_filter_manager.h"
 +#include "kis_paint_layer.h"
 +
 +KisStudioActionAdapter::KisStudioActionAdapter(KisKActionCollection *collection,
@@ -386,7 +517,21 @@ index 0000000000000000000000000000000000000000..45673587e0cbda0cdfdc858aca9b1595
 +         });
 +    bind("studio_vector_layer", "add_new_shape_layer", i18n("New Vector Layer"), write);
 +    bind("studio_select_shapes", "InteractionTool", i18n("Select Shapes"), document);
-+    bind("studio_filters", "filter_gallery", i18n("Filters"), write);
++    bind("studio_filters", "filter_gallery", i18n("Filters"), Context::EditableFilterLayer);
++    bind("studio_filter_blur", "krita_filter_gaussian blur", i18n("Gaussian Blur"), Context::EditableFilterLayer,
++         [this](QAction *) { m_view->filterManager()->showStudioFilterDialog(QStringLiteral("gaussian blur")); });
++    bind("studio_filter_sharpen", "krita_filter_sharpen", i18n("Sharpen"), Context::EditableFilterLayer,
++         [this](QAction *) { m_view->filterManager()->showStudioFilterDialog(QStringLiteral("sharpen")); });
++    bind("studio_filter_hsv", "krita_filter_hsvadjustment", i18n("Hue, Saturation, Value"), Context::EditableFilterLayer,
++         [this](QAction *) { m_view->filterManager()->showStudioFilterDialog(QStringLiteral("hsvadjustment")); });
++    bind("studio_filter_balance", "krita_filter_colorbalance", i18n("Color Balance"), Context::EditableFilterLayer,
++         [this](QAction *) { m_view->filterManager()->showStudioFilterDialog(QStringLiteral("colorbalance")); });
++    bind("studio_filter_gray", "krita_filter_desaturate", i18n("Desaturate"), Context::EditableFilterLayer,
++         [this](QAction *) { m_view->filterManager()->showStudioFilterDialog(QStringLiteral("desaturate")); });
++    bind("studio_filter_invert", "krita_filter_invert", i18n("Invert Colors"), Context::EditableFilterLayer,
++         [this](QAction *) { m_view->filterManager()->showStudioFilterDialog(QStringLiteral("invert")); });
++    bind("studio_filter_repeat", "filter_apply_again", i18n("Repeat Last Filter"), Context::EditableFilterLayer);
++    bind("studio_filter_reopen", "filter_apply_reprompt", i18n("Adjust Last Filter"), Context::EditableFilterLayer);
 +    bind("studio_export", "file_export_file", i18n("Export"), document);
 +
 +    connect(view, &KisViewManager::viewChanged, this, &KisStudioActionAdapter::observeDocument);
@@ -413,6 +558,11 @@ index 0000000000000000000000000000000000000000..45673587e0cbda0cdfdc858aca9b1595
 +    }
 +    if (context == Context::WritableDocument) {
 +        return true;
++    }
++    if (context == Context::EditableFilterLayer) {
++        KisNodeSP node = m_view->activeNode();
++        return m_view->canvasBase() && node && node->isEditable()
++            && node->hasEditablePaintDevice() && m_view->filterManager();
 +    }
 +    if (context == Context::PixelSelectionTransform) {
 +        KisNodeSP node = m_view->activeNode();
@@ -623,7 +773,7 @@ index 0000000000000000000000000000000000000000..45673587e0cbda0cdfdc858aca9b1595
 +}
 diff --git a/libs/ui/KisStudioActionAdapter.h b/libs/ui/KisStudioActionAdapter.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f0621ae888669b9c02ce11abf1c3b24c57813a5
+index 0000000..a761683
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.h
 @@ -0,0 +1,47 @@
@@ -650,7 +800,7 @@ index 0000000000000000000000000000000000000000..7f0621ae888669b9c02ce11abf1c3b24
 +                           QObject *parent);
 +
 +private:
-+    enum class Context { Document, WritableDocument, EditableTextLayer, PixelSelectionTransform };
++    enum class Context { Document, WritableDocument, EditableTextLayer, PixelSelectionTransform, EditableFilterLayer };
 +
 +    bool allows(Context context) const;
 +    void bind(const char *id, const char *nativeId, const QString &label, Context context,
@@ -815,6 +965,569 @@ index 0000000..c3f0d95
 +    }
 +};
 +#endif
+diff --git a/libs/ui/dialogs/kis_dlg_filter.cpp b/libs/ui/dialogs/kis_dlg_filter.cpp
+index 589caaa..c040df7 100644
+--- a/libs/ui/dialogs/kis_dlg_filter.cpp
++++ b/libs/ui/dialogs/kis_dlg_filter.cpp
+@@ -17,6 +17,8 @@
+ #include <kis_layer.h>
+ #include <kis_paint_layer.h>
+ #include <KisViewManager.h>
++#include <KisDocument.h>
++#include <kis_slider_spin_box.h>
+ #include <kis_config.h>
+ 
+ #include "kis_selection.h"
+@@ -56,6 +58,8 @@ struct KisDlgFilter::Private {
+     // dialog is open
+     QScopedPointer<KisInputActionGroupsMaskGuard> blockModifyingActionsGuard;
+     KisSignalCompressor updateCompressor;
++    KisSliderSpinBox *intensity = nullptr;
++    bool previewDirty = true;
+ };
+ 
+ KisDlgFilter::KisDlgFilter(KisViewManager *view, KisNodeSP node, KisFilterManager *filterManager, QWidget *parent) :
+@@ -66,6 +70,19 @@ KisDlgFilter::KisDlgFilter(KisViewManager *view, KisNodeSP node, KisFilterManage
+ 
+     d->uiFilterDialog.setupUi(this);
+     d->node = node;
++    d->intensity = new KisSliderSpinBox(this);
++    d->intensity->setRange(0, 100);
++    d->intensity->setValue(100);
++    d->intensity->setPrefix(i18n("Intensity: "));
++    d->intensity->setSuffix(QStringLiteral("%"));
++    d->intensity->setAccessibleName(i18n("Filter intensity"));
++    d->intensity->setToolTip(i18n("0% shows the original image; 100% uses the full filter result."));
++    d->uiFilterDialog.verticalLayout->insertWidget(0, d->intensity);
++    connect(d->intensity, QOverload<int>::of(&KisSliderSpinBox::valueChanged), this, [this](int) {
++        d->previewDirty = true;
++        updateFilterButtons();
++        d->updateCompressor.start();
++    });
+ 
+     d->uiFilterDialog.filterSelection->setView(view);
+     d->uiFilterDialog.filterSelection->showFilterGallery(KisConfig(true).showFilterGallery());
+@@ -104,16 +121,14 @@ KisDlgFilter::KisDlgFilter(KisViewManager *view, KisNodeSP node, KisFilterManage
+     d->uiFilterDialog.chkFilterSelectedFrames->setChecked(d->filterManager->filterAllSelectedFrames());
+ 
+     //Handle create mask toggle based on state of chkFilterSelectedFrames
+-    connect(d->uiFilterDialog.chkFilterSelectedFrames, &QCheckBox::toggled, [this](const bool state){
+-        if (d->currentFilter) {
+-            d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(!state && d->currentFilter->supportsAdjustmentLayers());
+-        }
+-    });
++    connect(d->uiFilterDialog.chkFilterSelectedFrames, &QCheckBox::toggled,
++            this, [this] { updateFilterButtons(); });
+ 
+     d->uiFilterDialog.chkFilterSelectedFrames->setToolTip(i18n("In addition to filtering the currently visible frame, \nfilter all other keyframe selected in the Animation Timeline docker."));
+ 
+     restoreGeometry(KisConfig(true).readEntry("filterdialog/geometry", QByteArray()));
+     connect(&d->updateCompressor, SIGNAL(timeout()), this, SLOT(updatePreview()));
++    updateFilterButtons();
+ 
+ }
+ 
+@@ -128,9 +143,9 @@ void KisDlgFilter::setFilter(KisFilterSP f, KisFilterConfigurationSP overrideDef
+     Q_ASSERT(f);
+     setDialogTitle(f);
+     d->uiFilterDialog.filterSelection->setFilter(f, overrideDefaultConfig);
+-    const bool multiframeEnabled = d->uiFilterDialog.chkFilterSelectedFrames->isChecked();
+-    d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(f->supportsAdjustmentLayers() && !multiframeEnabled);
+     d->currentFilter = f;
++    d->previewDirty = true;
++    updateFilterButtons();
+     d->updateCompressor.start();
+ }
+ 
+@@ -139,32 +154,64 @@ void KisDlgFilter::setDialogTitle(KisFilterSP filter)
+     setWindowTitle(filter.isNull() ? i18nc("@title:window", "Filter") : i18nc("@title:window", "Filter: %1", filter->name()));
+ }
+ 
+-void KisDlgFilter::startApplyingFilter(KisFilterConfigurationSP config)
++void KisDlgFilter::setIntensityPercent(int percent)
+ {
+-    if (!d->uiFilterDialog.filterSelection->configuration()) return;
++    d->intensity->setValue(qBound(0, percent, 100));
++}
++
++bool KisDlgFilter::hasCurrentContext() const
++{
++    return d->view && d->view->document() && d->view->document()->isReadWrite()
++        && d->node && d->view->activeNode() == d->node && d->node->isEditable()
++        && d->node->hasEditablePaintDevice();
++}
++
++void KisDlgFilter::updateFilterButtons()
++{
++    const bool valid = hasCurrentContext() && d->currentFilter
++        && d->uiFilterDialog.filterSelection->configuration();
++    const bool fullStrength = d->intensity->value() == 100;
++    const bool maskAllowed = valid && fullStrength && !d->node->inherits("KisMask")
++        && d->currentFilter->supportsAdjustmentLayers()
++        && d->currentFilter->configurationAllowedForMask(d->uiFilterDialog.filterSelection->configuration())
++        && !d->uiFilterDialog.chkFilterSelectedFrames->isChecked();
++    d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(maskAllowed);
++    d->uiFilterDialog.pushButtonCreateMaskEffect->setToolTip(fullStrength ? QString()
++        : i18n("Filter masks use full intensity. Set intensity to 100% to create a mask."));
++    d->uiFilterDialog.buttonBox->button(QDialogButtonBox::Ok)->setEnabled(valid && d->intensity->value() > 0);
++}
++
++bool KisDlgFilter::startApplyingFilter(KisFilterConfigurationSP config)
++{
++    if (!config || !hasCurrentContext()) return false;
+ 
+     if (d->node->inherits("KisPaintLayer")) {
+         config->setChannelFlags(qobject_cast<KisPaintLayer*>(d->node.data())->channelLockFlags());
+     }
+ 
+-    d->filterManager->apply(config);
++    return d->filterManager->applyWithIntensity(config, d->intensity->value());
+ }
+ 
+ void KisDlgFilter::updatePreview()
+ {
++    if (!hasCurrentContext()) {
++        reject();
++        return;
++    }
+     KisFilterConfigurationSP config = d->uiFilterDialog.filterSelection->configuration();
++    updateFilterButtons();
+     if (!config) return;
+ 
+-    bool maskCreationAllowed = !d->currentFilter || d->currentFilter->configurationAllowedForMask(config);
+-    const bool multiframeEnabled = d->uiFilterDialog.chkFilterSelectedFrames->isChecked();
+-    d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(maskCreationAllowed && !multiframeEnabled);
+-
++    if (d->intensity->value() == 0) {
++        if (d->filterManager->isStrokeRunning()) d->filterManager->cancelRunningStroke();
++        d->previewDirty = true;
++        return;
++    }
+     if (d->uiFilterDialog.checkBoxPreview->isChecked()) {
+-        KisFilterConfigurationSP config(d->uiFilterDialog.filterSelection->configuration());
+-        startApplyingFilter(config);
++        // The native compressor and stroke scheduler cancel the previous
++        // preview and recompute from the unfiltered pixels.
++        d->previewDirty = !startApplyingFilter(config);
+     }
+-
+-    d->uiFilterDialog.buttonBox->button(QDialogButtonBox::Ok)->setEnabled(true);
+ }
+ 
+ void KisDlgFilter::adjustSize()
+@@ -179,9 +226,21 @@ void KisDlgFilter::slotFilterWidgetSizeChanged()
+ 
+ void KisDlgFilter::slotOnAccept()
+ {
+-    if (!d->filterManager->isStrokeRunning()) {
+-        KisFilterConfigurationSP config(d->uiFilterDialog.filterSelection->configuration());
+-        startApplyingFilter(config);
++    d->updateCompressor.stop();
++    const auto config = d->uiFilterDialog.filterSelection->configuration();
++    if (!hasCurrentContext() || !config || d->intensity->value() == 0) {
++        if (d->filterManager->isStrokeRunning()) d->filterManager->cancelRunningStroke();
++        return;
++    }
++
++    // If Apply is pressed before the compressed preview catches up, use
++    // the latest filter settings and intensity, never the previous preview.
++    if (d->previewDirty || !d->filterManager->isStrokeRunning()
++        || !d->uiFilterDialog.checkBoxPreview->isChecked()) {
++        if (!startApplyingFilter(config)) {
++            if (d->filterManager->isStrokeRunning()) d->filterManager->cancelRunningStroke();
++            return;
++        }
+     }
+ 
+     d->filterManager->setFilterAllSelectedFrames(d->uiFilterDialog.chkFilterSelectedFrames->isChecked());
+@@ -194,6 +253,7 @@ void KisDlgFilter::slotOnAccept()
+ 
+ void KisDlgFilter::slotOnReject()
+ {
++    d->updateCompressor.stop();
+     if (d->filterManager->isStrokeRunning()) {
+         d->filterManager->cancelRunningStroke();
+     }
+@@ -203,7 +263,11 @@ void KisDlgFilter::slotOnReject()
+ 
+ void KisDlgFilter::createMask()
+ {
+-    if (d->node->inherits("KisMask")) return;
++    if (!hasCurrentContext() || d->intensity->value() != 100 || d->node->inherits("KisMask")) return;
++    if (!d->uiFilterDialog.filterSelection->configuration() || !d->currentFilter
++        || !d->currentFilter->configurationAllowedForMask(d->uiFilterDialog.filterSelection->configuration())
++        || !d->currentFilter->supportsAdjustmentLayers() || d->uiFilterDialog.chkFilterSelectedFrames->isChecked()) return;
++    d->updateCompressor.stop();
+ 
+     if (d->filterManager->isStrokeRunning()) {
+         d->filterManager->cancelRunningStroke();
+@@ -213,7 +277,9 @@ void KisDlgFilter::createMask()
+         }
+     }
+ 
++    if (!hasCurrentContext()) return;
+     KisLayer *layer = qobject_cast<KisLayer*>(d->node.data());
++    if (!layer) return;
+     KisFilterMaskSP mask = new KisFilterMask(d->view->image(), i18n("Filter Mask"));
+     mask->setName(d->currentFilter->name());
+     mask->initSelection(d->view->selection(), layer);
+@@ -229,6 +295,7 @@ void KisDlgFilter::createMask()
+ 
+ void KisDlgFilter::enablePreviewToggled(bool checked)
+ {
++    d->previewDirty = true;
+     if (checked) {
+         d->updateCompressor.start();
+     } else if (d->filterManager->isStrokeRunning()) {
+@@ -246,7 +313,7 @@ void KisDlgFilter::filterSelectionChanged()
+     KisFilterSP filter = d->uiFilterDialog.filterSelection->currentFilter();
+     setDialogTitle(filter);
+     d->currentFilter = filter;
+-    const bool multiframeEnabled = d->uiFilterDialog.chkFilterSelectedFrames->isChecked();
+-    d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(filter.isNull() ? false : (filter->supportsAdjustmentLayers() && !multiframeEnabled));
++    d->previewDirty = true;
++    updateFilterButtons();
+     d->updateCompressor.start();
+ }
+diff --git a/libs/ui/dialogs/kis_dlg_filter.h b/libs/ui/dialogs/kis_dlg_filter.h
+index 027ebfa..76a71b1 100644
+--- a/libs/ui/dialogs/kis_dlg_filter.h
++++ b/libs/ui/dialogs/kis_dlg_filter.h
+@@ -26,6 +26,7 @@ public:
+     ~KisDlgFilter() override;
+ 
+     void setFilter(KisFilterSP f, KisFilterConfigurationSP overrideDefaultConfig);
++    void setIntensityPercent(int percent);
+ 
+ protected Q_SLOTS:
+ 
+@@ -42,7 +43,9 @@ public Q_SLOTS:
+     void adjustSize();
+ 
+ private:
+-    void startApplyingFilter(KisFilterConfigurationSP config);
++    bool startApplyingFilter(KisFilterConfigurationSP config);
++    bool hasCurrentContext() const;
++    void updateFilterButtons();
+     void setDialogTitle(KisFilterSP f);
+ 
+ 
+diff --git a/libs/ui/kis_filter_manager.cc b/libs/ui/kis_filter_manager.cc
+index e4556f2..d71faef 100644
+--- a/libs/ui/kis_filter_manager.cc
++++ b/libs/ui/kis_filter_manager.cc
+@@ -32,6 +32,8 @@
+ 
+ // krita/ui
+ #include "KisViewManager.h"
++#include "KisDocument.h"
++#include "KisView.h"
+ #include "kis_canvas2.h"
+ #include <kis_bookmarked_configuration_manager.h>
+ 
+@@ -53,9 +55,14 @@ struct KisFilterManager::Private {
+     KisKActionCollection *actionCollection = nullptr;
+     KisActionManager *actionManager = nullptr;
+     KisViewManager *view = nullptr;
++    QPointer<KisView> lastView;
+ 
+     KisFilterConfigurationSP lastConfiguration;
+     KisFilterConfigurationSP currentlyAppliedConfiguration;
++    int lastIntensityPercent = 100;
++    int currentlyAppliedIntensityPercent = 100;
++    KisImageSP strokeImage;
++    KisNodeSP strokeNode;
+     KisStrokeId currentStrokeId;
+     KisFilterStrokeStrategy::ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage;
+     KisFilterStrokeStrategy::IdleBarrierData::IdleBarrierCookie idleBarrierCookie;
+@@ -83,7 +90,11 @@ KisFilterManager::~KisFilterManager()
+ 
+ void KisFilterManager::setView(QPointer<KisView>imageView)
+ {
+-    Q_UNUSED(imageView);
++    if (d->filterDialog && d->lastView != imageView) {
++        // A modeless preview must not survive a change of document/view.
++        d->filterDialog->reject();
++    }
++    d->lastView = imageView;
+ }
+ 
+ 
+@@ -173,19 +184,30 @@ void KisFilterManager::reapplyLastFilter()
+ {
+     if (!d->lastConfiguration) return;
+ 
+-    apply(d->lastConfiguration);
+-    finish();
++    if (applyWithIntensity(d->lastConfiguration, d->lastIntensityPercent)) finish();
+ }
+ 
+ void KisFilterManager::reapplyLastFilterReprompt()
+ {
+     if (!d->lastConfiguration) return;
+ 
+-    showFilterDialog(d->lastConfiguration->name(), d->lastConfiguration);
++    showFilterDialog(d->lastConfiguration->name(), d->lastConfiguration, true, d->lastIntensityPercent);
++}
++
++void KisFilterManager::showStudioFilterDialog(const QString &filterId)
++{
++    showFilterDialog(filterId, nullptr, true, 100);
+ }
+ 
+-void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfigurationSP overrideDefaultConfig)
++void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfigurationSP overrideDefaultConfig,
++                                        bool forceDialog, int intensityPercent)
+ {
++    if (!d->view || !d->view->document() || !d->view->document()->isReadWrite() ||
++        !d->view->image() || !d->view->activeNode()) return;
++    const KisNodeSP targetNode = d->view->activeNode();
++    KisImageSP targetImage = d->view->image();
++    KisFilterSP filter = KisFilterRegistry::instance()->value(filterId);
++    if (!filter) return;
+     if (!d->view->activeNode()->isEditable()) {
+         d->view->showFloatingMessage(i18n("Cannot apply filter to locked layer."),
+                                       KisIconUtils::loadIcon("object-locked"));
+@@ -193,8 +215,8 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
+     }
+ 
+     if (d->filterDialog && d->filterDialog->isVisible()) {
+-        KisFilterSP filter = KisFilterRegistry::instance()->value(filterId);
+         d->filterDialog->setFilter(filter, overrideDefaultConfig);
++        d->filterDialog->setIntensityPercent(intensityPercent);
+         return;
+     }
+ 
+@@ -216,8 +238,9 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
+         return;
+     }
+ 
+-    Q_ASSERT(d->view);
+-    Q_ASSERT(d->view->activeNode());
++    if (!d->view || !d->view->document() || !d->view->document()->isReadWrite()
++        || d->view->image().data() != targetImage.data()
++        || d->view->activeNode() != targetNode || !targetNode->isEditable()) return;
+ 
+     KisPaintDeviceSP dev = d->view->activeNode()->paintDevice();
+     if (!dev) {
+@@ -225,8 +248,6 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
+         return;
+     }
+ 
+-    KisFilterSP filter = KisFilterRegistry::instance()->value(filterId);
+-
+     if (dev->colorSpace()->willDegrade(filter->colorSpaceIndependence())) {
+         // Warning bells!
+         if (filter->colorSpaceIndependence() == TO_LAB16) {
+@@ -248,7 +269,11 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
+         }
+     }
+ 
+-    if (filter->showConfigurationWidget()) {
++    // A color-space warning can run a modal event loop.
++    if (!d->view || !d->view->document() || !d->view->document()->isReadWrite()
++        || d->view->image().data() != targetImage.data()
++        || d->view->activeNode() != targetNode || !targetNode->isEditable()) return;
++    if (forceDialog || filter->showConfigurationWidget()) {
+         if (!d->filterDialog) {
+             d->filterDialog = new KisDlgFilter(d->view , d->view->activeNode(), this, d->view->mainWindow());
+             d->filterDialog->setAttribute(Qt::WA_DeleteOnClose); // make sure that the dialog is deleted when calling `done()`
+@@ -257,24 +282,43 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
+         }
+ 
+         d->filterDialog->setFilter(filter, overrideDefaultConfig);
++        d->filterDialog->setIntensityPercent(intensityPercent);
+         d->filterDialog->setVisible(true);
+     } else {
+         KisFilterConfigurationSP defaultConfiguration =
+             overrideDefaultConfig ? overrideDefaultConfig : filter->defaultConfiguration(KisGlobalResourcesInterface::instance());
+-        apply(defaultConfiguration);
+-        finish();
++        if (applyWithIntensity(defaultConfiguration, 100)) finish();
+     }
+ }
+ 
+-void KisFilterManager::apply(KisFilterConfigurationSP _filterConfig)
++void KisFilterManager::apply(KisFilterConfigurationSP filterConfig)
+ {
++    applyWithIntensity(filterConfig, 100);
++}
++
++bool KisFilterManager::applyWithIntensity(KisFilterConfigurationSP _filterConfig, int intensityPercent)
++{
++    intensityPercent = qBound(0, intensityPercent, 100);
++    if (intensityPercent == 0) {
++        if (d->currentStrokeId) cancelRunningStroke();
++        return false; // no stroke, undo entry, or auto-keyframe for zero strength
++    }
++    if (!_filterConfig || !d->view || !d->view->document() || !d->view->document()->isReadWrite()
++        || !d->view->activeNode() || !d->view->activeNode()->hasEditablePaintDevice()
++        || !d->view->activeNode()->isEditable()) return false;
++    const KisNodeSP targetNode = d->view->activeNode();
+     KisFilterConfigurationSP filterConfig = _filterConfig->cloneWithResourcesSnapshot();
+ 
+     KisFilterSP filter = KisFilterRegistry::instance()->value(filterConfig->name());
+-    KisImageWSP image = d->view->image();
++    KisImageSP image = d->view->image();
++    if (!filter || !image) return false;
+ 
+     if (d->currentStrokeId) {
+-        image->cancelStroke(d->currentStrokeId);
++        if (d->strokeImage.data() != image.data() || d->strokeNode != d->view->activeNode()) {
++            cancelRunningStroke();
++            return false;
++        }
++        d->strokeImage->cancelStroke(d->currentStrokeId);
+ 
+         d->currentStrokeId.clear();
+         d->idleBarrierCookie.clear();
+@@ -282,6 +326,16 @@ void KisFilterManager::apply(KisFilterConfigurationSP _filterConfig)
+         image->waitForDone();
+     }
+ 
++    if (!d->view->document() || !d->view->document()->isReadWrite()
++        || d->view->image().data() != image.data()
++        || d->view->activeNode() != targetNode || !targetNode->isEditable()) {
++        d->strokeImage.clear();
++        d->strokeNode.clear();
++        d->externalCancelUpdatesStorage.clear();
++        d->currentlyAppliedConfiguration.clear();
++        return false;
++    }
++
+     if (!d->externalCancelUpdatesStorage) {
+         // Lazily initialize the cancel updates storage, just in case
+         // if the stroke has been cancelled in the meantime.
+@@ -300,12 +354,15 @@ void KisFilterManager::apply(KisFilterConfigurationSP _filterConfig)
+     KisFilterStrokeStrategy *strategy = new KisFilterStrokeStrategy(filter,
+                                                                     KisFilterConfigurationSP(filterConfig),
+                                                                     resources,
+-                                                                    d->externalCancelUpdatesStorage.toWeakRef());
++                                                                    d->externalCancelUpdatesStorage.toWeakRef(),
++                                                                    intensityPercent);
+     {
+         KConfigGroup group( KSharedConfig::openConfig(), "filterdialog");
+         strategy->setForceLodModeIfPossible(group.readEntry("forceLodMode", true));
+     }
+ 
++    d->strokeImage = image;
++    d->strokeNode = d->view->activeNode();
+     d->currentStrokeId =
+         image->startStroke(strategy);
+ 
+@@ -321,11 +378,19 @@ void KisFilterManager::apply(KisFilterConfigurationSP _filterConfig)
+     }
+ 
+     d->currentlyAppliedConfiguration = filterConfig;
++    d->currentlyAppliedIntensityPercent = intensityPercent;
++    return true;
+ }
+ 
+ void KisFilterManager::finish()
+ {
+-    Q_ASSERT(d->currentStrokeId);
++    if (!d->currentStrokeId) return;
++    if (!d->view || !d->view->document() || !d->view->document()->isReadWrite()
++        || d->view->image().data() != d->strokeImage.data()
++        || d->view->activeNode() != d->strokeNode || !d->strokeNode->isEditable()) {
++        cancelRunningStroke();
++        return;
++    }
+ 
+     if (d->filterAllSelectedFrames) {   // Apply filter to the other selected frames...
+         KisImageSP image = d->view->image();
+@@ -342,7 +407,8 @@ void KisFilterManager::finish()
+         }
+     }
+ 
+-    d->view->image()->endStroke(d->currentStrokeId);
++    d->strokeImage->endStroke(d->currentStrokeId);
++    d->currentStrokeId.clear();
+ 
+     KisFilterSP filter = KisFilterRegistry::instance()->value(d->currentlyAppliedConfiguration->name());
+     if (filter->bookmarkManager()) {
+@@ -351,24 +417,30 @@ void KisFilterManager::finish()
+     }
+ 
+     d->lastConfiguration = d->currentlyAppliedConfiguration;
++    d->lastIntensityPercent = d->currentlyAppliedIntensityPercent;
+     d->reapplyAction->setEnabled(true);
+     d->reapplyAction->setText(i18n("Apply Filter Again: %1", filter->name()));
+ 
+     d->idleBarrierCookie.clear();
+     d->currentlyAppliedConfiguration.clear();
++    d->strokeImage.clear();
++    d->strokeNode.clear();
++    d->externalCancelUpdatesStorage.clear();
+ }
+ 
+ void KisFilterManager::cancelRunningStroke()
+ {
+-    Q_ASSERT(d->currentStrokeId);
++    if (!d->currentStrokeId) return;
+ 
+     // we should to notify the stroke that it should do the updates itself.
+     d->externalCancelUpdatesStorage->shouldIssueCancellationUpdates.ref();
+-    d->view->image()->cancelStroke(d->currentStrokeId);
++    d->strokeImage->cancelStroke(d->currentStrokeId);
+ 
+     d->currentStrokeId.clear();
+     d->idleBarrierCookie.clear();
+     d->currentlyAppliedConfiguration.clear();
++    d->strokeImage.clear();
++    d->strokeNode.clear();
+     d->externalCancelUpdatesStorage.clear();
+ }
+ 
+@@ -376,7 +448,7 @@ void KisFilterManager::cancelDialog()
+ {
+     cancelRunningStroke();
+ 
+-    d->filterDialog->reject();
++    if (d->filterDialog) d->filterDialog->reject();
+ }
+ 
+ bool KisFilterManager::isStrokeRunning() const
+@@ -401,14 +473,14 @@ bool KisFilterManager::filterAllSelectedFrames()
+ 
+ void KisFilterManager::slotStrokeEndRequested()
+ {
+-    if (d->currentStrokeId && d->filterDialog) {
++    if (d->currentStrokeId && d->filterDialog && sender() == d->strokeImage.data()) {
+         d->filterDialog->accept();
+     }
+ }
+ 
+ void KisFilterManager::slotStrokeCancelRequested()
+ {
+-    if (d->currentStrokeId && d->filterDialog) {
++    if (d->currentStrokeId && d->filterDialog && sender() == d->strokeImage.data()) {
+         d->filterDialog->reject();
+     }
+ }
+diff --git a/libs/ui/kis_filter_manager.h b/libs/ui/kis_filter_manager.h
+index 354b72c..3a801ec 100644
+--- a/libs/ui/kis_filter_manager.h
++++ b/libs/ui/kis_filter_manager.h
+@@ -35,6 +35,8 @@ public:
+     void updateGUI();
+ 
+     void apply(KisFilterConfigurationSP filterConfig);
++    bool applyWithIntensity(KisFilterConfigurationSP filterConfig, int intensityPercent);
++    void showStudioFilterDialog(const QString &filterId);
+     void finish();
+     //! Cancel current running stroke
+     void cancelRunningStroke();
+@@ -50,7 +52,8 @@ public:
+ private Q_SLOTS:
+ 
+     void insertFilter(const QString &name);
+-    void showFilterDialog(const QString &filterId, KisFilterConfigurationSP overrideDefaultConfig = nullptr);
++    void showFilterDialog(const QString &filterId, KisFilterConfigurationSP overrideDefaultConfig = nullptr,
++                          bool forceDialog = false, int intensityPercent = 100);
+     void reapplyLastFilter();
+     void reapplyLastFilterReprompt();
+ 
 diff --git a/libs/ui/kis_node_model.cpp b/libs/ui/kis_node_model.cpp
 index 3438750..e2165e8 100644
 --- a/libs/ui/kis_node_model.cpp
@@ -941,6 +1654,71 @@ index e918b6c..06c8804 100644
          /// This is to ensure that we can extend the data role in the future, since it's not possible to add a role after BeginThumbnailRole (due to "Hack")
          ReservedRole = Qt::UserRole + 99,
  
+diff --git a/libs/ui/tool/strokes/kis_filter_stroke_strategy.cpp b/libs/ui/tool/strokes/kis_filter_stroke_strategy.cpp
+index dd0e098..90bd0c1 100644
+--- a/libs/ui/tool/strokes/kis_filter_stroke_strategy.cpp
++++ b/libs/ui/tool/strokes/kis_filter_stroke_strategy.cpp
+@@ -39,6 +39,7 @@ struct KisFilterStrokeStrategy::Private {
+         , image(rhs.image)
+         , updatesFacade(rhs.updatesFacade)
+         , levelOfDetail(0)
++        , intensityPercent(rhs.intensityPercent)
+         , cancelledUpdates(rhs.cancelledUpdates)
+ 
+     {
+@@ -53,6 +54,7 @@ struct KisFilterStrokeStrategy::Private {
+     KisImageSP image;
+     KisUpdatesFacade *updatesFacade;
+     int levelOfDetail;
++    int intensityPercent = 100;
+ 
+     ExternalCancelUpdatesStorageSP cancelledUpdates;
+     QRect nextExternalUpdateRect;
+@@ -139,7 +141,8 @@ KisFilterStrokeStrategy::KisFilterStrokeStrategy(KisFilterSP filter, KisFilterCo
+ KisFilterStrokeStrategy::KisFilterStrokeStrategy(KisFilterSP filter,
+                                                  KisFilterConfigurationSP filterConfig,
+                                                  KisResourcesSnapshotSP resources,
+-                                                 ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage)
++                                                 ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage,
++                                                 int intensityPercent)
+     : KisStrokeStrategyUndoCommandBased(kundo2_i18nc("Filter as an effect", "Filter \"%1\"", filter->name()),
+                                         false,
+                                         resources->image().data())
+@@ -153,6 +156,7 @@ KisFilterStrokeStrategy::KisFilterStrokeStrategy(KisFilterSP filter,
+     m_d->image = resources->image();
+     m_d->updatesFacade = resources->image().data();
+     m_d->levelOfDetail = 0;
++    m_d->intensityPercent = qBound(0, intensityPercent, 100);
+     m_d->cancelledUpdates = externalCancelUpdatesStorage;
+ 
+     setNeedsExplicitCancel(true);
+@@ -287,7 +291,11 @@ void KisFilterStrokeStrategy::doStrokeCallback(KisStrokeJobData *data)
+             // Make a transaction, change the target device, and "end" transaction.
+             // Should be useful for undoing later.
+             QScopedPointer<KisTransaction> workingTransaction( new KisTransaction(shared->targetDevice()) );
+-            KisPainter::copyAreaOptimized(shared->processRect.topLeft(), shared->filterDevice, shared->targetDevice(), shared->processRect, shared->selection());
++            // Preserve the native full-strength fast path; partially blend
++            // the filtered device back into the original using native COPY.
++            KisPainter::copyAreaWithOpacity(shared->filterDevice, shared->targetDevice(),
++                                            shared->processRect, shared->selection(),
++                                            m_d->intensityPercent / 100.0);
+             runAndSaveCommand( toQShared(workingTransaction->endAndTake()), KisStrokeJobData::BARRIER, KisStrokeJobData::EXCLUSIVE );
+ 
+             if (shared->shouldRedraw()) {
+diff --git a/libs/ui/tool/strokes/kis_filter_stroke_strategy.h b/libs/ui/tool/strokes/kis_filter_stroke_strategy.h
+index 7a36992..5dd3ff4 100644
+--- a/libs/ui/tool/strokes/kis_filter_stroke_strategy.h
++++ b/libs/ui/tool/strokes/kis_filter_stroke_strategy.h
+@@ -84,7 +84,8 @@ public:
+     KisFilterStrokeStrategy(KisFilterSP filter,
+                             KisFilterConfigurationSP filterConfig,
+                             KisResourcesSnapshotSP resources,
+-                            ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage);
++                            ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage,
++                            int intensityPercent = 100);
+     KisFilterStrokeStrategy(const KisFilterStrokeStrategy &rhs, int levelOfDetail);
+ 
+     ~KisFilterStrokeStrategy() override;
 diff --git a/libs/ui/widgets/kis_paintop_presets_chooser_popup.cpp b/libs/ui/widgets/kis_paintop_presets_chooser_popup.cpp
 index 56d7c6d..e46fca0 100644
 --- a/libs/ui/widgets/kis_paintop_presets_chooser_popup.cpp
@@ -2103,7 +2881,7 @@ index a419ce0..8384c13 100644
  
  
 diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
-index dc9de8508ad42f11c521ea49f9ed71804458ff29..9fb040b48f68ff0092d77ede9518b7fc04e92c17 100644
+index dc9de85..9fb040b 100644
 --- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 +++ b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 @@ -16,6 +16,22 @@

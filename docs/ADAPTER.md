@@ -11,7 +11,7 @@ Studio (XMLGUI, toolbar, futuros painéis)
     -> canvas, histórico, camadas e arquivos .kra originais
 ```
 
-`KisStudioActionAdapter` registra 40 comandos em cada janela, depois
+`KisStudioActionAdapter` registra 48 comandos em cada janela, depois
 do registro das ações nativas e antes de construir o XMLGUI.
 `KisStudioCommandBinding` é o ponto comum de encaminhamento: só executa
 se a ação nativa estiver disponível, habilitada e o contexto permitir.
@@ -151,3 +151,30 @@ continua responsável por alças, movimento, escala, rotação, confirmação,
 cancelamento e desfazer. Se a seleção mudar depois da ativação, vale o
 comportamento normal da ferramenta nativa. Transform geral permanece
 disponível para outros tipos de camada e outras operações.
+
+### Filtros e intensidade
+
+O menu Filters and effects abre seis filtros registrados no motor original
+(gaussian blur, sharpen, hsvadjustment, colorbalance, desaturate e invert).
+KisFilterManager::showStudioFilterDialog força o diálogo nativo mesmo
+para efeitos originalmente instantâneos; os comandos originais preservam
+seu comportamento. A galeria e os controles próprios de cada filtro
+continuam acessíveis. O diálogo acrescenta KisSliderSpinBox de 0–100%.
+
+O compressor de atualizações nativo agenda a prévia. Cada alteração
+cancela a stroke anterior e aplica o filtro sobre pixels originais no
+mesmo documento. A intensidade acompanha KisFilterStrokeStrategy e seus
+clones LOD; KisPainter::copyAreaWithOpacity usa COMPOSITE_COPY, seleção e
+opacidade nativos. Em 100%, chama o caminho copyAreaOptimized existente.
+Em 0%, a prévia é cancelada e não é iniciado um novo stroke. O estado
+previewDirty garante que confirmar antes da prévia atualizar use os
+parâmetros mais recentes. O gerenciador registra imagem e nó da stroke
+para cancelar/confirmar corretamente; mudanças de vista fecham o diálogo.
+
+A intensidade fica separada da configuração de cada filtro, acompanha
+Repeat/Adjust Last Filter durante a sessão e não é gravada em presets
+nativos. Mask e Multiframe continuam nativos; criar máscara só é
+habilitado a 100%, porque o controle de intensidade parcial pertence à
+aplicação direta, não à configuração do filtro não destrutivo.
+A composição parcial tem teste nativo KisPainterTest::testFilterIntensityCopy
+(0%, 50%, 100%, seleção suave e alfa), que requer build com testes.
