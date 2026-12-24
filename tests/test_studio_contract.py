@@ -370,3 +370,54 @@ native_test = (root / "libs/image/tests/kis_painter_test.cpp").read_text(encodin
 assert "void KisPainterTest::testFilterIntensityCopy()" in native_test
 assert "selection, 0.5" in native_test and "color.alpha() - 191" in native_test
 print("OK: native filter shortcuts, compressed preview, guarded apply, exact full strength and native COPY opacity (static checks).")
+
+# Layer appearance presents native operations; it never writes layer
+# pixels or toggles alpha flags directly, nor replaces the full mode list.
+for name in ("cmbStudioComposite", "cmbComposite", "bnStudioAllModes",
+             "bnStudioOpacityPreset", "doubleOpacity", "bnStudioAlpha",
+             "bnStudioClip", "bnStudioClipGroup"):
+    assert ui.find(f".//widget[@name='{name}']") is not None
+for name in ("bnStudioAllModes", "bnStudioAlpha", "bnStudioClip"):
+    assert ui.find(f".//widget[@name='{name}']/property[@name='checkable']/bool").text == "true"
+assert "cmbComposite->setVisible(all)" in docker
+assert "cmbStudioComposite->setVisible(!all)" in docker
+registry = (root / "libs/pigment/KoCompositeOpRegistry.h").read_text(encoding="utf-8")
+for mode in ("OVER", "MULT", "SCREEN", "ADD", "OVERLAY", "DARKEN", "LIGHTEN",
+             "SOFT_LIGHT_PHOTOSHOP", "HARD_LIGHT", "DIFF"):
+    assert f"COMPOSITE_{mode}" in registry and f"COMPOSITE_{mode}" in docker
+assert "supported.append(compositeOp->id())" in docker
+assert "combo->findData(compositeOp->id())" in docker
+assert "op && op->id() == id" in docker
+assert "current->colorSpace()->compositeOp(id)" in docker
+assert "m_nodeManager->setNodeCompositeOp(node, op)" in docker
+assert "for (int percent : {0, 25, 50, 75, 100})" in docker
+assert "m_nodeManager->setNodeOpacity(target, convertOpacityToInt(opacity))" in docker
+assert "const KisNodeSP target = m_changedOpacityNode" in docker
+assert "m_changedOpacityNode = nullptr" in docker
+assert "return root == m_image->root()" in docker
+assert "selected.size() == 1 && selected.first() == node" in docker
+assert "view->canvasBase() != m_canvas.data()" in docker
+assert "!view->document()->isReadWrite()" in docker
+assert "group->passThroughMode()" in docker
+assert "bnStudioAlpha->setChecked(paint && paint->alphaLocked())" in docker
+assert "bnStudioClip->setChecked(layer && layer->alphaChannelDisabled())" in docker
+for cmd, action, context in (
+    ("studio_alpha_lock", "toggle_layer_alpha_lock", "EditableAlphaLockLayer"),
+    ("studio_alpha_inherit", "toggle_layer_inherit_alpha", "EditableClipLayer"),
+    ("studio_clipping_group", "create_quick_clipping_group", "EditableClipGroup"),
+):
+    assert bindings[cmd] == action
+    assert f'triggerStudioLayerAction("{cmd}")' in docker
+    assert re.search(r'bind\("' + cmd + r'"[^\n]+Context::' + context, adapter)
+assert "action && action->isEnabled()" in docker
+assert "item->parent() != node->parent()" in adapter
+assert "node->isEditable(false)" in adapter
+assert "root != m_view->image()->root()" in adapter
+native_nodes = (root / "libs/ui/kis_node_manager.cpp").read_text(encoding="utf-8")
+assert "m_d->commandsAdapter.setCompositeOp(node, compositeOp)" in native_nodes
+assert "m_d->commandsAdapter.setOpacity(node, opacity)" in native_nodes
+assert "KisLayerPropertiesIcons::alphaLocked, !isAlphaLocked" in native_nodes
+assert "KisLayerPropertiesIcons::inheritAlpha, !isAlphaDisabled" in native_nodes
+assert "maskLayer->disableAlphaChannel(true)" in native_nodes
+assert "disableAlphaChannel(" not in docker
+print("OK: common and full native blend modes, native opacity commands, alpha lock and clipping, selected-layer and document guards (static checks).")

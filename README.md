@@ -116,3 +116,10 @@ e ações de repetir/reajustar. O diálogo de filtro possui intensidade de
 0 a 100%, prévia cancelável no canvas e parâmetros específicos de cada
 efeito. Intensidade parcial usa o COPY nativo; a máscara de filtro
 continua disponível a 100%.
+
+O painel **Layers** agora oferece dez modos de mesclagem comuns com
+acesso à lista completa em All, opacidade nativa e atalhos 0/25/50/75/100%,
+Alpha lock, Clip (herança alfa) e Clip group (grupo de recorte nativo).
+Todos os comandos usam o histórico nativo e conservam o formato .kra.
+O recorte herda a composição das camadas abaixo dentro do grupo; não
+é uma máscara exclusiva da camada imediatamente anterior.

@@ -178,3 +178,31 @@ habilitado a 100%, porque o controle de intensidade parcial pertence à
 aplicação direta, não à configuração do filtro não destrutivo.
 A composição parcial tem teste nativo KisPainterTest::testFilterIntensityCopy
 (0%, 50%, 100%, seleção suave e alfa), que requer build com testes.
+
+### Aparência de camada
+
+LayerBox acrescenta uma lista compacta com dez IDs de mesclagem do
+KoCompositeOpRegistry. Os modos são validados pelo espaço de cor de
+composição da camada pai. All mostra o KisCompositeOpComboBox original,
+incluindo favoritos e demais categorias; um modo incomum selecionado
+continua identificado na lista compacta. A escolha passa por
+KisNodeManager::setNodeCompositeOp e seus comandos de undo nativos.
+
+O slider original e o menu 0/25/50/75/100% enviam a opacidade de camada
+para KisNodeManager::setNodeOpacity. O compressor retém o nó de origem,
+valida sua árvore e documento antes de aplicar e limpa pendências na
+troca de canvas (se o documento anterior ainda estiver ativo, confirma
+antes de desligar). Uma alteração pendente que já não pertença à vista
+ativa é descartada para evitar edição de outra obra.
+
+Alpha lock reflete KisPaintLayer::alphaLocked; Clip reflete
+KisLayer::alphaChannelDisabled (herança alfa). Os botões encaminham
+para toggle_layer_alpha_lock e toggle_layer_inherit_alpha por meio dos
+aliases Studio, sem escrever flags diretamente. Clip group chama
+create_quick_clipping_group, que organiza as camadas e cria uma camada
+de pintura com herança alfa. Herança alfa usa a composição abaixo no
+mesmo grupo. A criação de grupo permite seleção editável de camadas
+irmãs; os outros controles rápidos exigem uma camada ativa única e
+documento gravável. Grupos pass-through não têm mesclagem/recorte rápido.
+Os controles refletem estado real em mudanças do modelo, undo/redo e
+troca de documento. As ações e o combo avançado nativos continuam acessíveis.

@@ -231,3 +231,24 @@ paleta, motor de preenchimento ou algoritmo de conta-gotas.
   quando BUILD_TESTING estiver habilitado. A CI de desenvolvimento atual
   usa validações estáticas/Qt isoladas e compila o editor sem a suíte
   completa de testes nativos; homologação gráfica ainda pendente.
+
+## Aparência de camada
+
+- Em duas camadas de pintura com formas sobrepostas, alternar Normal,
+  Multiply, Screen, Add, Overlay, Darken, Lighten, Soft/Hard Light e
+  Difference; comparar ao seletor All original. Escolher modo incomum
+  no seletor completo e retornar ao compacto sem alterar o modo.
+- Testar RGB/CMYK/HDR e grupos pass-through; somente os modos válidos
+  para o espaço de composição devem aparecer, sem fallback silencioso.
+- Alterar opacidade pelo slider e menu 0/25/50/75/100%; testar undo/redo,
+  seleção rápida de outra camada, exclusão e troca de documento durante
+  o ajuste. Nenhuma edição deve atingir outra camada ou obra.
+- Ativar Alpha lock em camada parcialmente transparente; pintar e apagar,
+  verificando a restrição de alfa nativa. Desativar e conferir o estado.
+- Criar Clip group sobre uma forma, pintar na nova camada e verificar
+  que Clip limita pelo alfa combinado das camadas inferiores do grupo.
+  Alternar Clip e desfazer/refazer; testar seleção de camadas irmãs.
+- Conferir botões em máscaras, grupos, camadas vetoriais, múltipla seleção,
+  camadas bloqueadas e documento somente leitura. Salvar/reabrir .kra e
+  verificar modos, opacidade, recorte e bloqueio. Homologação gráfica no
+  Windows continua necessária; os contratos estáticos verificam integração.

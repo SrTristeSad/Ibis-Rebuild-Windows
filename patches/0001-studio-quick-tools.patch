@@ -384,10 +384,10 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000..256ec1b
+index 0000000..2f28f9c
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,407 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
@@ -418,6 +418,7 @@ index 0000000..256ec1b
 +#include "kis_selection_manager.h"
 +#include "kis_filter_manager.h"
 +#include "kis_paint_layer.h"
++#include "kis_group_layer.h"
 +
 +KisStudioActionAdapter::KisStudioActionAdapter(KisKActionCollection *collection,
 +                                               KisViewManager *view, QObject *parent)
@@ -498,9 +499,9 @@ index 0000000..256ec1b
 +    bind("studio_layer_group", "add_new_group_layer", i18n("New Group"), write);
 +    bind("studio_layer_duplicate", "duplicatelayer", i18n("Duplicate Layer"), write);
 +    bind("studio_layer_properties", "layer_properties", i18n("Layer Properties"), write);
-+    bind("studio_alpha_lock", "toggle_layer_alpha_lock", i18n("Alpha Lock"), write);
-+    bind("studio_alpha_inherit", "toggle_layer_inherit_alpha", i18n("Inherit Alpha"), write);
-+    bind("studio_clipping_group", "create_quick_clipping_group", i18n("Create Clipping Group"), write);
++    bind("studio_alpha_lock", "toggle_layer_alpha_lock", i18n("Alpha Lock"), Context::EditableAlphaLockLayer);
++    bind("studio_alpha_inherit", "toggle_layer_inherit_alpha", i18n("Inherit Alpha"), Context::EditableClipLayer);
++    bind("studio_clipping_group", "create_quick_clipping_group", i18n("Create Clipping Group"), Context::EditableClipGroup);
 +
 +    // Text insertion delegates placement and automatic vector-layer creation
 +    // to SvgTextTool. Editing intentionally never issues a layer-add command.
@@ -558,6 +559,29 @@ index 0000000..256ec1b
 +    }
 +    if (context == Context::WritableDocument) {
 +        return true;
++    }
++    if (context == Context::EditableAlphaLockLayer || context == Context::EditableClipLayer
++        || context == Context::EditableClipGroup) {
++        KisNodeSP node = m_view->activeNode();
++        const KisNodeList selected = m_view->nodeManager()->selectedNodes();
++        if (!m_view->canvasBase() || !node || !node->parent() || !node->isEditable(false)
++            || !selected.contains(node)) return false;
++        KisNodeSP root = node;
++        while (root->parent()) root = root->parent();
++        if (!m_view->image() || root != m_view->image()->root()) return false;
++        if (context == Context::EditableClipGroup) {
++            for (const KisNodeSP &item : selected) {
++                if (!item || !item->isEditable(false) || item->parent() != node->parent()
++                    || !qobject_cast<const KisLayer *>(item.data())) return false;
++            }
++            return true;
++        }
++        if (selected.size() != 1) return false;
++        if (context == Context::EditableAlphaLockLayer) {
++            return qobject_cast<const KisPaintLayer *>(node.data()) != nullptr;
++        }
++        const auto *group = qobject_cast<const KisGroupLayer *>(node.data());
++        return qobject_cast<const KisLayer *>(node.data()) && !(group && group->passThroughMode());
 +    }
 +    if (context == Context::EditableFilterLayer) {
 +        KisNodeSP node = m_view->activeNode();
@@ -773,7 +797,7 @@ index 0000000..256ec1b
 +}
 diff --git a/libs/ui/KisStudioActionAdapter.h b/libs/ui/KisStudioActionAdapter.h
 new file mode 100644
-index 0000000..a761683
+index 0000000..b923679
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.h
 @@ -0,0 +1,47 @@
@@ -800,7 +824,7 @@ index 0000000..a761683
 +                           QObject *parent);
 +
 +private:
-+    enum class Context { Document, WritableDocument, EditableTextLayer, PixelSelectionTransform, EditableFilterLayer };
++    enum class Context { Document, WritableDocument, EditableTextLayer, PixelSelectionTransform, EditableFilterLayer, EditableAlphaLockLayer, EditableClipLayer, EditableClipGroup };
 +
 +    bool allows(Context context) const;
 +    void bind(const char *id, const char *nativeId, const QString &label, Context context,
@@ -1999,10 +2023,28 @@ index f521758..d9b6b9f 100644
      KisColorHistory* m_colorHistoryWidget;
      KisCommonColors* m_commonColorsWidget;
 diff --git a/plugins/dockers/layerdocker/LayerBox.cpp b/plugins/dockers/layerdocker/LayerBox.cpp
-index 0d4c566..7f790a8 100644
+index 0d4c566..655052b 100644
 --- a/plugins/dockers/layerdocker/LayerBox.cpp
 +++ b/plugins/dockers/layerdocker/LayerBox.cpp
-@@ -58,6 +58,7 @@
+@@ -23,6 +23,9 @@
+ #include <QToolTip>
+ #include <QWidget>
+ #include <QComboBox>
++#include <QSignalBlocker>
++#include <QAction>
++#include <QStringList>
+ #include <QCheckBox>
+ #include <QVBoxLayout>
+ #include <QPixmap>
+@@ -48,6 +51,7 @@
+ #include <kis_image.h>
+ #include <kis_paint_device.h>
+ #include <kis_layer.h>
++#include <kis_paint_layer.h>
+ #include <kis_group_layer.h>
+ #include <kis_mask.h>
+ #include <kis_node.h>
+@@ -58,6 +62,7 @@
  #include <KoProperties.h>
  
  #include <kis_action.h>
@@ -2010,7 +2052,7 @@ index 0d4c566..7f790a8 100644
  #include "kis_action_manager.h"
  #include "widgets/kis_cmb_composite.h"
  #include "kis_slider_spin_box.h"
-@@ -173,6 +174,7 @@ LayerBox::LayerBox()
+@@ -173,6 +178,7 @@ LayerBox::LayerBox()
      setWidget(mainWidget);
  
      m_wdgLayerBox->setupUi(mainWidget);
@@ -2018,7 +2060,40 @@ index 0d4c566..7f790a8 100644
  
      QStyle *newStyle = QStyleFactory::create(m_wdgLayerBox->listLayers->style()->objectName());
      // proxy style steals the ownership of the style and deletes it later
-@@ -345,7 +347,16 @@ LayerBox::LayerBox()
+@@ -217,6 +223,32 @@ LayerBox::LayerBox()
+     connect(&m_nodeOpacityCompressor, SIGNAL(timeout()), SLOT(slotOpacityChanged()));
+ 
+     connect(m_wdgLayerBox->cmbComposite, SIGNAL(activated(int)), SLOT(slotCompositeOpChanged(int)));
++    // Native composition algorithms and commands; only the presentation changes.
++    m_wdgLayerBox->cmbComposite->hide();
++    connect(m_wdgLayerBox->bnStudioAllModes, &QToolButton::toggled, this, [this](bool all) {
++        m_wdgLayerBox->cmbComposite->setVisible(all);
++        m_wdgLayerBox->cmbStudioComposite->setVisible(!all);
++    });
++    connect(m_wdgLayerBox->cmbStudioComposite, qOverload<int>(&QComboBox::activated), this, [this](int index) {
++        applyStudioComposite(m_wdgLayerBox->cmbStudioComposite->itemData(index).toString());
++    });
++    auto *opacityPresets = new QMenu(m_wdgLayerBox->bnStudioOpacityPreset);
++    for (int percent : {0, 25, 50, 75, 100}) {
++        opacityPresets->addAction(i18nc("Opacity percentage", "%1%", percent), this, [this, percent] {
++            slotOpacitySliderMoved(percent);
++            m_nodeOpacityCompressor.stop();
++            slotOpacityChanged();
++        });
++    }
++    m_wdgLayerBox->bnStudioOpacityPreset->setMenu(opacityPresets);
++    m_wdgLayerBox->bnStudioOpacityPreset->setPopupMode(QToolButton::InstantPopup);
++    connect(m_wdgLayerBox->bnStudioAlpha, &QToolButton::clicked, this,
++            [this] { triggerStudioLayerAction("studio_alpha_lock"); });
++    connect(m_wdgLayerBox->bnStudioClip, &QToolButton::clicked, this,
++            [this] { triggerStudioLayerAction("studio_alpha_inherit"); });
++    connect(m_wdgLayerBox->bnStudioClipGroup, &QToolButton::clicked, this,
++            [this] { triggerStudioLayerAction("studio_clipping_group"); });
++
+ 
+     m_newLayerMenu = new QMenu(this);
+     m_wdgLayerBox->bnAdd->setMenu(m_newLayerMenu);
+@@ -345,7 +377,16 @@ LayerBox::LayerBox()
      QWidgetAction *sliderAction= new QWidgetAction(this);
      sliderAction->setDefaultWidget(thumbnailSizeSlider);
      configureMenu->addAction(sliderAction);
@@ -2036,7 +2111,21 @@ index 0d4c566..7f790a8 100644
  
      connect(thumbnailSizeSlider, SIGNAL(valueChanged(int)), &m_thumbnailSizeCompressor, SLOT(start()));
      connect(&m_thumbnailSizeCompressor, SIGNAL(timeout()), SLOT(slotUpdateThumbnailIconSize()));
-@@ -567,6 +578,33 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+@@ -547,6 +588,13 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+     if (m_canvas == canvas)
+         return;
+ 
++    m_nodeOpacityCompressor.stop();
++    slotOpacityChanged();
++    m_activeNodeConnections.clear();
++    m_activeNode = nullptr;
++    for (const auto &connection : m_studioLayerActionConnections) QObject::disconnect(connection);
++    m_studioLayerActionConnections.clear();
++
+     setEnabled(canvas != 0);
+ 
+     if (m_canvas) {
+@@ -567,12 +615,47 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
      }
  
      m_canvas = dynamic_cast<KisCanvas2*>(canvas);
@@ -2070,9 +2159,37 @@ index 0d4c566..7f790a8 100644
  
      if (m_canvas) {
          m_image = m_canvas->image();
-@@ -640,6 +678,17 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
++        for (const char *id : {"studio_alpha_lock", "studio_alpha_inherit", "studio_clipping_group"}) {
++            if (QAction *action = m_canvas->viewManager()->actionCollection()->action(id)) {
++                m_studioLayerActionConnections.append(connect(action, &QAction::changed,
++                    this, &LayerBox::updateUI, Qt::QueuedConnection));
++            }
++        }
+         Q_EMIT imageChanged();
+ 
+         KisDocument* doc = static_cast<KisDocument*>(m_canvas->imageView()->document());
++        m_studioLayerActionConnections.append(connect(doc, &KisDocument::sigReadWriteChanged,
++            this, &LayerBox::updateUI, Qt::QueuedConnection));
+         KisShapeController *kritaShapeController =
+                 dynamic_cast<KisShapeController*>(doc->shapeController());
+         KisDummiesFacadeBase *kritaDummiesFacade =
+@@ -633,13 +716,31 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
+         addActionToMenu(m_newLayerMenu, "add_new_colorize_mask");
+         addActionToMenu(m_newLayerMenu, "add_new_transform_mask");
+         addActionToMenu(m_newLayerMenu, "add_new_selection_mask");
++        updateUI();
+     }
+ }
+ 
+ 
  void LayerBox::unsetCanvas()
  {
++    m_nodeOpacityCompressor.stop();
++    slotOpacityChanged();
++    m_activeNodeConnections.clear();
++    m_activeNode = nullptr;
++    for (const auto &connection : m_studioLayerActionConnections) QObject::disconnect(connection);
++    m_studioLayerActionConnections.clear();
      setEnabled(false);
 +    m_wdgLayerBox->studioTextRow->hide();
 +    if (QAction *oldAction = m_wdgLayerBox->bnStudioEditText->defaultAction()) {
@@ -2088,7 +2205,7 @@ index 0d4c566..7f790a8 100644
      if (m_canvas) {
          m_newLayerMenu->clear();
      }
-@@ -680,6 +729,24 @@ void LayerBox::updateUI()
+@@ -680,7 +781,27 @@ void LayerBox::updateUI()
  
      KisNodeSP activeNode = m_nodeManager->activeNode();
  
@@ -2111,9 +2228,213 @@ index 0d4c566..7f790a8 100644
 +    }
 +
      if (activeNode != m_activeNode) {
++        m_nodeOpacityCompressor.stop();
++        slotOpacityChanged();
          m_activeNodeConnections.clear();
          m_activeNode = activeNode;
-@@ -1189,6 +1256,20 @@ void LayerBox::updateLayerOpMenu(const QModelIndex &index, QMenu &menu) {
+ 
+@@ -704,38 +825,7 @@ void LayerBox::updateUI()
+     m_wdgLayerBox->bnLower->setEnabled(activeNode && activeNode->isEditable(false) && (activeNode->prevSibling()
+                                                                                        || (activeNode->parent() && activeNode->parent() != m_image->root())));
+ 
+-    m_wdgLayerBox->doubleOpacity->setEnabled(activeNode && activeNode->isEditable(false));
+-
+-    m_wdgLayerBox->cmbComposite->setEnabled(activeNode && activeNode->isEditable(false));
+-
+-    if (activeNode) {
+-        if (activeNode->inherits("KisColorizeMask") || activeNode->inherits("KisLayer")) {
+-
+-            m_wdgLayerBox->doubleOpacity->setEnabled(true);
+-
+-            if (!m_wdgLayerBox->doubleOpacity->isDragging()) {
+-                slotSetOpacity(activeNode->opacity() * 100.0 / 255);
+-            }
+-
+-            const KoCompositeOp* compositeOp = activeNode->compositeOp();
+-            if (compositeOp) {
+-                /// the composite op works in the color space of the parent layer,
+-                /// not the active one.
+-                m_wdgLayerBox->cmbComposite->validate(compositeOp->colorSpace());
+-                slotSetCompositeOp(compositeOp);
+-            } else {
+-                m_wdgLayerBox->cmbComposite->setEnabled(false);
+-            }
+-
+-            const KisGroupLayer *group = qobject_cast<const KisGroupLayer*>(activeNode.data());
+-            bool compositeSelectionActive = !(group && group->passThroughMode());
+-
+-            m_wdgLayerBox->cmbComposite->setEnabled(compositeSelectionActive);
+-        } else if (activeNode->inherits("KisMask")) {
+-            m_wdgLayerBox->cmbComposite->setEnabled(false);
+-            m_wdgLayerBox->doubleOpacity->setEnabled(false);
+-        }
+-    }
++    syncStudioAppearance(activeNode);
+ }
+ 
+ 
+@@ -784,10 +874,115 @@ void LayerBox::slotModelReset()
+     updateUI();
+ }
+ 
++bool LayerBox::canEditStudioLayer(KisNodeSP node) const
++{
++    if (!m_canvas || !m_nodeManager || !m_image || !node || !node->parent()
++        || !node->isEditable(false)) {
++        return false;
++    }
++    auto *view = m_canvas->viewManager();
++    if (!view || view->canvasBase() != m_canvas.data() || !view->document()
++        || !view->document()->isReadWrite()) {
++        return false;
++    }
++    KisNodeSP root = node;
++    while (root->parent()) root = root->parent();
++    return root == m_image->root();
++}
++
++bool LayerBox::isSingleStudioLayer(KisNodeSP node) const
++{
++    if (!canEditStudioLayer(node) || m_nodeManager->activeNode() != node) return false;
++    const auto selected = m_nodeManager->selectedNodes();
++    return selected.size() == 1 && selected.first() == node;
++}
++
++void LayerBox::syncStudioAppearance(KisNodeSP node)
++{
++    const bool editable = isSingleStudioLayer(node);
++    const auto *layer = node ? qobject_cast<const KisLayer *>(node.data()) : nullptr;
++    const auto *paint = node ? qobject_cast<const KisPaintLayer *>(node.data()) : nullptr;
++    const auto *group = node ? qobject_cast<const KisGroupLayer *>(node.data()) : nullptr;
++    const bool supportsOpacity = node && (layer || node->inherits("KisColorizeMask"));
++    const KoCompositeOp *op = supportsOpacity ? node->compositeOp() : nullptr;
++    const bool canBlend = editable && op && !(group && group->passThroughMode());
++    m_wdgLayerBox->doubleOpacity->setEnabled(editable && supportsOpacity);
++    m_wdgLayerBox->bnStudioOpacityPreset->setEnabled(editable && supportsOpacity);
++    m_wdgLayerBox->cmbComposite->setEnabled(canBlend);
++    m_wdgLayerBox->cmbStudioComposite->setEnabled(canBlend);
++    m_wdgLayerBox->bnStudioAllModes->setEnabled(canBlend);
++    if (supportsOpacity && !m_wdgLayerBox->doubleOpacity->isDragging()) {
++        slotSetOpacity(m_changedOpacityNode == node ? m_newOpacity : node->opacity() * 100.0 / 255);
++    }
++    if (op) {
++        m_wdgLayerBox->cmbComposite->validate(op->colorSpace());
++        slotSetCompositeOp(op);
++    } else {
++        const QSignalBlocker blocker(m_wdgLayerBox->cmbStudioComposite);
++        m_wdgLayerBox->cmbStudioComposite->clear();
++    }
++    auto available = [this](const char *id) {
++        QAction *action = m_canvas->viewManager()->actionCollection()->action(id);
++        return action && action->isEnabled();
++    };
++    m_wdgLayerBox->bnStudioAlpha->setChecked(paint && paint->alphaLocked());
++    m_wdgLayerBox->bnStudioClip->setChecked(layer && layer->alphaChannelDisabled());
++    m_wdgLayerBox->bnStudioAlpha->setEnabled(editable && paint && available("studio_alpha_lock"));
++    m_wdgLayerBox->bnStudioClip->setEnabled(editable && layer && !(group && group->passThroughMode()) && available("studio_alpha_inherit"));
++    m_wdgLayerBox->bnStudioClipGroup->setEnabled(available("studio_clipping_group"));
++}
++
++void LayerBox::triggerStudioLayerAction(const char *id)
++{
++    if (!m_canvas || !m_nodeManager) return;
++    QAction *action = m_canvas->viewManager()->actionCollection()->action(id);
++    if (action && action->isEnabled()) action->trigger();
++    updateUI();
++}
++
++void LayerBox::applyStudioComposite(const QString &id)
++{
++    if (!m_nodeManager) return;
++    KisNodeSP node = m_nodeManager->activeNode();
++    if (!isSingleStudioLayer(node) || id.isEmpty()) return;
++    const auto *group = qobject_cast<const KisGroupLayer *>(node.data());
++    const KoCompositeOp *current = node->compositeOp();
++    if (!current || (group && group->passThroughMode())) return;
++    const KoCompositeOp *op = current->colorSpace()->compositeOp(id);
++    if (op && op->id() == id) {
++        m_nodeManager->setNodeCompositeOp(node, op);
++    } else {
++        syncStudioAppearance(node);
++    }
++}
++
+ void LayerBox::slotSetCompositeOp(const KoCompositeOp* compositeOp)
+ {
+     KoID opId = KoCompositeOpRegistry::instance().getKoID(compositeOp->id());
+ 
++    // Preserve uncommon native modes when returning from the full list.
++    const QStringList common = {COMPOSITE_OVER, COMPOSITE_MULT, COMPOSITE_SCREEN,
++        COMPOSITE_ADD, COMPOSITE_OVERLAY, COMPOSITE_DARKEN, COMPOSITE_LIGHTEN,
++        COMPOSITE_SOFT_LIGHT_PHOTOSHOP, COMPOSITE_HARD_LIGHT, COMPOSITE_DIFF};
++    QStringList supported;
++    for (const QString &id : common) {
++        const auto *op = compositeOp->colorSpace()->compositeOp(id);
++        if (op && op->id() == id) supported.append(id);
++    }
++    if (!supported.contains(compositeOp->id())) supported.append(compositeOp->id());
++    auto *combo = m_wdgLayerBox->cmbStudioComposite;
++    const QSignalBlocker blocker(combo);
++    QStringList existing;
++    for (int index = 0; index < combo->count(); ++index) existing.append(combo->itemData(index).toString());
++    if (existing != supported) {
++        combo->clear();
++        for (const QString &id : supported) {
++            const KoID name = KoCompositeOpRegistry::instance().getKoID(id);
++            combo->addItem(name.name().isEmpty() ? id : name.name(), id);
++        }
++    }
++    combo->setCurrentIndex(combo->findData(compositeOp->id()));
++
+     m_wdgLayerBox->cmbComposite->blockSignals(true);
+     m_wdgLayerBox->cmbComposite->selectCompositeOp(opId);
+     m_wdgLayerBox->cmbComposite->blockSignals(false);
+@@ -803,6 +998,7 @@ void LayerBox::slotSetOpacity(double opacity)
+ }
+ 
+ void LayerBox::slotUpdateOpacitySlider(quint8 value) {
++    if (m_changedOpacityNode == m_activeNode && m_changedOpacityNode) return;
+     double percentage = value * 100.0 / 255.0;
+ 
+     m_wdgLayerBox->doubleOpacity->blockSignals(true);
+@@ -873,19 +1069,31 @@ void LayerBox::slotCompositeOpChanged(int index)
+     if (!m_canvas) return;
+ 
+     QString compositeOp = m_wdgLayerBox->cmbComposite->selectedCompositeOp().id();
+-    m_nodeManager->nodeCompositeOpChanged(m_nodeManager->activeColorSpace()->compositeOp(compositeOp));
++    applyStudioComposite(compositeOp);
+ }
+ 
+ void LayerBox::slotOpacityChanged()
+ {
+-    if (!m_canvas) return;
+-    m_nodeManager->setNodeOpacity(m_changedOpacityNode, convertOpacityToInt(m_newOpacity));
++    const KisNodeSP target = m_changedOpacityNode;
++    if (!target) return;
++    const int opacity = m_newOpacity;
++    m_changedOpacityNode = nullptr;
++    if (!canEditStudioLayer(target)) return;
++    m_nodeManager->setNodeOpacity(target, convertOpacityToInt(opacity));
+ }
+ 
+ void LayerBox::slotOpacitySliderMoved(qreal opacity)
+ {
+-    m_newOpacity = opacity;
+-    m_changedOpacityNode = m_activeNode;
++    if (!m_nodeManager) return;
++    KisNodeSP node = m_nodeManager->activeNode();
++    if (!isSingleStudioLayer(node) || !(node->inherits("KisLayer") || node->inherits("KisColorizeMask"))) return;
++    if (m_changedOpacityNode && m_changedOpacityNode != node) {
++        m_nodeOpacityCompressor.stop();
++        slotOpacityChanged();
++    }
++    m_newOpacity = qBound(0, qRound(opacity), 100);
++    m_changedOpacityNode = node;
++    slotSetOpacity(m_newOpacity);
+     m_nodeOpacityCompressor.start();
+ }
+ 
+@@ -1189,6 +1397,20 @@ void LayerBox::updateLayerOpMenu(const QModelIndex &index, QMenu &menu) {
      if (index.isValid()) {
          menu.addAction(m_propertiesAction);
  
@@ -2134,6 +2455,23 @@ index 0d4c566..7f790a8 100644
          KisLayerSP singleLayer = dynamic_cast<KisLayer*>(activeNode.data());
  
          if (singleLayer) {
+diff --git a/plugins/dockers/layerdocker/LayerBox.h b/plugins/dockers/layerdocker/LayerBox.h
+index b91f2ee..c332fb0 100644
+--- a/plugins/dockers/layerdocker/LayerBox.h
++++ b/plugins/dockers/layerdocker/LayerBox.h
+@@ -149,6 +149,12 @@ private:
+     // reimp from KisNodeManager
+     qint32 convertOpacityToInt(qreal opacity);
+ 
++    bool canEditStudioLayer(KisNodeSP node) const;
++    bool isSingleStudioLayer(KisNodeSP node) const;
++    void syncStudioAppearance(KisNodeSP node);
++    void applyStudioComposite(const QString &id);
++    void triggerStudioLayerAction(const char *id);
++    QList<QMetaObject::Connection> m_studioLayerActionConnections;
+     KisNodeSP findNonHidableNode(KisNodeSP startNode);
+ private:
+ 
 diff --git a/plugins/dockers/layerdocker/NodeDelegate.cpp b/plugins/dockers/layerdocker/NodeDelegate.cpp
 index b338c6e..529d2c4 100644
 --- a/plugins/dockers/layerdocker/NodeDelegate.cpp
@@ -2206,10 +2544,94 @@ index e439ef8..74911d3 100644
                         + dropReason
                         + QString("<p><table><tr><td>%1</td><td>%2</td></tr></table></p>").arg(image).arg(rows);
 diff --git a/plugins/dockers/layerdocker/WdgLayerBox.ui b/plugins/dockers/layerdocker/WdgLayerBox.ui
-index 3e1d256..d4ff2d2 100644
+index 3e1d256..e7be0af 100644
 --- a/plugins/dockers/layerdocker/WdgLayerBox.ui
 +++ b/plugins/dockers/layerdocker/WdgLayerBox.ui
-@@ -171,6 +171,105 @@
+@@ -44,6 +44,16 @@
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
++     <item>
++      <widget class="QComboBox" name="cmbStudioComposite">
++       <property name="sizePolicy">
++        <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
++         <horstretch>1</horstretch><verstretch>0</verstretch>
++        </sizepolicy>
++       </property>
++       <property name="toolTip"><string>Common layer blending modes</string></property>
++      </widget>
++     </item>
+      <item>
+       <widget class="KisCompositeOpComboBox" name="cmbComposite">
+        <property name="sizePolicy">
+@@ -60,6 +70,13 @@
+        </property>
+       </widget>
+      </item>
++     <item>
++      <widget class="QToolButton" name="bnStudioAllModes">
++       <property name="text"><string>All</string></property>
++       <property name="checkable"><bool>true</bool></property>
++       <property name="toolTip"><string>Show all native blending modes and favorites</string></property>
++      </widget>
++     </item>
+      <item>
+       <widget class="KisLayerFilterWidgetToolButton" name="bnLayerFilters">
+        <property name="sizePolicy">
+@@ -94,7 +111,7 @@
+     </layout>
+    </item>
+    <item>
+-    <layout class="QHBoxLayout" name="opacityLayout" stretch="0,0,0">
++    <layout class="QHBoxLayout" name="opacityLayout" stretch="0,1,0,0">
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+@@ -124,6 +141,12 @@
+        </property>
+       </widget>
+      </item>
++     <item>
++      <widget class="QToolButton" name="bnStudioOpacityPreset">
++       <property name="text"><string>%</string></property>
++       <property name="toolTip"><string>Quick layer opacity values</string></property>
++      </widget>
++     </item>
+      <item>
+       <widget class="QToolButton" name="configureLayerDockerToolbar">
+        <property name="sizePolicy">
+@@ -157,6 +180,30 @@
+      </item>
+     </layout>
+    </item>
++   <item>
++    <layout class="QHBoxLayout" name="studioLayerAppearanceLayout">
++     <item>
++      <widget class="QToolButton" name="bnStudioAlpha">
++       <property name="text"><string>Alpha lock</string></property>
++       <property name="checkable"><bool>true</bool></property>
++       <property name="toolTip"><string>Lock existing transparency when painting on this layer.</string></property>
++      </widget>
++     </item>
++     <item>
++      <widget class="QToolButton" name="bnStudioClip">
++       <property name="text"><string>Clip</string></property>
++       <property name="checkable"><bool>true</bool></property>
++       <property name="toolTip"><string>Inherit alpha from the composite of layers below in the same group.</string></property>
++      </widget>
++     </item>
++     <item>
++      <widget class="QToolButton" name="bnStudioClipGroup">
++       <property name="text"><string>Clip group</string></property>
++       <property name="toolTip"><string>Create a native clipping group with a new alpha-inheriting paint layer.</string></property>
++      </widget>
++     </item>
++    </layout>
++   </item>
+    <item>
+     <layout class="QHBoxLayout" name="horizontalLayout">
+      <item>
+@@ -171,6 +218,105 @@
       </item>
      </layout>
     </item>
@@ -2315,7 +2737,7 @@ index 3e1d256..d4ff2d2 100644
     <item>
      <layout class="QHBoxLayout" name="hbox1" stretch="0,0,0,0,0,1,0">
       <property name="spacing">
-@@ -388,6 +487,8 @@
+@@ -388,6 +534,8 @@
    <tabstop>bnLower</tabstop>
    <tabstop>bnRaise</tabstop>
    <tabstop>bnProperties</tabstop>
