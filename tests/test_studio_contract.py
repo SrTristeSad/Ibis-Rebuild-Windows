@@ -33,14 +33,30 @@ for action_file in root.rglob("*.action"):
 adapter = (root / "libs/ui/KisStudioActionAdapter.cpp").read_text(encoding="utf-8")
 pairs = re.findall(r'bind\("([^"]+)", "([^"]+)"', adapter)
 bindings = dict(pairs)
-assert len(pairs) == len(bindings) == 25
+assert len(pairs) == len(bindings) == 27
 assert set(bindings.values()) <= registered, "native action not declared upstream"
 assert not (set(bindings) & registered), "Studio ID collides with a native ID"
 assert names(studio) | names(quick) == set(bindings) | {"paintop_options", "studio_brush_panel", "studio_color_panel"}
 expected = {"studio_brush", "studio_eraser", "studio_brush_panel", "studio_color_panel", "studio_fill", "studio_sampler",
-            "studio_text_insert", "studio_text_edit", "studio_text_transform", "studio_lasso", "studio_transform",
+            "studio_text_insert", "studio_text_edit", "studio_text_transform", "studio_lasso", "studio_wand",
+            "studio_select_rectangular", "studio_transform_selection",
             "studio_layer_new", "studio_filters"}
 assert names(quick) == expected, "quick toolbar changed unexpectedly"
+selection = studio.find("k:Menu[@name='rebuildSelection']", namespace)
+assert selection is not None
+selection_tools = {
+    "studio_lasso": "KisToolSelectOutline",
+    "studio_wand": "KisToolSelectContiguous",
+    "studio_select_rectangular": "KisToolSelectRectangular",
+    "studio_transform_selection": "KisToolTransform",
+}
+assert {tool: bindings[tool] for tool in selection_tools} == selection_tools
+assert set(selection_tools) <= names(selection) & names(quick)
+assert "studio_transform" in names(selection) and bindings["studio_transform"] == "KisToolTransform"
+assert re.search(r'bind\("studio_transform_selection", "KisToolTransform"[^\n]+\n\s+Context::PixelSelection\);', adapter)
+assert "m_view->selectionManager()->havePixelsSelected()" in adapter
+assert 'node->inherits("KisTransformMask")' in adapter
+assert "&KisSelectionManager::currentSelectionChanged" in adapter
 text = studio.find("k:Menu[@name='rebuildText']", namespace)
 assert text is not None
 assert {"studio_text_insert", "studio_text_edit", "studio_text_transform", "studio_vector_layer", "studio_select_shapes"} == names(text)
@@ -71,8 +87,8 @@ assert "KisStudioActionAdapter.cpp" in (root / "libs/ui/CMakeLists.txt").read_te
 cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
-assert "set(KRITA5_XMLGUI_VERSION 549)" in cmake
-print("OK: 27 bindings, 13 quick controls, native targets, layer text button and original menus preserved.")
+assert "set(KRITA5_XMLGUI_VERSION 550)" in cmake
+print("OK: 29 bindings, 15 quick controls, native targets, layer text button and original menus preserved.")
 
 text_root = root / "plugins/dockers/textproperties"
 qml = (text_root / "qml/TextProperties.qml").read_text(encoding="utf-8")
