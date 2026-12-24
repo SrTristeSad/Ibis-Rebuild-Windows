@@ -266,3 +266,10 @@ native_editor = (root / "libs/ui/KisPaletteEditor.cpp").read_text()
 assert "m_colorSet->addSwatch(entry, groupName)" in native_palette
 assert "updateResourceWithUserInput" in native_editor
 print("OK: native color selector, history, sampler/fill, and persistent native favorites palette (static checks).")
+
+# KisSharedPtr::data() const returns a const pointer. Editable shape access
+# must use mutable handles, not casts that remove const qualification.
+assert "const KisNodeSP node = m_view->activeNode();" not in adapter
+assert "const KisNodeSP targetLayer = m_view->activeNode();" not in adapter
+assert "const auto node = view->activeNode();" not in observer
+print("OK: mutable native node handles for editable vector shape access (static regression check).")

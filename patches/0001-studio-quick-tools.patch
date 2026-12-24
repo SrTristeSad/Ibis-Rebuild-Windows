@@ -224,7 +224,7 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000..88787d3
+index 0000000000000000000000000000000000000000..870e251c856a21a3e73f53aad312a4c5c0ac9be2
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
 @@ -0,0 +1,320 @@
@@ -388,7 +388,7 @@ index 0000000..88787d3
 +    disconnect(m_shapeStructureConnection);
 +    disconnect(m_shapeSelectionConnection);
 +    if (m_view && m_view->document()) {
-+        const KisNodeSP node = m_view->activeNode();
++        KisNodeSP node = m_view->activeNode();
 +        auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
 +        if (layer) {
 +            KoShapeManager *manager = layer->shapeManager();
@@ -409,7 +409,7 @@ index 0000000..88787d3
 +    if (!m_view || !m_view->document() || !m_view->document()->isReadWrite()) {
 +        return result;
 +    }
-+    const KisNodeSP node = m_view->activeNode();
++    KisNodeSP node = m_view->activeNode();
 +    const KisNodeList selected = m_view->nodeManager()->selectedNodes();
 +    auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
 +    if (!layer || selected.size() != 1 || selected.first() != node || !node->isEditable(true)) {
@@ -433,7 +433,7 @@ index 0000000..88787d3
 +    if (!allows(Context::EditableTextLayer) || !nativeAction || !nativeAction->isEnabled()) {
 +        return;
 +    }
-+    const KisNodeSP targetLayer = m_view->activeNode();
++    KisNodeSP targetLayer = m_view->activeNode();
 +    const QPointer<KisDocument> document(m_view->document());
 +    const QPointer<QAction> native(nativeAction);
 +    const QPointer<KisStudioActionAdapter> self(this);
@@ -2030,7 +2030,7 @@ index a419ce0..8384c13 100644
  
  
 diff --git a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
-index dc9de85..b8a7498 100644
+index dc9de8508ad42f11c521ea49f9ed71804458ff29..9fb040b48f68ff0092d77ede9518b7fc04e92c17 100644
 --- a/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 +++ b/plugins/dockers/textproperties/TextPropertiesCanvasObserver.cpp
 @@ -16,6 +16,22 @@
@@ -2171,7 +2171,7 @@ index dc9de85..b8a7498 100644
 +    auto *shape = selectedQuickTextShape();
 +    if (!shape || (!quickShape() && !quickTextTransforming())) return false;
 +    auto *view = m_canvas->viewManager();
-+    const auto node = view->activeNode();
++    auto node = view->activeNode();
 +    const auto selected = view->nodeManager()->selectedNodes();
 +    auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
 +    return layer && selected.size() == 1 && selected.first() == node
