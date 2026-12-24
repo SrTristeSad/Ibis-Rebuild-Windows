@@ -184,3 +184,24 @@ necessários.
 A validação de compilação e o teste da aplicação gráfica continuam
 pendentes. As alterações não implementam outro seletor, formato de
 paleta, motor de preenchimento ou algoritmo de conta-gotas.
+
+## Seleção e transformação de área
+
+- Abrir Quick selection. Criar seleções por retângulo, elipse, laço,
+  varinha, polígono e cor semelhante. Comparar as regiões com a ferramenta
+  original e testar parâmetros de tolerância.
+- Abrir Tool Options e alternar substituir, adicionar, subtrair e
+  intersectar; testar a seleção de pixels e vetorial. O modo escolhido
+  permanece no sistema original de opções de cada ferramenta.
+- Selecionar tudo, inverter, limpar e restaurar; testar exibir/ocultar,
+  aumentar, reduzir e feather. Cancelar os diálogos e conferir undo/redo.
+- Ativar/desativar Selection Actions Bar e conferir a barra contextual
+  nativa quando uma seleção estiver ativa.
+- Em uma camada de pintura editável, selecionar uma região e acionar
+  Transform Selection. Mover, girar, redimensionar, confirmar e desfazer.
+  O botão não deve habilitar sem pixels selecionados, em camada bloqueada,
+  com várias camadas selecionadas ou documento somente leitura.
+- Trocar documento/camada e remover seleção; verificar atualização de
+  disponibilidade e que Transform geral continua acessível separadamente.
+- Salvar/reabrir .kra, testar zoom, DPI, temas, painel estreito e atalhos
+  originais. Homologação interativa no Windows ainda necessária.

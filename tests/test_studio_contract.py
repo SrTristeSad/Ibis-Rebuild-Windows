@@ -21,7 +21,8 @@ def names(element, kind="Action"):
 
 studio = new.find("k:MenuBar/k:Menu[@name='rebuildStudio']", namespace)
 quick = new.find("k:ToolBar[@name='rebuildQuickTools']", namespace)
-assert studio is not None and quick is not None, "missing studio interface"
+selection_quick = new.find("k:ToolBar[@name='rebuildQuickSelection']", namespace)
+assert studio is not None and quick is not None and selection_quick is not None, "missing studio interface"
 assert names(old) <= names(new), "an existing action was lost"
 for kind in ("Menu", "ToolBar"):
     assert names(old, kind) <= names(new, kind), f"an existing {kind} was lost"
@@ -33,10 +34,10 @@ for action_file in root.rglob("*.action"):
 adapter = (root / "libs/ui/KisStudioActionAdapter.cpp").read_text(encoding="utf-8")
 pairs = re.findall(r'bind\("([^"]+)", "([^"]+)"', adapter)
 bindings = dict(pairs)
-assert len(pairs) == len(bindings) == 25
+assert len(pairs) == len(bindings) == 37
 assert set(bindings.values()) <= registered, "native action not declared upstream"
 assert not (set(bindings) & registered), "Studio ID collides with a native ID"
-assert names(studio) | names(quick) == set(bindings) | {"paintop_options", "studio_brush_panel", "studio_color_panel"}
+assert names(studio) | names(quick) | names(selection_quick) == set(bindings) | {"paintop_options", "studio_brush_panel", "studio_color_panel", "studio_selection_options"}
 expected = {"studio_brush", "studio_eraser", "studio_brush_panel", "studio_color_panel", "studio_fill", "studio_sampler",
             "studio_text_insert", "studio_text_edit", "studio_text_transform", "studio_lasso", "studio_transform",
             "studio_layer_new", "studio_filters"}
@@ -71,8 +72,8 @@ assert "KisStudioActionAdapter.cpp" in (root / "libs/ui/CMakeLists.txt").read_te
 cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
-assert "set(KRITA5_XMLGUI_VERSION 549)" in cmake
-print("OK: 27 bindings, 13 quick controls, native targets, layer text button and original menus preserved.")
+assert "set(KRITA5_XMLGUI_VERSION 550)" in cmake
+print("OK: 40 bindings, 13 drawing controls, native targets, layer text button and original menus preserved.")
 
 text_root = root / "plugins/dockers/textproperties"
 qml = (text_root / "qml/TextProperties.qml").read_text(encoding="utf-8")
@@ -273,3 +274,42 @@ assert "const KisNodeSP node = m_view->activeNode();" not in adapter
 assert "const KisNodeSP targetLayer = m_view->activeNode();" not in adapter
 assert "const auto node = view->activeNode();" not in observer
 print("OK: mutable native node handles for editable vector shape access (static regression check).")
+
+# A native selection is the only source of truth. The contextual transform
+# is distinct from unrestricted Transform, so a missing selection cannot
+# start a whole-layer transform through this shortcut.
+expected_selection_tools = {
+    "studio_select_rectangle": "KisToolSelectRectangular",
+    "studio_select_ellipse": "KisToolSelectElliptical",
+    "studio_select_polygon": "KisToolSelectPolygonal",
+    "studio_select_similar": "KisToolSelectSimilar",
+    "studio_reselect": "reselect",
+    "studio_selection_invert": "invert_selection",
+    "studio_selection_grow": "growselection",
+    "studio_selection_shrink": "shrinkselection",
+    "studio_selection_feather": "featherselection",
+    "studio_selection_display": "toggle_display_selection",
+    "studio_selection_bar": "enable_sap",
+    "studio_selection_transform": "KisToolTransform",
+}
+assert all(bindings.get(key) == native for key, native in expected_selection_tools.items())
+assert names(selection_quick) == {
+    "studio_select_rectangle", "studio_select_ellipse", "studio_lasso", "studio_wand",
+    "studio_select_all", "studio_selection_invert", "studio_deselect",
+    "studio_selection_transform", "studio_selection_options", "studio_selection_bar",
+}
+assert "studio_selection_options" not in registered
+assert 'dockWidget(QStringLiteral("sharedtooldocker"))' in adapter
+assert "selectionOptionsAction = panel->toggleViewAction()" in adapter
+assert 'bind("studio_selection_transform", "KisToolTransform", i18n("Transform Selection"), Context::PixelSelectionTransform)' in adapter
+guard = adapter.split("if (context == Context::PixelSelectionTransform) {", 1)[1].split("return !editableTextShapes()", 1)[0]
+assert "node->isEditable(true)" in guard
+assert "dynamic_cast<const KisPaintLayer *>(node.data())" in guard
+assert "selected.size() == 1 && selected.first() == node" in guard
+assert "m_view->selectionManager()->haveAnySelectionWithPixels()" in guard
+assert "KisSelectionManager::currentSelectionChanged" in adapter
+native_selection = (root / "libs/ui/kis_selection_manager.cc").read_text(encoding="utf-8")
+assert 'createAction("enable_sap")' in native_selection
+assert 'SLOT(enableSelectionActionsPanel(bool))' in native_selection
+assert "selection->hasNonEmptyPixelSelection()" in native_selection
+print("OK: 10 quick selection controls, native action bar, tool options, and guarded pixel-selection transform (static checks).")

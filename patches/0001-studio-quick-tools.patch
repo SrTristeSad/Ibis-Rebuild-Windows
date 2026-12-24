@@ -1,5 +1,5 @@
 diff --git a/krita/CMakeLists.txt b/krita/CMakeLists.txt
-index e47ec92..5b5985c 100644
+index e47ec927517c033362716ef9bee15e1c65be87a9..4f3df7f0394177b723b1300c07dc2b645e94f2ef 100644
 --- a/krita/CMakeLists.txt
 +++ b/krita/CMakeLists.txt
 @@ -126,17 +126,12 @@ endif()
@@ -14,20 +14,20 @@ index e47ec92..5b5985c 100644
 -    set(KRITA5_XMLGUI_VERSION 543)
 -endif()
 +# The new Studio menu and Quick drawing toolbar apply to all platforms.
-+set(KRITA5_XMLGUI_VERSION 549)
++set(KRITA5_XMLGUI_VERSION 550)
  
  # After updating the version number properly, put the new hash that the CMake
  # error lists as the "actual hash" here.
 -set(krita5_xmlgui_hash_expected "b74fdc4f3bafac700be2db906a424542")
-+set(krita5_xmlgui_hash_expected "a4f703f2c3eb60f4b88236dd3301522a")
++set(krita5_xmlgui_hash_expected "305d234012821e02d964cd493a18025d")
  
  # You can stop reading now, the stuff that follows doesn't need to be modified.
  # ==============================================================================
 diff --git a/krita/krita5.xmlgui b/krita/krita5.xmlgui
-index a1cd0da..f188163 100644
+index a1cd0dae8c4ca1970d4d0371ed9b23149823ac8b..55c94dba1c614d6e2a953ee9d09c750b4ab61b14 100644
 --- a/krita/krita5.xmlgui
 +++ b/krita/krita5.xmlgui
-@@ -377,6 +377,51 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -377,6 +377,66 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
        <Action name="QMic"/>
        <Action name="QMicAgain"/>
      </Menu>
@@ -46,11 +46,26 @@ index a1cd0da..f188163 100644
 +      </Menu>
 +      <Menu name="rebuildSelection">
 +        <text>Selection and transform</text>
++        <Action name="studio_select_rectangle"/>
++        <Action name="studio_select_ellipse"/>
 +        <Action name="studio_lasso"/>
++        <Action name="studio_select_polygon"/>
 +        <Action name="studio_wand"/>
++        <Action name="studio_select_similar"/>
++        <Action name="studio_selection_options"/>
++        <Separator/>
 +        <Action name="studio_select_all"/>
 +        <Action name="studio_deselect"/>
++        <Action name="studio_reselect"/>
++        <Action name="studio_selection_invert"/>
++        <Action name="studio_selection_display"/>
++        <Action name="studio_selection_bar"/>
 +        <Separator/>
++        <Action name="studio_selection_grow"/>
++        <Action name="studio_selection_shrink"/>
++        <Action name="studio_selection_feather"/>
++        <Separator/>
++        <Action name="studio_selection_transform"/>
 +        <Action name="studio_transform"/>
 +        <Action name="studio_move"/>
 +      </Menu>
@@ -79,7 +94,7 @@ index a1cd0da..f188163 100644
      <Menu name="tools">
        <text>&amp;Tools</text>
        <Menu name="scripts"><text>Scripts</text></Menu>
-@@ -459,6 +504,24 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -459,6 +519,39 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
      <Action name="select_layout"/>
      <Action name="workspaces"/>
    </ToolBar>
@@ -100,6 +115,21 @@ index a1cd0da..f188163 100644
 +    <Separator/>
 +    <Action name="studio_layer_new"/>
 +    <Action name="studio_filters"/>
++  </ToolBar>
++  <ToolBar name="rebuildQuickSelection" fullWidth="false" position="top">
++    <Text>Quick selection</Text>
++    <Action name="studio_select_rectangle"/>
++    <Action name="studio_select_ellipse"/>
++    <Action name="studio_lasso"/>
++    <Action name="studio_wand"/>
++    <Separator/>
++    <Action name="studio_select_all"/>
++    <Action name="studio_selection_invert"/>
++    <Action name="studio_deselect"/>
++    <Action name="studio_selection_transform"/>
++    <Separator/>
++    <Action name="studio_selection_options"/>
++    <Action name="studio_selection_bar"/>
 +  </ToolBar>
    <ToolBar name="customToolBar1" fullWidth="false" position="top">
      <Text>Custom toolbar 1</Text>
@@ -224,10 +254,10 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..870e251c856a21a3e73f53aad312a4c5c0ac9be2
+index 0000000000000000000000000000000000000000..45673587e0cbda0cdfdc858aca9b159550611980
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,363 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
@@ -255,6 +285,8 @@ index 0000000000000000000000000000000000000000..870e251c856a21a3e73f53aad312a4c5
 +#include "kis_shape_layer.h"
 +#include "kis_node.h"
 +#include "kis_node_manager.h"
++#include "kis_selection_manager.h"
++#include "kis_paint_layer.h"
 +
 +KisStudioActionAdapter::KisStudioActionAdapter(KisKActionCollection *collection,
 +                                               KisViewManager *view, QObject *parent)
@@ -295,10 +327,39 @@ index 0000000000000000000000000000000000000000..870e251c856a21a3e73f53aad312a4c5
 +    bind("studio_fill", "KritaFill/KisToolFill", i18n("Fill"), write);
 +    bind("studio_sampler", "KritaSelected/KisToolColorSampler", i18n("Color Picker"), document);
 +    bind("studio_gradient", "KritaFill/KisToolGradient", i18n("Gradient"), write);
++    bind("studio_select_rectangle", "KisToolSelectRectangular", i18n("Rectangle"), document);
++    bind("studio_select_ellipse", "KisToolSelectElliptical", i18n("Ellipse"), document);
++    bind("studio_select_polygon", "KisToolSelectPolygonal", i18n("Polygon"), document);
++    bind("studio_select_similar", "KisToolSelectSimilar", i18n("Similar Color"), document);
 +    bind("studio_lasso", "KisToolSelectOutline", i18n("Lasso"), document);
 +    bind("studio_wand", "KisToolSelectContiguous", i18n("Magic Wand"), document);
 +    bind("studio_select_all", "select_all", i18n("Select All"), document);
 +    bind("studio_deselect", "deselect", i18n("Deselect"), document);
++    bind("studio_reselect", "reselect", i18n("Reselect"), document);
++    bind("studio_selection_invert", "invert_selection", i18n("Invert Selection"), document);
++    bind("studio_selection_grow", "growselection", i18n("Grow Selection"), document);
++    bind("studio_selection_shrink", "shrinkselection", i18n("Shrink Selection"), document);
++    bind("studio_selection_feather", "featherselection", i18n("Feather Selection"), document);
++    bind("studio_selection_display", "toggle_display_selection", i18n("Show Selection"), document);
++    bind("studio_selection_bar", "enable_sap", i18n("Selection Actions Bar"), document);
++
++    // The native tool options docker exposes raster/vector selection,
++    // replace/add/subtract/intersect and each tool's own parameters.
++    QAction *selectionOptionsAction = nullptr;
++    if (view->mainWindow()) {
++        if (auto *panel = view->mainWindow()->dockWidget(QStringLiteral("sharedtooldocker"))) {
++            selectionOptionsAction = panel->toggleViewAction();
++            if (selectionOptionsAction->icon().isNull())
++                selectionOptionsAction->setIcon(KisIconUtils::loadIcon("configure"));
++        }
++    }
++    auto *selectionOptionsBinding = new KisStudioCommandBinding(selectionOptionsAction, i18n("Tool Options"),
++        [this] { return allows(Context::Document); }, this);
++    m_collection->addAction(QStringLiteral("studio_selection_options"), selectionOptionsBinding->action());
++    m_bindings.append(selectionOptionsBinding);
++    // Unlike the general transform command, this shortcut requires real
++    // selected pixels and one editable painting layer.
++    bind("studio_selection_transform", "KisToolTransform", i18n("Transform Selection"), Context::PixelSelectionTransform);
 +    bind("studio_transform", "KisToolTransform", i18n("Transform"), write);
 +    bind("studio_move", "KritaTransform/KisToolMove", i18n("Move"), write);
 +
@@ -329,6 +390,10 @@ index 0000000000000000000000000000000000000000..870e251c856a21a3e73f53aad312a4c5
 +    bind("studio_export", "file_export_file", i18n("Export"), document);
 +
 +    connect(view, &KisViewManager::viewChanged, this, &KisStudioActionAdapter::observeDocument);
++    if (view->selectionManager()) {
++        connect(view->selectionManager(), &KisSelectionManager::currentSelectionChanged,
++                this, &KisStudioActionAdapter::scheduleRefresh);
++    }
 +    connect(view->nodeManager(), &KisNodeManager::sigNodeActivated, this, &KisStudioActionAdapter::observeActiveLayer);
 +    connect(view->nodeManager(), &KisNodeManager::sigUiNeedChangeSelectedNodes, this, &KisStudioActionAdapter::refresh);
 +    observeDocument();
@@ -348,6 +413,14 @@ index 0000000000000000000000000000000000000000..870e251c856a21a3e73f53aad312a4c5
 +    }
 +    if (context == Context::WritableDocument) {
 +        return true;
++    }
++    if (context == Context::PixelSelectionTransform) {
++        KisNodeSP node = m_view->activeNode();
++        const KisNodeList selected = m_view->nodeManager()->selectedNodes();
++        return m_view->canvasBase() && node && node->isEditable(true)
++            && dynamic_cast<const KisPaintLayer *>(node.data())
++            && selected.size() == 1 && selected.first() == node
++            && m_view->selectionManager() && m_view->selectionManager()->haveAnySelectionWithPixels();
 +    }
 +    return !editableTextShapes().isEmpty();
 +}
@@ -550,7 +623,7 @@ index 0000000000000000000000000000000000000000..870e251c856a21a3e73f53aad312a4c5
 +}
 diff --git a/libs/ui/KisStudioActionAdapter.h b/libs/ui/KisStudioActionAdapter.h
 new file mode 100644
-index 0000000..4c13fa2
+index 0000000000000000000000000000000000000000..7f0621ae888669b9c02ce11abf1c3b24c57813a5
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.h
 @@ -0,0 +1,47 @@
@@ -577,7 +650,7 @@ index 0000000..4c13fa2
 +                           QObject *parent);
 +
 +private:
-+    enum class Context { Document, WritableDocument, EditableTextLayer };
++    enum class Context { Document, WritableDocument, EditableTextLayer, PixelSelectionTransform };
 +
 +    bool allows(Context context) const;
 +    void bind(const char *id, const char *nativeId, const QString &label, Context context,

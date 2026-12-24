@@ -11,7 +11,7 @@ Studio (XMLGUI, toolbar, futuros painéis)
     -> canvas, histórico, camadas e arquivos .kra originais
 ```
 
-`KisStudioActionAdapter` registra 27 comandos em cada janela, depois
+`KisStudioActionAdapter` registra 40 comandos em cada janela, depois
 do registro das ações nativas e antes de construir o XMLGUI.
 `KisStudioCommandBinding` é o ponto comum de encaminhamento: só executa
 se a ação nativa estiver disponível, habilitada e o contexto permitir.
@@ -132,3 +132,22 @@ original de paletas. Cores KoColor exatamente iguais não são repetidas;
 paletas bloqueadas não são alteradas. A substituição de uma paleta
 indisponível exige confirmação. A mudança de canvas é revalidada após
 diálogos/seleção de paleta e o histórico desconecta o provider anterior.
+
+### Seleção rápida
+
+A barra Quick selection usa os mesmos QAction de retângulo, elipse, laço,
+varinha mágica, selecionar tudo, inverter e deselecionar. Tool Options
+encaminha para o docker compartilhado do Krita (modo e combinação de
+seleção, parâmetros de tolerância etc.). Selection Actions Bar liga ou
+desliga a barra contextual original do Krita por enable_sap. O menu Studio
+mantém acesso aos filtros nativos de seleção (grow/shrink/feather), seleção
+poligonal e por cores semelhantes, reselect e exibição da seleção.
+
+Transform Selection só despacha KisToolTransform quando a camada de pintura
+ativa é única, editável, o documento é gravável e o SelectionManager
+confirma pixels selecionados. currentSelectionChanged atualiza o estado
+do comando; a guarda também é verificada no clique. A ferramenta nativa
+continua responsável por alças, movimento, escala, rotação, confirmação,
+cancelamento e desfazer. Se a seleção mudar depois da ativação, vale o
+comportamento normal da ferramenta nativa. Transform geral permanece
+disponível para outros tipos de camada e outras operações.

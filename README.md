@@ -14,7 +14,7 @@ outro editor nem tenta reproduzir sua aparência exata.
   a uma camada de adaptação C++/Qt que encaminha comandos para as ações
   nativas do Krita. Não há outro motor de desenho nem botões simulados.
   Os menus originais permanecem disponíveis.
-- 27 comandos Studio com nomes estáveis, respeito ao estado das ações
+- 40 comandos Studio com nomes estáveis, respeito ao estado das ações
   nativas e ao contexto de documento/camada. Inserir texto e editar texto
   existente são comandos distintos; ambos preservam o motor SVG do Krita.
 - Botões de editar e transformar texto no painel de camadas, menu contextual,
@@ -104,3 +104,9 @@ O **Color Panel** complementa o seletor avançado nativo com acesso ao
 histórico de cores, conta-gotas, preenchimento e uma paleta KPL global
 de favoritos. A estrela de pincéis e a paleta de cores são recursos
 diferentes, ambos gerenciados pelo Krita.
+
+A barra **Quick selection** reúne seleções geométricas e por cor, inverter,
+deselecionar, transformação de pixels selecionados e acesso ao docker
+Tool Options e à barra contextual de seleção nativa. O menu Studio oferece
+também seleção poligonal, cores semelhantes, restaurar seleção, aumentar,
+reduzir, suavizar bordas e exibir/ocultar a seleção.
