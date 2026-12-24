@@ -1,5 +1,5 @@
 diff --git a/krita/CMakeLists.txt b/krita/CMakeLists.txt
-index e47ec92..5b5985c 100644
+index e47ec92..b9635d4 100644
 --- a/krita/CMakeLists.txt
 +++ b/krita/CMakeLists.txt
 @@ -126,17 +126,12 @@ endif()
@@ -14,20 +14,20 @@ index e47ec92..5b5985c 100644
 -    set(KRITA5_XMLGUI_VERSION 543)
 -endif()
 +# The new Studio menu and Quick drawing toolbar apply to all platforms.
-+set(KRITA5_XMLGUI_VERSION 549)
++set(KRITA5_XMLGUI_VERSION 550)
  
  # After updating the version number properly, put the new hash that the CMake
  # error lists as the "actual hash" here.
 -set(krita5_xmlgui_hash_expected "b74fdc4f3bafac700be2db906a424542")
-+set(krita5_xmlgui_hash_expected "a4f703f2c3eb60f4b88236dd3301522a")
++set(krita5_xmlgui_hash_expected "706b9bd0b6da632f7908979db4e4f176")
  
  # You can stop reading now, the stuff that follows doesn't need to be modified.
  # ==============================================================================
 diff --git a/krita/krita5.xmlgui b/krita/krita5.xmlgui
-index a1cd0da..f188163 100644
+index a1cd0da..da0b1a0 100644
 --- a/krita/krita5.xmlgui
 +++ b/krita/krita5.xmlgui
-@@ -377,6 +377,51 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -377,6 +377,53 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
        <Action name="QMic"/>
        <Action name="QMicAgain"/>
      </Menu>
@@ -48,9 +48,11 @@ index a1cd0da..f188163 100644
 +        <text>Selection and transform</text>
 +        <Action name="studio_lasso"/>
 +        <Action name="studio_wand"/>
++        <Action name="studio_select_rectangular"/>
 +        <Action name="studio_select_all"/>
 +        <Action name="studio_deselect"/>
 +        <Separator/>
++        <Action name="studio_transform_selection"/>
 +        <Action name="studio_transform"/>
 +        <Action name="studio_move"/>
 +      </Menu>
@@ -79,7 +81,7 @@ index a1cd0da..f188163 100644
      <Menu name="tools">
        <text>&amp;Tools</text>
        <Menu name="scripts"><text>Scripts</text></Menu>
-@@ -459,6 +504,24 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
+@@ -459,6 +506,27 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
      <Action name="select_layout"/>
      <Action name="workspaces"/>
    </ToolBar>
@@ -95,8 +97,11 @@ index a1cd0da..f188163 100644
 +    <Action name="studio_text_insert"/>
 +    <Action name="studio_text_edit"/>
 +    <Action name="studio_text_transform"/>
++    <Separator/>
 +    <Action name="studio_lasso"/>
-+    <Action name="studio_transform"/>
++    <Action name="studio_wand"/>
++    <Action name="studio_select_rectangular"/>
++    <Action name="studio_transform_selection"/>
 +    <Separator/>
 +    <Action name="studio_layer_new"/>
 +    <Action name="studio_filters"/>
@@ -224,14 +229,16 @@ index d611b3a..dd26fe2 100644
              if (ac->icon().pixmap(QSize(1,1)).isNull() == false){
 diff --git a/libs/ui/KisStudioActionAdapter.cpp b/libs/ui/KisStudioActionAdapter.cpp
 new file mode 100644
-index 0000000..88787d3
+index 0000000..b654e7d
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.cpp
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,338 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +#include "KisStudioActionAdapter.h"
 +#include "KisStudioCommandBinding.h"
++
++#include <algorithm>
 +
 +#include <QDebug>
 +#include <QDockWidget>
@@ -255,6 +262,7 @@ index 0000000..88787d3
 +#include "kis_shape_layer.h"
 +#include "kis_node.h"
 +#include "kis_node_manager.h"
++#include "kis_selection_manager.h"
 +
 +KisStudioActionAdapter::KisStudioActionAdapter(KisKActionCollection *collection,
 +                                               KisViewManager *view, QObject *parent)
@@ -297,8 +305,11 @@ index 0000000..88787d3
 +    bind("studio_gradient", "KritaFill/KisToolGradient", i18n("Gradient"), write);
 +    bind("studio_lasso", "KisToolSelectOutline", i18n("Lasso"), document);
 +    bind("studio_wand", "KisToolSelectContiguous", i18n("Magic Wand"), document);
++    bind("studio_select_rectangular", "KisToolSelectRectangular", i18n("Rectangular Selection"), document);
 +    bind("studio_select_all", "select_all", i18n("Select All"), document);
 +    bind("studio_deselect", "deselect", i18n("Deselect"), document);
++    bind("studio_transform_selection", "KisToolTransform", i18n("Transform Selection"),
++         Context::PixelSelection);
 +    bind("studio_transform", "KisToolTransform", i18n("Transform"), write);
 +    bind("studio_move", "KritaTransform/KisToolMove", i18n("Move"), write);
 +
@@ -331,6 +342,8 @@ index 0000000..88787d3
 +    connect(view, &KisViewManager::viewChanged, this, &KisStudioActionAdapter::observeDocument);
 +    connect(view->nodeManager(), &KisNodeManager::sigNodeActivated, this, &KisStudioActionAdapter::observeActiveLayer);
 +    connect(view->nodeManager(), &KisNodeManager::sigUiNeedChangeSelectedNodes, this, &KisStudioActionAdapter::refresh);
++    connect(view->selectionManager(), &KisSelectionManager::currentSelectionChanged,
++            this, &KisStudioActionAdapter::refresh);
 +    observeDocument();
 +}
 +
@@ -348,6 +361,16 @@ index 0000000..88787d3
 +    }
 +    if (context == Context::WritableDocument) {
 +        return true;
++    }
++    if (context == Context::PixelSelection) {
++        if (!m_view->selectionManager()->havePixelsSelected()) {
++            return false;
++        }
++        const KisNodeList nodes = m_view->nodeManager()->selectedNodes();
++        // The native tool ignores the pixel selection when editing transform masks.
++        return !nodes.isEmpty() && std::none_of(nodes.cbegin(), nodes.cend(), [](const KisNodeSP &node) {
++            return !node || node->inherits("KisTransformMask");
++        });
 +    }
 +    return !editableTextShapes().isEmpty();
 +}
@@ -550,7 +573,7 @@ index 0000000..88787d3
 +}
 diff --git a/libs/ui/KisStudioActionAdapter.h b/libs/ui/KisStudioActionAdapter.h
 new file mode 100644
-index 0000000..4c13fa2
+index 0000000..334e0a2
 --- /dev/null
 +++ b/libs/ui/KisStudioActionAdapter.h
 @@ -0,0 +1,47 @@
@@ -577,7 +600,7 @@ index 0000000..4c13fa2
 +                           QObject *parent);
 +
 +private:
-+    enum class Context { Document, WritableDocument, EditableTextLayer };
++    enum class Context { Document, WritableDocument, PixelSelection, EditableTextLayer };
 +
 +    bool allows(Context context) const;
 +    void bind(const char *id, const char *nativeId, const QString &label, Context context,

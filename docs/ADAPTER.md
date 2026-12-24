@@ -11,7 +11,7 @@ Studio (XMLGUI, toolbar, futuros painéis)
     -> canvas, histórico, camadas e arquivos .kra originais
 ```
 
-`KisStudioActionAdapter` registra 27 comandos em cada janela, depois
+`KisStudioActionAdapter` registra 29 comandos em cada janela, depois
 do registro das ações nativas e antes de construir o XMLGUI.
 `KisStudioCommandBinding` é o ponto comum de encaminhamento: só executa
 se a ação nativa estiver disponível, habilitada e o contexto permitir.

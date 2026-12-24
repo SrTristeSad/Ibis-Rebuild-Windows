@@ -14,13 +14,15 @@ outro editor nem tenta reproduzir sua aparência exata.
   a uma camada de adaptação C++/Qt que encaminha comandos para as ações
   nativas do Krita. Não há outro motor de desenho nem botões simulados.
   Os menus originais permanecem disponíveis.
-- 27 comandos Studio com nomes estáveis, respeito ao estado das ações
+- 29 comandos Studio com nomes estáveis, respeito ao estado das ações
   nativas e ao contexto de documento/camada. Inserir texto e editar texto
   existente são comandos distintos; ambos preservam o motor SVG do Krita.
 - Botões de editar e transformar texto no painel de camadas, menu contextual,
   barra rápida e painel de formatação. Mantêm o objeto já selecionado ou
   oferecem uma lista quando há vários sem seleção. A transformação usa a
   ferramenta vetorial nativa para mover, girar e redimensionar.
+- Laço, varinha mágica, seleção retangular e transformação da área selecionada
+  no menu **Studio** e na barra **Quick drawing**.
 - CI valida o patch e compila um pacote de desenvolvimento para MSYS2 CLANG64
   (Qt6). Não é ainda um instalador portátil ou uma versão final.
 - Os fluxos completos de texto, pressão, camadas e filtros ainda precisam de

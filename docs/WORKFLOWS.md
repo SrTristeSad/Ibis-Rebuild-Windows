@@ -10,7 +10,7 @@ motor de traço, composição ou arquivo deve ser introduzida para esse fim.
 | Borracha | erase_action (modo E) | Mapeado; não é um motor independente |
 | Balde e amostragem | KisToolFill / KisToolColorSampler | Mapeados |
 | Degradê | KritaFill/KisToolGradient | Mapeado |
-| Seleção livre / contígua | KisToolSelectOutline / KisToolSelectContiguous | Mapeadas |
+| Laço / varinha mágica / seleção retangular | KisToolSelectOutline / KisToolSelectContiguous / KisToolSelectRectangular | Mapeadas |
 | Transformação | KisToolTransform | Mapeada |
 | Camadas e grupo | KisNodeManager | Mapeados via ações |
 | Bloqueio alfa e grupo de recorte | toggle_layer_alpha_lock / create_quick_clipping_group | Mapeados; semântica de recorte do Krita |
@@ -24,8 +24,15 @@ motor de traço, composição ou arquivo deve ser introduzida para esse fim.
    com a mesa digitalizadora e confirmar variação de pressão e histórico.
 2. Usar a barra Quick drawing para alternar pincel, modo borracha, balde e
    conta-gotas. Conferir desativação de comandos incompatíveis.
-3. Selecionar por laço e varinha, transformar e desfazer. Confirmar que a
-   ação não altera camadas não selecionadas.
+3. Na barra **Quick drawing** e em **Studio → Selection and transform**,
+   testar **Lasso** (arrastar à mão livre), **Magic Wand** (clicar uma região
+   contígua) e **Rectangular Selection** (arrastar um retângulo). Em uma camada
+   de pintura, usar **Transform Selection** para mover, girar e redimensionar
+   os pixels selecionados. Confirmar com Enter e desfazer. Repetir e cancelar
+   com Esc. Conferir os pixels fora da seleção e as outras camadas.
+   Confirmar que o comando fica desabilitado ao remover a seleção ou trocar
+   para um documento sem seleção e volta a ficar disponível ao selecionar
+   uma área em um documento editável.
 4. **Texto**: abrir uma obra, criar um texto pela ferramenta de texto ou
    criar uma camada vetorial e inserir texto. Selecionar a camada vetorial novamente e usar o botão de texto no
    painel de camadas (também disponível no menu contextual ou Studio).
