@@ -8,12 +8,13 @@ namespace rebuild::project {
 constexpr qint64 MaxDecodedBytes = 512LL * 1024 * 1024;
 constexpr qint64 MaxFileBytes = 600LL * 1024 * 1024;
 constexpr int MaxLayers = 256;
+constexpr int MaxVectorTexts = 128;
 constexpr int MaxLayerName = 1024;
 struct LayerRecord {
     Layer layer;
     int opacityByte = 255;
     QRect rect;
-    std::optional<TextSettings> text;
+    QVector<TextSettings> vectorTexts;
 };
 struct Manifest {
     QSize size;

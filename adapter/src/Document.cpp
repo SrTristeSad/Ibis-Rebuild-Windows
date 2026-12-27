@@ -126,6 +126,10 @@ struct TextEntry {
     QSharedPointer<KoSvgTextShape> shape;
     QRectF bounds;
 };
+struct VectorEntry {
+    QVector<TextEntry> objects;
+    int selected=-1;
+};
 struct PreparedText {
     TextEntry entry;
     QImage pixels;
@@ -222,24 +226,36 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
     prepared.entry.bounds=shape->boundingRect();
     const QRectF bounds=prepared.entry.bounds;
     if (!finitePoint(bounds.topLeft()) || !finitePoint(bounds.bottomRight())) return std::nullopt;
-    // Bound the allocation to the canvas and retain the vector even if hidden
-    // outside it. Include antialiasing and stroke margins around glyph bounds.
-    if (!bounds.isEmpty()) {
+    return prepared;
+}
+// Rasterize all native shapes together in stacking order, within the canvas.
+// The editable collection remains authoritative, including off-canvas objects.
+std::optional<PreparedText> prepareVector(const VectorEntry &vector,const QRect &canvas) {
+    PreparedText prepared;
+    for (const auto &object:vector.objects) {
+        if (object.bounds.isEmpty()) continue;
+        const auto &t=object.settings;
         const qreal margin=2+t.outlineWidth*qMax(t.scaleX*(1+qAbs(t.shearX)),t.scaleY);
-        prepared.area=bounds.adjusted(-margin,-margin,margin,margin)
+        const QRect area=object.bounds.adjusted(-margin,-margin,margin,margin)
             .intersected(QRectF(canvas)).toAlignedRect().intersected(canvas);
+        prepared.area=prepared.area.united(area);
     }
-    if (!prepared.area.isEmpty()) {
-        prepared.pixels=QImage(prepared.area.size(),QImage::Format_ARGB32);
-        if (prepared.pixels.isNull()) return std::nullopt;
-        prepared.pixels.fill(Qt::transparent);
-        QPainter painter(&prepared.pixels);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setRenderHint(QPainter::TextAntialiasing);
-        painter.translate(-prepared.area.topLeft());
-        painter.setClipRect(prepared.area);
-        KoShapeManager::renderSingleShape(shape.data(),painter);
+    if (prepared.area.isEmpty()) return prepared;
+    prepared.pixels=QImage(prepared.area.size(),QImage::Format_ARGB32);
+    if (prepared.pixels.isNull()) return std::nullopt;
+    prepared.pixels.fill(Qt::transparent);
+    QPainter painter(&prepared.pixels);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    painter.translate(-prepared.area.topLeft());
+    painter.setClipRect(prepared.area);
+    for (const auto &object:vector.objects) {
+        if (object.bounds.isEmpty()) continue;
+        painter.save();
+        KoShapeManager::renderSingleShape(object.shape.data(),painter);
+        painter.restore();
     }
+    painter.end();
     return prepared;
 }
 QRect replaceTextPixels(KisPaintDeviceSP device,const PreparedText &prepared,const QRect &canvas) {
@@ -649,20 +665,10 @@ bool validBrush(const Brush &brush) {
     return brush.color.isValid() && qIsFinite(brush.size) && brush.size>=1 &&
         brush.size<=512 && brush.opacity>=0 && brush.opacity<=100;
 }
-QRect paintBasicPath(KisPaintDeviceSP work, KisSelectionSP selection,
-                     const QVector<QPointF> &snapped, const Brush &brush,
-                     const SymmetrySettings &symmetry, const QBitArray &channels,
-                     const QRect &bounds) {
-    if (snapped.isEmpty()) return {};
-    QPainterPath center;
-    center.moveTo(snapped.first());
-    for (const auto &p:snapped) center.lineTo(p);
-    QPainterPathStroker stroker;
-    stroker.setWidth(brush.size);
-    stroker.setCapStyle(Qt::RoundCap);
-    stroker.setJoinStyle(Qt::RoundJoin);
-    QPainterPath area=stroker.createStroke(center);
-    if (area.isEmpty()) area.addEllipse(snapped.first(),brush.size/2,brush.size/2);
+QRect paintArea(KisPaintDeviceSP work,KisSelectionSP selection,const QPainterPath &area,
+                const Brush &brush,const SymmetrySettings &symmetry,const QBitArray &channels,
+                const QRect &bounds) {
+    if (area.isEmpty()) return {};
     KisPainter painter(work,selection);
     painter.setMirrorInformation(symmetry.center,symmetry.mirrorX,symmetry.mirrorY);
     painter.setPaintColor(KoColor(brush.color,work->colorSpace()));
@@ -680,6 +686,22 @@ QRect paintBasicPath(KisPaintDeviceSP work, KisSelectionSP selection,
     } else if (dirty.isValid()) painter.fillPainterPath(area,dirty);
     painter.end();
     return dirty;
+}
+QRect paintBasicPath(KisPaintDeviceSP work, KisSelectionSP selection,
+                     const QVector<QPointF> &snapped, const Brush &brush,
+                     const SymmetrySettings &symmetry, const QBitArray &channels,
+                     const QRect &bounds) {
+    if (snapped.isEmpty()) return {};
+    QPainterPath center;
+    center.moveTo(snapped.first());
+    for (const auto &p:snapped) center.lineTo(p);
+    QPainterPathStroker stroker;
+    stroker.setWidth(brush.size);
+    stroker.setCapStyle(Qt::RoundCap);
+    stroker.setJoinStyle(Qt::RoundJoin);
+    QPainterPath area=stroker.createStroke(center);
+    if (area.isEmpty()) area.addEllipse(snapped.first(),brush.size/2,brush.size/2);
+    return paintArea(work,selection,area,brush,symmetry,channels,bounds);
 }
 bool drainPreset(PendingStroke &stroke,KisPainter &painter) {
     bool pending=true;
@@ -702,13 +724,13 @@ struct Document::Impl {
     std::optional<QPointF> cloneAnchor;
     KisNodeWSP cloneLayer;
     bool cloneMerged=false;
-    QMap<const KisPaintLayer*,TextEntry> texts;
+    QMap<const KisPaintLayer*,VectorEntry> texts;
     KUndo2Stack history;
     std::unique_ptr<PendingStroke> pendingStroke;
     struct Structure {
         QVector<KisPaintLayerSP> layers;
         int active;
-        QMap<const KisPaintLayer*,TextEntry> texts;
+        QMap<const KisPaintLayer*,VectorEntry> texts;
     };
     Structure structure() const { return {layers,active,texts}; }
     void restoreStructure(const Structure &state) {
@@ -767,14 +789,26 @@ struct Document::Impl {
         return true;
     }
     bool paintable(int index) const { return valid(index) && !texts.contains(layers[index].data()); }
-    void commitText(int index, const PreparedText &prepared) {
+    void commitVector(int index, const VectorEntry &vector,const PreparedText &prepared) {
         image->waitForDone();
         auto node=layers[index];
         auto device=node->paintDevice();
         const QRect dirty=replaceTextPixels(device,prepared,image->bounds());
-        texts.insert(node.data(),prepared.entry);
+        texts.insert(node.data(),vector);
         if (!dirty.isEmpty()) node->setDirty(dirty);
         refresh();
+    }
+    bool editVector(int index,const VectorEntry &after,const QString &label) {
+        const auto pixels=prepareVector(after,image->bounds());
+        if (!pixels) return false;
+        image->waitForDone();
+        auto node=layers[index];
+        const auto before=texts.value(node.data());
+        KisTransaction transaction(node->paintDevice());
+        commitVector(index,after,*pixels);
+        record(label,[this,node,before]{texts.insert(node.data(),before);},
+                     [this,node,after]{texts.insert(node.data(),after);},transaction.endAndTake());
+        return true;
     }
     GuideSettings guide;
     SymmetrySettings symmetry;
@@ -927,46 +961,91 @@ QStringList Document::fontFamilies() const {
     result.sort(Qt::CaseInsensitive);
     return result;
 }
+bool Document::addVectorLayer(const QString &name) {
+    const auto before=d->structure();
+    if (!d->appendLayer(name)) return false;
+    d->texts.insert(d->layers[d->active].data(),VectorEntry{});
+    d->recordStructure("Add vector layer",before);
+    return true;
+}
 bool Document::addTextLayer(const QString &name, const TextSettings &text) {
     if (!validLayerName(name)) return false;
     const auto prepared=prepareText(text,d->image->bounds());
     if (!prepared) return false;
+    VectorEntry vector{{prepared->entry},0};
+    const auto pixels=prepareVector(vector,d->image->bounds());
+    if (!pixels) return false;
     const auto before=d->structure();
     if (!d->appendLayer(name)) return false;
-    d->commitText(d->active,*prepared);
-    d->recordStructure("Add text layer",before);
+    d->commitVector(d->active,vector,*pixels);
+    d->recordStructure("Add vector layer with text",before);
     return true;
 }
 bool Document::isTextLayer(int index) const {
     return d->valid(index) && d->texts.contains(d->layers[index].data());
 }
+int Document::textObjectCount(int index) const {
+    return isTextLayer(index)?int(d->texts.value(d->layers[index].data()).objects.size()):0;
+}
+int Document::selectedTextObject(int index) const {
+    return isTextLayer(index)?d->texts.value(d->layers[index].data()).selected:-1;
+}
+std::optional<TextSettings> Document::textObject(int index,int object) const {
+    if (!isTextLayer(index) || object<0 || object>=textObjectCount(index)) return std::nullopt;
+    return d->texts.value(d->layers[index].data()).objects[object].settings;
+}
+int Document::textObjectAt(int index,QPointF position,qreal tolerance) const {
+    if (!isTextLayer(index) || !finitePoint(position) || !qIsFinite(tolerance) || tolerance<0) return -1;
+    const auto vector=d->texts.value(d->layers[index].data());
+    for (int i=int(vector.objects.size())-1;i>=0;--i) {
+        const auto bounds=vector.objects[i].bounds;
+        if (!bounds.isEmpty() && bounds.adjusted(-tolerance,-tolerance,tolerance,tolerance).contains(position)) return i;
+    }
+    return -1;
+}
+bool Document::selectTextObject(int index,int object) {
+    if (!isTextLayer(index) || object< -1 || object>=textObjectCount(index)) return false;
+    d->texts[d->layers[index].data()].selected=object;
+    return true;
+}
 std::optional<TextSettings> Document::textLayer(int index) const {
-    if (!isTextLayer(index)) return std::nullopt;
-    return d->texts.value(d->layers[index].data()).settings;
+    return textObject(index,selectedTextObject(index));
 }
 QRectF Document::textBounds(int index) const {
-    if (!isTextLayer(index)) return {};
-    return d->texts.value(d->layers[index].data()).bounds;
+    const int object=selectedTextObject(index);
+    if (object<0) return {};
+    return d->texts.value(d->layers[index].data()).objects[object].bounds;
 }
-bool Document::setTextLayer(int index, const TextSettings &text) {
-    if (!isTextLayer(index) || !d->layers[index]->isEditable(true)) return false;
+bool Document::addTextObject(int index,const TextSettings &text) {
+    if (!isTextLayer(index) || !d->layers[index]->isEditable(true) ||
+        textObjectCount(index)>=project::MaxVectorTexts) return false;
     const auto prepared=prepareText(text,d->image->bounds());
     if (!prepared) return false;
-    d->image->waitForDone();
-    auto node=d->layers[index];
-    const auto before=d->texts.value(node.data());
-    KisTransaction transaction(node->paintDevice());
-    d->commitText(index,*prepared);
-    const auto after=d->texts.value(node.data());
-    auto *impl=d.get();
-    d->record("Edit text",[impl,node,before]{impl->texts.insert(node.data(),before);},
-                          [impl,node,after]{impl->texts.insert(node.data(),after);},
-                          transaction.endAndTake());
-    return true;
+    auto vector=d->texts.value(d->layers[index].data());
+    vector.objects.append(prepared->entry);
+    vector.selected=int(vector.objects.size())-1;
+    return d->editVector(index,vector,"Add text object");
+}
+bool Document::removeTextObject(int index,int object) {
+    if (!textObject(index,object) || !d->layers[index]->isEditable(true)) return false;
+    auto vector=d->texts.value(d->layers[index].data());
+    vector.objects.removeAt(object);
+    if (vector.selected>object) --vector.selected;
+    else if (vector.selected==object) vector.selected=qMin(object,int(vector.objects.size())-1);
+    return d->editVector(index,vector,"Remove text object");
+}
+bool Document::setTextLayer(int index,const TextSettings &text) {
+    const int object=selectedTextObject(index);
+    if (object<0 || !d->layers[index]->isEditable(true)) return false;
+    const auto prepared=prepareText(text,d->image->bounds());
+    if (!prepared) return false;
+    auto vector=d->texts.value(d->layers[index].data());
+    vector.objects[object]=prepared->entry;
+    return d->editVector(index,vector,"Edit text object");
 }
 std::optional<TextSettings> Document::transformedTextSettings(int index,QPointF translation,
     qreal sx,qreal sy,qreal degrees) const {
-    if (!isTextLayer(index) || !d->layers[index]->isEditable(true) ||
+    if (!textLayer(index) || !d->layers[index]->isEditable(true) ||
         !validTransform(translation,sx,sy,degrees)) return std::nullopt;
     auto text=*textLayer(index);
     const QRectF bounds=textBounds(index);
@@ -999,14 +1078,32 @@ QImage Document::previewTextTransform(int index,QPointF translation,qreal sx,qre
     const auto text=transformedTextSettings(index,translation,sx,sy,degrees);
     if (!text) return {};
     if (translation.isNull() && sx==1 && sy==1 && std::fmod(degrees,360.0)==0) return projection();
-    const auto prepared=prepareText(*text,d->image->bounds());
+    return previewTextObject(index,selectedTextObject(index),*text);
+}
+QImage Document::previewTextObject(int index,int object,const TextSettings &text) const {
+    if (!d->valid(index) || object< -1 || object>=textObjectCount(index)) return {};
+    if (isTextLayer(index) && !d->layers[index]->isEditable(true)) return {};
+    const auto prepared=prepareText(text,d->image->bounds());
     if (!prepared) return {};
+    auto vector=d->texts.value(d->layers[index].data());
+    if (object<0) {
+        if (vector.objects.size()>=project::MaxVectorTexts) return {};
+        vector.objects.append(prepared->entry);
+    } else vector.objects[object]=prepared->entry;
+    const auto pixels=prepareVector(vector,d->image->bounds());
+    if (!pixels) return {};
     d->image->waitForDone();
     KisImageSP clone=d->image->clone();
     clone->waitForDone();
-    auto node=clone->rootLayer()->at(index);
+    KisNodeSP node;
+    if (isTextLayer(index)) node=clone->rootLayer()->at(index);
+    else {
+        KisPaintLayerSP temporary=new KisPaintLayer(clone,"Text preview",OPACITY_OPAQUE_U8);
+        if (!clone->addNode(temporary,clone->rootLayer(),clone->rootLayer()->at(d->layers.size()-1))) return {};
+        node=temporary;
+    }
     if (!node || !node->paintDevice()) return {};
-    const QRect dirty=replaceTextPixels(node->paintDevice(),*prepared,clone->bounds());
+    const QRect dirty=replaceTextPixels(node->paintDevice(),*pixels,clone->bounds());
     if (!dirty.isEmpty()) node->setDirty(dirty);
     clone->refreshGraphAsync();clone->waitForDone();
     return clone->projection()->convertToQImage(nullptr,clone->bounds());
@@ -2169,6 +2266,40 @@ bool Document::stroke(const QVector<QPointF> &points,const Brush &brush) {
     d->image->waitForDone();
     return true;
 }
+bool Document::drawShape(DrawingShape shape,QPointF start,QPointF end,const Brush &brush,bool filled) {
+    if (!d->paintable(d->active) || !validBrush(brush) || !finitePoint(start) || !finitePoint(end) ||
+        !QRectF(d->image->bounds()).contains(start) || !QRectF(d->image->bounds()).contains(end)) return false;
+    auto node=d->layers[d->active];
+    if (!node->visible() || !node->isEditable(true)) return false;
+    if (brush.opacity==0 || (d->selection && selectionBounds().isEmpty())) return true;
+    QPainterPath path;
+    const QRectF rect=QRectF(start,end).normalized();
+    switch (shape) {
+    case DrawingShape::Line: path.moveTo(start);path.lineTo(end);filled=false;break;
+    case DrawingShape::Rectangle: path.addRect(rect);break;
+    case DrawingShape::Ellipse: path.addEllipse(rect);break;
+    default: return false;
+    }
+    if (path.isEmpty()) return false;
+    if (!filled) {
+        QPainterPathStroker stroker;stroker.setWidth(brush.size);
+        stroker.setCapStyle(Qt::RoundCap);stroker.setJoinStyle(Qt::RoundJoin);
+        path=stroker.createStroke(path);
+    }
+    d->image->waitForDone();
+    auto device=node->paintDevice();
+    const bool mirrored=d->symmetry.mirrorX||d->symmetry.mirrorY;
+    KisPaintDeviceSP work=mirrored?KisPaintDeviceSP(new KisPaintDevice(*device)):device;
+    KisTransaction transaction(device);
+    const auto dirty=paintArea(work,d->selection,path,brush,d->symmetry,node->channelLockFlags(),d->image->bounds());
+    if (mirrored && dirty.isValid()) KisPainter::copyAreaOptimized(dirty.topLeft(),work,device,dirty);
+    if (dirty.isValid()) {
+        d->record("Draw shape",{},{},transaction.endAndTake());
+        node->setDirty(dirty);
+    } else transaction.end();
+    d->image->waitForDone();
+    return true;
+}
 QVector<FilterInfo> Document::filters() const {
     QVector<FilterInfo> result;
     auto *registry = KisFilterRegistry::instance();
@@ -2357,7 +2488,9 @@ bool Document::saveProject(const QString &path,QString *error) const {
         // inside the canvas. A canonical empty rectangle requires no allocation.
         layer.rect=device->extent().united(device->exactBounds()).intersected(canvas);
         if (layer.rect.isEmpty()) layer.rect=QRect();
-        layer.text=textLayer(i);
+        if (layer.layer.text)
+            for (const auto &object:d->texts.value(node.data()).objects)
+                layer.vectorTexts.append(object.settings);
         total+=project::byteCount(layer.rect,4);
         if (total>project::MaxDecodedBytes)
             return project::fail(error,"Project pixel data exceeds the 512 MiB format limit.");
@@ -2415,12 +2548,15 @@ std::unique_ptr<Document> Document::openProject(const QString &path,QString *err
             auto device=node->paintDevice();
             if (device->pixelSize()!=4 || device->colorSpace()->id()!="RGBA")
                 return reject("Incompatible native layer color space.");
-            if (entry.text) {
-                // Recreate the editable native shape, while retaining the exact
-                // saved cache even when the font environment has changed.
-                const auto prepared=prepareText(*entry.text,canvas);
-                if (!prepared) return reject("Invalid or unavailable text source.");
-                impl->texts.insert(node.data(),prepared->entry);
+            if (entry.layer.text) {
+                VectorEntry vector;
+                for (const auto &text:entry.vectorTexts) {
+                    const auto prepared=prepareText(text,canvas);
+                    if (!prepared) return reject("Invalid or unavailable text source.");
+                    vector.objects.append(prepared->entry);
+                }
+                vector.selected=vector.objects.isEmpty()?-1:0;
+                impl->texts.insert(node.data(),vector);
             }
             if (!raw.isEmpty()) device->writeBytes(reinterpret_cast<const quint8*>(raw.constData()),entry.rect);
             node->setName(entry.layer.name);

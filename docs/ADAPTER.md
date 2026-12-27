@@ -125,8 +125,9 @@ integration are included in this initial implementation.
 
 ## Editable text
 
-One editable text object per layer is represented by `TextSettings` and a
-native `KoSvgTextShape`. The adapter converts controlled, XML-escaped
+Each adapter-owned vector layer holds an ordered collection of independently
+editable objects, each represented by `TextSettings` and a native `KoSvgTextShape`.
+The raster paint device is only the composite projection of those shapes. The adapter converts controlled, XML-escaped
 SVG text markup through `KoSvgTextShapeMarkupConverter`, lays it out
 with Krita's native flake text engine and renders it through
 `KoShapeManager::renderSingleShape`. Native font families come from
@@ -137,7 +138,9 @@ and position/rotation/nonuniform scale are supported.
 
 `addTextLayer`, `isTextLayer`, `textLayer`, `setTextLayer`,
 `textBounds` and the layer's `text` flag let a future interface identify
-and directly edit the selected text layer. Text metadata follows the native
+and directly edit the selected object. `addVectorLayer`, `addTextObject`,
+`removeTextObject`, `textObjectAt` and `selectTextObject` manage the collection;
+`previewTextObject` renders temporary native previews without changing history. Text metadata follows the native
 layer identity during reordering and is discarded on deletion.
 A bounded, freshly rendered projection cache is stored in a native
 KisPaintLayer (not a Krita UI-dependent KisShapeLayer). It therefore works
@@ -191,8 +194,9 @@ The independent version-1 `.rebuild` format captures the current document,
 not a flattened PNG. It includes canvas dimensions, layer order and exact
 native RGB8 pixels within the canvas, name/visibility/opacity/blend,
 alpha lock and clipping, active layer, editable text settings and the saved
-text projection, selection coverage, rulers and symmetry. Text is rebuilt
-as a native KoSvgTextShape on opening. If fonts differ, the saved pixel cache
+text projection, selection coverage, rulers and symmetry. All text objects are rebuilt
+as native KoSvgTextShape instances on opening. Version 3 retains empty and
+multi-object vector layers; legacy version 1/2 single-text projects are readable. If fonts differ, the saved pixel cache
 still displays the saved image; a subsequent edit uses the fonts installed
 on the current machine. Undo history is intentionally not serialized.
 

@@ -131,6 +131,17 @@ void CanvasView::paintEvent(QPaintEvent *) {
         p.setBrush(QColor("#f6fafc"));pen.setStyle(Qt::SolidLine);p.setPen(pen);
         for(const auto &point:polygonPoints) p.drawEllipse(point,3/scale,3/scale);
     }
+    if(dragging && gestureTool==Tool::Shape) {
+        QColor c=gestureBrush.color;c.setAlphaF(c.alphaF()*gestureBrush.opacity/100.0);
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool filled=filledShape && drawingShape!=rebuild::DrawingShape::Line;
+        p.setPen(filled?QPen(Qt::NoPen):QPen(c,gestureBrush.size,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.setBrush(filled?QBrush(c):QBrush(Qt::NoBrush));
+        const QRectF r=QRectF(start,last).normalized();
+        if(drawingShape==rebuild::DrawingShape::Line)p.drawLine(start,last);
+        else if(drawingShape==rebuild::DrawingShape::Rectangle)p.drawRect(r);
+        else p.drawEllipse(r);
+    }
     if(dragging && gestureTool==Tool::Select) {
         QPen pen(QColor("#008bc5")); pen.setCosmetic(true); pen.setStyle(Qt::DashLine); p.setPen(pen);
         p.setBrush(QColor(0,150,220,35));
@@ -144,7 +155,7 @@ void CanvasView::paintEvent(QPaintEvent *) {
         if(moveMode==MoveMode::Free) drawTransform(p);
         else drawDeformation(p);
     }
-    if(hoverValid&&!dragging&&!panning&&!spacePan&&(tool==Tool::Brush||tool==Tool::Eraser)&&area.contains(hover)) {
+    if(hoverValid&&!dragging&&!panning&&!spacePan&&usesBrush(tool)&&area.contains(hover)) {
         const qreal r=qMax(2.0,brush.size*scale/2);
         p.save();p.setClipRect(area);p.setBrush(Qt::NoBrush);p.setRenderHint(QPainter::Antialiasing);
         p.setPen(QPen(QColor(0,0,0,200),2));p.drawEllipse(hover,r,r);
@@ -164,7 +175,7 @@ void CanvasView::addSample(QPointF pos,qreal pressure) {
 }
 void CanvasView::updateStrokePreview() {
     if(!doc||!dragging||layer!=doc->activeLayer()||
-       (gestureTool!=Tool::Brush&&gestureTool!=Tool::Eraser))return;
+       !usesBrush(gestureTool))return;
     for(auto &tile:doc->previewStrokeTiles())
         if(!tile.pixels.isNull()) strokeTiles.insert(tile.region.topLeft(),std::move(tile));
     update();
@@ -354,6 +365,17 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     }
     if(tool==Tool::Move) {
         transform=hitTransform(pos);
+        // Prefer transform handles; otherwise a click selects the topmost
+        // text object under the pointer, even when another is selected.
+        if(doc->isTextLayer(doc->activeLayer()) &&
+           (transform==Transform::None || transform==Transform::Translate)) {
+            const int hit=doc->textObjectAt(doc->activeLayer(),toDocument(pos));
+            if(hit>=0 && hit!=doc->selectedTextObject(doc->activeLayer())) {
+                doc->selectTextObject(doc->activeLayer(),hit);
+                if(textSelectionChanged)textSelectionChanged();
+                transform=Transform::Translate;
+            }
+        }
         if(transform==Transform::None) {if(rejected) rejected(tr("Selecione pixels ou uma camada de texto e use a caixa de transformação."));return;}
         frame=transformBounds();delta={};factorX=factorY=1;angle=0;minFactor=0.05;maxFactor=4;
         gestureKeepProportions=keepProportions;
@@ -381,7 +403,10 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     gestureSelectionTolerance=selectionTolerance;
     gestureSelectionSampleMerged=selectionSampleMerged;
     if(tool==Tool::Select && gestureShape==SelectionShape::Lasso) lasso.append(start);
-    if(tool==Tool::Brush||tool==Tool::Eraser) {
+    if(usesBrush(tool)) {
+        if((tool==Tool::Blur||tool==Tool::Smudge)&&preset.isEmpty()){
+            cancelGesture();if(rejected)rejected(tr("Pincel nativo indisponível para esta ferramenta."));return;
+        }
         if(tool==Tool::Brush&&doc->brushPresetEngine(preset)=="duplicate"&&!doc->cloneSource()) {
             cancelGesture();if(rejected)rejected(tr("Defina a origem do clone (Ctrl+clique ou botão Origem)."));return;
         }
@@ -422,7 +447,7 @@ void CanvasView::move(QPointF pos,qreal pressure) {
     }
     if(gestureTool==Tool::Select && gestureShape==SelectionShape::Lasso &&
        lasso.size()<8192 && (lasso.isEmpty() || lasso.last()!=last)) lasso.append(last);
-    if(gestureTool==Tool::Brush||gestureTool==Tool::Eraser) addSample(pos,pressure);
+    if(usesBrush(gestureTool)) addSample(pos,pressure);
     update();
 }
 void CanvasView::end(QPointF pos,qreal pressure) {
@@ -451,6 +476,8 @@ void CanvasView::end(QPointF pos,qreal pressure) {
                 ok=doc->selectRectangle(QRect(start.toPoint(),last.toPoint()).normalized(),gestureSelectionSettings);break;
             case SelectionShape::Polygon: break; // committed separately via clicks
             }
+        } else if(gestureTool==Tool::Shape) {
+            ok=doc->drawShape(drawingShape,start,last,gestureBrush,filledShape);
         } else if(gestureTool==Tool::Move) {
             if(delta.isNull()&&qFuzzyCompare(factorX,1.0)&&qFuzzyCompare(factorY,1.0)&&qFuzzyIsNull(angle)) {update();return;}
             if(doc->isTextLayer(layer)) ok=doc->transformTextLayer(layer,delta,factorX,factorY,angle);

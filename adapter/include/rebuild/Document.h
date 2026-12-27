@@ -63,6 +63,8 @@ struct Brush {
     bool eraser = false;
 };
 
+enum class DrawingShape { Line, Rectangle, Ellipse };
+
 struct StrokeSample {
     QPointF position;
     qreal pressure = 1;
@@ -176,6 +178,17 @@ public:
     // Native vector text with a raster projection for the independent layer
     // stack. All edits regenerate the projection from the editable source.
     QStringList fontFamilies() const;
+    // Vector layers contain independently editable objects; their projection
+    // is a cache, never the source of text geometry or properties.
+    bool addVectorLayer(const QString &name);
+    int textObjectCount(int layer) const;
+    int selectedTextObject(int layer) const;
+    int textObjectAt(int layer, QPointF position, qreal tolerance=0) const;
+    bool selectTextObject(int layer, int object);
+    std::optional<TextSettings> textObject(int layer, int object) const;
+    bool addTextObject(int layer, const TextSettings &text);
+    QImage previewTextObject(int layer,int object,const TextSettings &text) const;
+    bool removeTextObject(int layer, int object);
     bool addTextLayer(const QString &name, const TextSettings &text);
     bool isTextLayer(int index) const;
     std::optional<TextSettings> textLayer(int index) const;
@@ -281,6 +294,7 @@ public:
     QVector<QLineF> symmetryAxes() const;
     QVector<QPointF> snapStroke(const QVector<QPointF> &points) const;
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
+    bool drawShape(DrawingShape shape,QPointF start,QPointF end,const Brush &brush,bool filled=false);
     // Synchronous native filter execution. Preview returns the merged image
     // without mutating the document. Null image/false means invalid request.
     QVector<FilterInfo> filters() const;

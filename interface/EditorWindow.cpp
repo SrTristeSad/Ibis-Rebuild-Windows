@@ -10,6 +10,10 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QFrame>
+#include <QTextEdit>
+#include <QShortcut>
+#include <QPointer>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialog>
@@ -164,6 +168,12 @@ QIcon toolIcon(Tool tool) {
         p.drawPolyline(QPolygonF({{6,8},{2,12},{6,16}}));p.drawPolyline(QPolygonF({{18,8},{22,12},{18,16}}));break;
     case Tool::Text:
         p.drawLine(4,4,20,4);p.drawLine(12,4,12,21);p.drawLine(8,21,16,21);break;
+    case Tool::Smudge:
+        p.drawLine(4,19,17,6);p.drawEllipse(QRectF(13,2,8,8));p.drawArc(QRectF(2,10,14,12),180*16,180*16);break;
+    case Tool::Blur:
+        p.drawEllipse(QRectF(4,4,16,16));p.drawEllipse(QRectF(8,8,8,8));p.drawPoint(12,12);break;
+    case Tool::Shape:
+        p.drawRect(QRectF(3,4,13,13));p.drawEllipse(QRectF(11,11,11,11));break;
     case Tool::Pan:
         p.drawRoundedRect(QRectF(7,7,13,15),4,4);p.drawLine(7,14,3,10);p.drawLine(10,7,10,3);p.drawLine(14,7,14,2);p.drawLine(18,8,18,4);break;
     }
@@ -184,8 +194,11 @@ struct EditorWindow::Ui {
     QSpinBox *layerOpacity=nullptr;
     QComboBox *blend=nullptr,*colors=nullptr;
     QPushButton *color=nullptr,*preset=nullptr,*cloneOrigin=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr;
-    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr;
+    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr;
     QLabel *zoomLabel=nullptr,*info=nullptr;
+    QWidget *textEditor=nullptr;
+    QComboBox *textObjects=nullptr;
+    QPushButton *deleteText=nullptr;
     QAction *undo=nullptr,*redo=nullptr;
     QStringList recentColors,favoriteColors;
     bool presetsLoaded=false;
@@ -193,8 +206,13 @@ struct EditorWindow::Ui {
         QString id,name=QStringLiteral("Pincel básico");
         int size=12,opacity=100,stabilization=0;
     };
-    BrushProfile pen,eraser;
-    BrushProfile &profile() {return tool==Tool::Eraser?eraser:pen;}
+    BrushProfile pen,eraser,smudge,blur;
+    BrushProfile &profile() {
+        if(tool==Tool::Eraser)return eraser;
+        if(tool==Tool::Smudge)return smudge;
+        if(tool==Tool::Blur)return blur;
+        return pen;
+    }
     QSpinBox *brushSize=nullptr,*brushOpacity=nullptr,*brushStabilization=nullptr;
 };
 EditorWindow::EditorWindow():ui(std::make_unique<Ui>()) {
@@ -368,38 +386,79 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(flipH,&QPushButton::clicked,this,[applyTransform]{applyTransform({},-1,1,0);});
     connect(flipV,&QPushButton::clicked,this,[applyTransform]{applyTransform({},1,-1,0);});
     ui->textOptions=new QWidget;auto *textLayout=new QHBoxLayout(ui->textOptions);textLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->textOptions);
-    auto *newText=button("+ Texto");textLayout->addWidget(newText);
+    auto *newText=button("+ Texto","newTextObject");textLayout->addWidget(newText);
+    auto *textHint=new QLabel("Clique na tela para inserir ou editar um texto");textLayout->addWidget(textHint);
     connect(newText,&QPushButton::clicked,this,[this]{editTextAt(QPointF(24,48),true);});
+    ui->shapeOptions=new QWidget;auto *geometryLayout=new QHBoxLayout(ui->shapeOptions);geometryLayout->setContentsMargins(0,0,0,0);
+    auto *geometry=new QComboBox;geometry->setObjectName("drawingShape");geometry->addItems({"Linha","Retângulo","Elipse"});
+    auto *filled=new QCheckBox("Preenchida");filled->setObjectName("filledShape");filled->setEnabled(false);
+    auto *shapeSize=spin(1,512,12," px"),*shapeOpacity=spin(0,100,100,"%");
+    shapeSize->setObjectName("shapeSize");shapeOpacity->setObjectName("shapeOpacity");
+    geometryLayout->addWidget(geometry);geometryLayout->addWidget(filled);geometryLayout->addWidget(new QLabel("Espessura"));geometryLayout->addWidget(shapeSize);
+    geometryLayout->addWidget(new QLabel("Opacidade"));geometryLayout->addWidget(shapeOpacity);optionsLayout->addWidget(ui->shapeOptions);
+    connect(geometry,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,filled](int i){
+        ui->canvas->cancelGesture();ui->canvas->drawingShape=rebuild::DrawingShape(i);filled->setEnabled(i!=0);
+    });
+    connect(filled,&QCheckBox::toggled,this,[this](bool v){ui->canvas->cancelGesture();ui->canvas->filledShape=v;});
+    connect(shapeSize,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.size=v;});
+    connect(shapeOpacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.opacity=v;});
     optionsLayout->addStretch();top->addStretch();
     auto *body=new QHBoxLayout;outer->addLayout(body,1);body->setSpacing(6);
-    auto *rail=new QWidget;rail->setObjectName("toolRail");rail->setFixedWidth(132);
-    auto *railLayout=new QVBoxLayout(rail);railLayout->setContentsMargins(0,0,0,0);body->addWidget(rail);
+    auto *rail=new QWidget;rail->setObjectName("toolRail");
+    auto *railLayout=new QVBoxLayout(rail);railLayout->setContentsMargins(0,0,0,0);railLayout->setSpacing(3);
+    auto *railScroll=new QScrollArea;railScroll->setWidgetResizable(true);railScroll->setFrameShape(QFrame::NoFrame);
+    railScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);railScroll->setFixedWidth(144);railScroll->setWidget(rail);body->addWidget(railScroll);
     ui->tools=new QButtonGroup(this);ui->tools->setExclusive(true);
     struct ToolItem {Tool tool;const char *label;const char *key;const char *name;};
     const ToolItem items[]={{Tool::Brush,"Pincel","B","toolBrush"},{Tool::Eraser,"Borracha","E","toolEraser"},
+        {Tool::Smudge,"Misturar","J","toolSmudge"},{Tool::Blur,"Desfocar","K","toolBlur"},
         {Tool::Bucket,"Preencher","G","toolBucket"},{Tool::Picker,"Conta-gotas","I","toolPicker"},
         {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
-        {Tool::Text,"Texto","T","toolText"},{Tool::Pan,"Navegar","H","toolPan"}};
+        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Pan,"Navegar","H","toolPan"}};
     for(const auto &item:items){
         auto *b=button(QString::fromUtf8(item.label),item.name);b->setCheckable(true);
-        b->setIcon(toolIcon(item.tool));b->setIconSize(QSize(18,18));b->setMinimumHeight(34);
+        b->setIcon(toolIcon(item.tool));b->setIconSize(QSize(18,18));b->setMinimumHeight(28);
         auto *shortcut=new QAction(this);shortcut->setShortcut(QKeySequence(QString::fromLatin1(item.key)));
         addAction(shortcut);connect(shortcut,&QAction::triggered,b,&QPushButton::click);
         b->setToolTip(QString("%1 (%2)").arg(QString::fromUtf8(item.label),QString::fromLatin1(item.key)));ui->tools->addButton(b,int(item.tool));railLayout->addWidget(b);
     }
-    railLayout->addStretch();
+    auto *lasso=button("Laço","toolLasso"),*wand=button("Varinha","toolMagicWand");
+    railLayout->insertWidget(railLayout->count()-4,lasso);railLayout->insertWidget(railLayout->count()-4,wand);
+    connect(lasso,&QPushButton::clicked,this,[this,shape]{ui->tools->button(int(Tool::Select))->click();shape->setCurrentIndex(int(CanvasView::SelectionShape::Lasso));});
+    connect(wand,&QPushButton::clicked,this,[this,shape]{ui->tools->button(int(Tool::Select))->click();shape->setCurrentIndex(int(CanvasView::SelectionShape::MagicWand));});
     auto *guide=button("Réguas"),*symmetry=button("Simetria"),*effect=button("Filtros");
-    railLayout->addWidget(guide);railLayout->addWidget(symmetry);railLayout->addWidget(effect);
+    railLayout->addWidget(guide);railLayout->addWidget(symmetry);railLayout->addWidget(effect);railLayout->addStretch();
     connect(guide,&QPushButton::clicked,this,[this]{if(auto g=editor::editGuide(this,ui->document->size(),ui->document->guide())){if(ui->document->setGuide(*g))changed();else warn("Geometria da régua inválida.");}});
     connect(symmetry,&QPushButton::clicked,this,[this]{if(auto s=editor::editSymmetry(this,ui->document->size(),ui->document->symmetry())){if(ui->document->setSymmetry(*s))changed();else warn("Centro da simetria inválido.");}});
     connect(effect,&QPushButton::clicked,this,[this]{auto r=editor::chooseFilter(this,*ui->document,[this](const QImage &p){ui->canvas->reload(p);});
         if(r){if(ui->document->applyFilter(*r))changed();else warn("Não foi possível aplicar o efeito.");}});
     ui->canvas=new CanvasView;body->addWidget(ui->canvas,1);ui->canvas->changed=[this]{changed();};
     ui->canvas->picked=[this](QColor c){if(c.isValid())setColor(c);};
-    ui->canvas->textRequested=[this](QPointF p){editTextAt(p);};ui->canvas->rejected=[this](QString m){warn(m);};
-    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig,mode,transform](int id){
-        ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);applyBrushProfile();
-        ui->brushOptions->setVisible(ui->tool==Tool::Brush||ui->tool==Tool::Eraser);
+    ui->canvas->textRequested=[this](QPointF p){editTextAt(p,false,true);};
+    ui->canvas->textSelectionChanged=[this]{refresh();};ui->canvas->rejected=[this](QString m){warn(m);};
+    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig,mode,transform,shapeSize,shapeOpacity](int id){
+        closeTextEditor();ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);
+        if(ui->tool==Tool::Smudge||ui->tool==Tool::Blur) {
+            if(!ui->presetsLoaded){
+                statusBar()->showMessage("Carregando pincéis nativos…");QApplication::setOverrideCursor(Qt::WaitCursor);
+                QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+                try {ui->presetsLoaded=ui->document->initializeBrushPresets();}catch(...){ui->presetsLoaded=false;}
+                QApplication::restoreOverrideCursor();
+            }
+            auto &profile=ui->profile();
+            if(profile.id.isEmpty()&&ui->presetsLoaded) {
+                const QString target=ui->tool==Tool::Blur?"Blender Blur":"Blender Basic";
+                for(const auto &preset:ui->document->brushPresets()) {
+                    QString name=preset.name;name.replace('_',' ');
+                    if(preset.engine=="colorsmudge"&&name.contains(target,Qt::CaseInsensitive)){
+                        profile.id=preset.id;profile.name=preset.name;break;
+                    }
+                }
+                if(profile.id.isEmpty())profile.name="Preset indisponível";
+            }
+        }
+        applyBrushProfile();
+        ui->brushOptions->setVisible(CanvasView::usesBrush(ui->tool));
         ui->bucketOptions->setVisible(ui->tool==Tool::Bucket||ui->tool==Tool::Picker);
         ui->selectionOptions->setVisible(ui->tool==Tool::Select||ui->tool==Tool::Move);
         selectionConfig->setVisible(ui->tool==Tool::Select);
@@ -408,6 +467,8 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         moveConfig->setVisible(ui->tool==Tool::Move);
         transform->setVisible(ui->tool==Tool::Select||(ui->tool==Tool::Move&&mode->currentIndex()==0));
         ui->textOptions->setVisible(ui->tool==Tool::Text);
+        ui->shapeOptions->setVisible(ui->tool==Tool::Shape);
+        if(ui->tool==Tool::Shape){ui->canvas->brush.size=shapeSize->value();ui->canvas->brush.opacity=shapeOpacity->value();}
         if(ui->tool==Tool::Move) statusBar()->showMessage(mode->currentIndex()==0?
             "Centro move; lados esticam um eixo; cantos escalam; círculo gira.":
             "Arraste os pontos; Enter aplica, Esc cancela.",5000);
@@ -418,8 +479,8 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *side=new QVBoxLayout(panel);side->setContentsMargins(0,0,0,0);body->addWidget(panel);
     auto *focusMode=button("Modo desenho","focusMode");focusMode->setCheckable(true);focusMode->setShortcut(QKeySequence("F11"));
     focusMode->setToolTip("Ocultar ou mostrar ferramentas e camadas (F11)");top->insertWidget(top->count()-1,focusMode);
-    connect(focusMode,&QPushButton::toggled,this,[this,rail,panel](bool enabled){
-        ui->canvas->cancelGesture();rail->setVisible(!enabled);panel->setVisible(!enabled);ui->canvas->setFocus();
+    connect(focusMode,&QPushButton::toggled,this,[this,railScroll,panel](bool enabled){
+        ui->canvas->cancelGesture();railScroll->setVisible(!enabled);panel->setVisible(!enabled);ui->canvas->setFocus();
     });
     auto *tabs=new QTabWidget;side->addWidget(tabs,1);
     auto *layerPage=new QWidget;layerPage->setObjectName("layerPage");auto *layerLayout=new QVBoxLayout(layerPage);layerLayout->setContentsMargins(5,5,5,5);tabs->addTab(layerPage,"Camadas");
@@ -429,7 +490,23 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->raise=button("↑","raiseLayer");ui->lower=button("↓","lowerLayer");
     for(auto *b:{add,rename,del,ui->raise,ui->lower})row->addWidget(b);
     add->setToolTip("Nova camada de pintura");del->setToolTip("Excluir camada");ui->raise->setToolTip("Subir camada");ui->lower->setToolTip("Descer camada");
-    ui->textEdit=button("Editar texto","editText");layerLayout->addWidget(ui->textEdit);ui->visible=new QCheckBox("Visível");ui->alpha=new QCheckBox("Bloquear alfa");ui->clip=new QCheckBox("Recortar à camada inferior");
+    auto *vectorAdd=button("+ Camada vetorial","addVectorLayer");layerLayout->addWidget(vectorAdd);
+    connect(vectorAdd,&QPushButton::clicked,this,[this]{
+        if(ui->document->addVectorLayer("Vetorial"))changed();
+    });
+    ui->textObjects=new QComboBox;ui->textObjects->setObjectName("textObjects");
+    ui->textObjects->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    ui->textObjects->setMinimumContentsLength(12);layerLayout->addWidget(ui->textObjects);
+    auto *objectRow=new QHBoxLayout;layerLayout->addLayout(objectRow);
+    ui->textEdit=button("Editar texto","editText");objectRow->addWidget(ui->textEdit,1);
+    ui->deleteText=button("Excluir","deleteTextObject");objectRow->addWidget(ui->deleteText);
+    connect(ui->textObjects,qOverload<int>(&QComboBox::activated),this,[this](int i){
+        closeTextEditor();ui->document->selectTextObject(ui->document->activeLayer(),i);refresh();
+    });
+    connect(ui->deleteText,&QPushButton::clicked,this,[this]{
+        closeTextEditor();const int i=ui->document->activeLayer();
+        if(ui->document->removeTextObject(i,ui->document->selectedTextObject(i)))changed();
+    });ui->visible=new QCheckBox("Visível");ui->alpha=new QCheckBox("Bloquear alfa");ui->clip=new QCheckBox("Recortar à camada inferior");
     ui->visible->setObjectName("layerVisible");ui->alpha->setObjectName("alphaLock");ui->clip->setObjectName("layerClip");
     layerLayout->addWidget(ui->visible);layerLayout->addWidget(ui->alpha);layerLayout->addWidget(ui->clip);
     auto *properties=new QFormLayout;layerLayout->addLayout(properties);
@@ -467,6 +544,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(ui->undo,&QAction::changed,this,[this,undoButton]{undoButton->setEnabled(ui->undo->isEnabled());});
     connect(ui->redo,&QAction::changed,this,[this,redoButton]{redoButton->setEnabled(ui->redo->isEnabled());});
     action(layer,"Nova camada de pintura",{},[add]{add->click();});
+    action(layer,"Nova camada vetorial",{},[vectorAdd]{vectorAdd->click();});
     action(layer,"Novo texto",{},[this]{editTextAt(QPointF(24,48),true);});
     action(layer,"Rasterizar texto",{},[this]{if(!ui->document->isTextLayer(ui->document->activeLayer()))return;
         if(QMessageBox::question(this,"Rasterizar","O texto deixará de ser editável. Continuar?")==QMessageBox::Yes && ui->document->rasterizeTextLayer(ui->document->activeLayer()))changed();});
@@ -482,20 +560,33 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
 void EditorWindow::warn(const QString &message){statusBar()->showMessage(message,9000);}
 void EditorWindow::changed(){ui->dirty=true;refresh();}
 void EditorWindow::refresh(){
+    closeTextEditor();
     const QSignalBlocker l(ui->layers),h(ui->history),v(ui->visible),a(ui->alpha),c(ui->clip),o(ui->layerOpacity),b(ui->blend);
     const auto layers=ui->document->layers();const int index=ui->document->activeLayer();
     ui->layers->clear();
     for(int i=layers.size()-1;i>=0;--i){
         const auto &layer=layers[i];
         auto *item=new QListWidgetItem(layerIcon(ui->document->layerThumbnail(i,QSize(44,44))),
-            (layer.text?QStringLiteral("T  "):QString())+layer.name+(layer.visible?QString():QStringLiteral("  (oculta)")),ui->layers);
-        item->setToolTip(layer.text?"Duplo clique para editar o texto":"Duplo clique para renomear");
+            (layer.text?QString("V  [%1] ").arg(ui->document->textObjectCount(i)):QString())+layer.name+(layer.visible?QString():QStringLiteral("  (oculta)")),ui->layers);
+        item->setToolTip(layer.text?"Camada vetorial — duplo clique para editar o objeto selecionado":"Duplo clique para renomear");
     }
     ui->layers->setCurrentRow(layers.size()-1-index);
     const auto &layer=layers[index];ui->visible->setChecked(layer.visible);ui->alpha->setChecked(layer.alphaLocked);
     ui->alpha->setEnabled(!layer.text);ui->clip->setChecked(layer.alphaInherited);ui->clip->setEnabled(index>0);
     ui->layerOpacity->setValue(layer.opacity);if(ui->blend->count()==0)ui->blend->addItems(ui->document->blendModes());ui->blend->setCurrentText(layer.blend);
-    ui->textEdit->setVisible(layer.text);ui->raise->setEnabled(index<layers.size()-1);ui->lower->setEnabled(index>0);
+    ui->textEdit->setVisible(layer.text);ui->deleteText->setVisible(layer.text);
+    ui->textObjects->setVisible(layer.text);
+    {
+        const QSignalBlocker objects(ui->textObjects);ui->textObjects->clear();
+        for(int j=0;j<ui->document->textObjectCount(index);++j) {
+            const auto text=ui->document->textObject(index,j);
+            QString label=text->content.simplified().left(30);
+            ui->textObjects->addItem(QString("%1. %2").arg(j+1).arg(label.isEmpty()?"Texto vazio":label));
+        }
+        ui->textObjects->setCurrentIndex(ui->document->selectedTextObject(index));
+        ui->textEdit->setText(ui->textObjects->count()?"Editar texto":"+ Texto");
+        ui->deleteText->setEnabled(ui->textObjects->currentIndex()>=0);
+    }ui->raise->setEnabled(index<layers.size()-1);ui->lower->setEnabled(index>0);
     ui->remove->setEnabled(layers.size()>1);
     ui->history->clear();ui->history->addItem("Estado inicial");
     for(const auto &entry:ui->document->history()){
@@ -519,15 +610,108 @@ void EditorWindow::setColor(QColor color){
     for(const auto &value:ui->recentColors)if(!ui->favoriteColors.contains(value))ui->colors->addItem(swatch(QColor(value)),value,value);
     ui->colors->setCurrentIndex(ui->colors->findData(str));
 }
-void EditorWindow::editTextAt(QPointF position,bool forceNew){
+void EditorWindow::closeTextEditor(){
+    if(!ui->textEditor)return;
+    auto *panel=ui->textEditor;ui->textEditor=nullptr;
+    panel->hide();panel->deleteLater();ui->canvas->reload();
+}
+void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
+    if(ui->textEditor){ui->textEditor->raise();ui->textEditor->findChild<QTextEdit*>("canvasTextInput")->setFocus();return;}
+    if(ui->tool!=Tool::Text)ui->tools->button(int(Tool::Text))->click();
     const int index=ui->document->activeLayer();
-    const auto existing=forceNew?std::optional<rebuild::TextSettings>{}:ui->document->textLayer(index);
+    int object=forceNew?-1:ui->document->selectedTextObject(index);
+    if(canvasHit)object=ui->document->textObjectAt(index,position,4/ui->canvas->zoom());
+    const auto existing=ui->document->textObject(index,object);
     rebuild::TextSettings initial=existing.value_or(rebuild::TextSettings{});
-    if(!existing){initial.position=position;initial.color=ui->canvas->brush.color;}
-    auto text=editor::editText(this,ui->document->fontFamilies(),initial);
-    if(!text)return;
-    const bool ok=existing?ui->document->setTextLayer(index,*text):ui->document->addTextLayer("Texto",*text);
-    if(ok)changed();else warn("Propriedades de texto inválidas.");
+    if(!existing){
+        initial.position=canvasHit||forceNew?position:QPointF(24,48);
+        initial.color=ui->canvas->brush.color;
+    }else{
+        ui->document->selectTextObject(index,object);refresh();
+    }
+    // An in-canvas, non-modal editing surface, with the geometric transform
+    // left to the Move tool. No separate text layer is created on cancel.
+    auto *panel=new QFrame(ui->canvas);ui->textEditor=panel;
+    panel->setObjectName("canvasTextEditor");
+    panel->setStyleSheet("QFrame#canvasTextEditor{background:#272d35;border:1px solid #49a7cd;border-radius:6px;} QLabel{color:#edf6fa;}");
+    auto *layout=new QVBoxLayout(panel);layout->setContentsMargins(8,8,8,8);layout->setSpacing(5);
+    auto *heading=new QLabel(existing?"Editar objeto de texto":"Novo objeto de texto");layout->addWidget(heading);
+    auto *input=new QTextEdit;input->setObjectName("canvasTextInput");input->setAcceptRichText(false);
+    input->setPlainText(initial.content);input->setPlaceholderText("Digite seu texto…");input->setMinimumHeight(76);
+    layout->addWidget(input,1);
+    auto *font=new QComboBox;font->setObjectName("textFont");font->setEditable(true);
+    font->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    font->setMinimumContentsLength(13);font->addItems(ui->document->fontFamilies());font->setCurrentText(initial.fontFamily);
+    auto *size=new QDoubleSpinBox;size->setRange(1,512);size->setValue(initial.fontSize);size->setSuffix(" px");
+    auto *bold=button("N"),*italic=button("I");bold->setCheckable(true);bold->setChecked(initial.fontWeight>=600);
+    italic->setCheckable(true);italic->setChecked(initial.italic);bold->setToolTip("Negrito");italic->setToolTip("Itálico");
+    auto *fontRow=new QHBoxLayout;layout->addLayout(fontRow);
+    fontRow->addWidget(font,1);fontRow->addWidget(size);fontRow->addWidget(bold);fontRow->addWidget(italic);
+    auto *fill=button("Cor"),*outline=button("Contorno");fill->setIcon(swatch(initial.color));outline->setIcon(swatch(initial.outlineColor));
+    auto colors=std::make_shared<QPair<QColor,QColor>>(initial.color,initial.outlineColor);
+    connect(fill,&QPushButton::clicked,panel,[this,fill,colors]{auto c=QColorDialog::getColor(colors->first,this,"Cor do texto",QColorDialog::ShowAlphaChannel);if(c.isValid()){colors->first=c;fill->setIcon(swatch(c));}});
+    connect(outline,&QPushButton::clicked,panel,[this,outline,colors]{auto c=QColorDialog::getColor(colors->second,this,"Cor do contorno",QColorDialog::ShowAlphaChannel);if(c.isValid()){colors->second=c;outline->setIcon(swatch(c));}});
+    auto *width=new QDoubleSpinBox;width->setRange(0,64);width->setValue(initial.outlineWidth);width->setSuffix(" px");
+    auto *align=new QComboBox;align->addItems({"Esquerda","Centro","Direita"});align->setCurrentIndex(int(initial.alignment));
+    auto *styles=new QHBoxLayout;layout->addLayout(styles);styles->addWidget(fill);styles->addWidget(outline);styles->addWidget(width);styles->addWidget(align,1);
+    auto *spacing=new QDoubleSpinBox;spacing->setRange(-128,128);spacing->setValue(initial.letterSpacing);
+    auto *line=new QDoubleSpinBox;line->setRange(0.5,4);line->setSingleStep(0.1);line->setValue(initial.lineSpacing);
+    auto *spacingRow=new QHBoxLayout;layout->addLayout(spacingRow);spacingRow->addWidget(new QLabel("Espaçamento"));spacingRow->addWidget(spacing);
+    spacingRow->addWidget(new QLabel("Entrelinhas"));spacingRow->addWidget(line);
+    auto *actions=new QHBoxLayout;layout->addLayout(actions);
+    auto *cancel=button("Cancelar","cancelTextObject"),*apply=button("Aplicar","applyTextObject");
+    actions->addStretch();actions->addWidget(cancel);actions->addWidget(apply);
+    const auto previewFont=[=]{
+        QFont f(font->currentText());f.setPixelSize(qBound(10,qRound(size->value()*ui->canvas->zoom()),54));
+        f.setBold(bold->isChecked());f.setItalic(italic->isChecked());input->setFont(f);
+    };
+    connect(font,&QComboBox::currentTextChanged,panel,previewFont);
+    connect(size,qOverload<double>(&QDoubleSpinBox::valueChanged),panel,previewFont);
+    connect(bold,&QPushButton::toggled,panel,previewFont);connect(italic,&QPushButton::toggled,panel,previewFont);previewFont();
+    connect(cancel,&QPushButton::clicked,panel,[this]{closeTextEditor();ui->canvas->setFocus();});
+    const auto settings=[=]{
+        auto result=initial;result.content=input->toPlainText();
+        result.fontFamily=font->currentText();result.fontSize=size->value();
+        result.fontWeight=bold->isChecked()?(initial.fontWeight>=600?initial.fontWeight:700):(initial.fontWeight<600?initial.fontWeight:400);
+        result.italic=italic->isChecked();result.color=colors->first;result.outlineColor=colors->second;
+        result.outlineWidth=width->value();result.alignment=rebuild::TextAlignment(align->currentIndex());
+        result.letterSpacing=spacing->value();result.lineSpacing=line->value();
+        return result;
+    };
+    auto *previewTimer=new QTimer(panel);previewTimer->setSingleShot(true);previewTimer->setInterval(160);
+    connect(previewTimer,&QTimer::timeout,panel,[=]{
+        if(ui->textEditor!=panel)return;
+        const auto image=ui->document->previewTextObject(index,object,settings());
+        ui->canvas->reload(image);
+    });
+    const auto schedule=[=]{previewTimer->start();};
+    connect(input,&QTextEdit::textChanged,panel,schedule);
+    connect(font,&QComboBox::currentTextChanged,panel,schedule);
+    for(auto *control:{size,width,spacing,line})connect(control,qOverload<double>(&QDoubleSpinBox::valueChanged),panel,schedule);
+    connect(bold,&QPushButton::toggled,panel,schedule);connect(italic,&QPushButton::toggled,panel,schedule);
+    connect(align,qOverload<int>(&QComboBox::currentIndexChanged),panel,schedule);
+    connect(fill,&QPushButton::clicked,panel,schedule);connect(outline,&QPushButton::clicked,panel,schedule);
+    connect(apply,&QPushButton::clicked,panel,[=]{
+        if(ui->textEditor!=panel||ui->document->activeLayer()!=index){closeTextEditor();return;}
+        const auto result=settings();
+        if(result.content.trimmed().isEmpty()){warn("Digite um texto ou use Excluir para remover o objeto.");return;}
+        const bool ok=existing?ui->document->setTextLayer(index,result):
+            ui->document->isTextLayer(index)?ui->document->addTextObject(index,result):
+            ui->document->addTextLayer("Vetorial",result);
+        if(ok){closeTextEditor();changed();ui->canvas->setFocus();}
+        else warn("Não foi possível salvar este objeto de texto.");
+    });
+    auto *acceptKey=new QShortcut(QKeySequence("Ctrl+Return"),panel);acceptKey->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(acceptKey,&QShortcut::activated,apply,&QPushButton::click);
+    auto *cancelKey=new QShortcut(QKeySequence("Esc"),panel);cancelKey->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(cancelKey,&QShortcut::activated,cancel,&QPushButton::click);
+    panel->adjustSize();
+    const auto anchor=ui->canvas->canvasRect().topLeft()+initial.position*ui->canvas->zoom();
+    const int w=qMin(qMax(390,panel->sizeHint().width()),ui->canvas->width());
+    const int h=qMin(panel->sizeHint().height(),ui->canvas->height());
+    panel->setGeometry(qBound(0,qRound(anchor.x()),qMax(0,ui->canvas->width()-w)),
+        qBound(0,qRound(anchor.y()+32),qMax(0,ui->canvas->height()-h)),w,h);
+    panel->show();panel->raise();input->setFocus();if(existing)input->selectAll();
 }
 void EditorWindow::choosePreset(){
     if(!ui->presetsLoaded){
@@ -568,7 +752,7 @@ void EditorWindow::choosePreset(){
     auto populate=[&](const QString &selected){
         list->clear();
         const auto query=search->text().trimmed();
-        if(scope->currentIndex()==0 && engine->currentData().toString().isEmpty() && QStringLiteral("Pincel básico").contains(query,Qt::CaseInsensitive)) {
+        if(ui->tool!=Tool::Smudge && ui->tool!=Tool::Blur && scope->currentIndex()==0 && engine->currentData().toString().isEmpty() && QStringLiteral("Pincel básico").contains(query,Qt::CaseInsensitive)) {
             auto *basic=new QListWidgetItem("Pincel básico",list);
             basic->setData(Qt::UserRole,QString());basic->setData(Qt::UserRole+2,basic->text());
             if(selected.isEmpty())list->setCurrentItem(basic);
@@ -578,6 +762,7 @@ void EditorWindow::choosePreset(){
         for(const auto &preset:entries){
             if(!preset.name.contains(query,Qt::CaseInsensitive) ||
                (ui->tool==Tool::Eraser&&!preset.eraserCompatible) ||
+               ((ui->tool==Tool::Smudge||ui->tool==Tool::Blur)&&preset.engine!="colorsmudge") ||
                (!engine->currentData().toString().isEmpty()&&engine->currentData().toString()!=preset.engine))continue;
             auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(preset.thumbnail)),(preset.favorite?"★ ":"")+preset.name,list);
             item->setData(Qt::UserRole,preset.id);item->setData(Qt::UserRole+1,preset.favorite);
@@ -751,6 +936,7 @@ void EditorWindow::applyBrushProfile(){
     ui->canvas->update();
 }
 void EditorWindow::replaceDocument(std::unique_ptr<rebuild::Document> document,const QString &path,bool dirty){
+    closeTextEditor();
     ui->canvas->setDocument(nullptr);ui->document=std::move(document);ui->path=path;ui->dirty=dirty;
     // Retain the two tool profiles across document changes. The catalog is
     // per document; rediscover known ids before allowing native painting.
@@ -759,7 +945,7 @@ void EditorWindow::replaceDocument(std::unique_ptr<rebuild::Document> document,c
         catch(...) {ui->presetsLoaded=false;}
     }
     const auto catalog=ui->document->brushPresets();
-    for(auto *profile:{&ui->pen,&ui->eraser}) {
+    for(auto *profile:{&ui->pen,&ui->eraser,&ui->smudge,&ui->blur}) {
         if(profile->id.isEmpty())continue;
         bool found=false;for(const auto &preset:catalog)if(preset.id==profile->id){found=true;profile->name=preset.name;break;}
         if(!found){profile->id.clear();profile->name="Pincel básico";}

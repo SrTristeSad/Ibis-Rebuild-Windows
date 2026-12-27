@@ -17,7 +17,8 @@ private:
     void refresh();
     void changed();
     void setColor(QColor color);
-    void editTextAt(QPointF position,bool forceNew=false);
+    void editTextAt(QPointF position,bool forceNew=false,bool canvasHit=false);
+    void closeTextEditor();
     void choosePreset();
     void applyBrushProfile();
     void replaceDocument(std::unique_ptr<rebuild::Document> document,const QString &path,bool dirty=false);

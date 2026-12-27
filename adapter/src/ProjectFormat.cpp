@@ -119,7 +119,12 @@ QByteArray encodeManifest(const Manifest &m) {
         QJsonObject o{{"name",r.layer.name},{"visible",r.layer.visible},{"opacity",r.opacityByte},
                       {"blend",r.layer.blend},{"alphaLocked",r.layer.alphaLocked},
                       {"alphaInherited",r.layer.alphaInherited},{"rect",rect(r.rect)}};
-        if (r.text) o["text"]=encodeText(*r.text);
+        if (r.layer.text && r.vectorTexts.size()==1) o["text"]=encodeText(r.vectorTexts.first());
+        else if (r.layer.text) {
+            QJsonArray objects;
+            for (const auto &t:r.vectorTexts) objects.append(encodeText(t));
+            o["vectorTexts"]=objects;
+        }
         layers.append(o);
     }
     for (const auto &p:m.guide.handles) handles.append(point(p));
@@ -155,11 +160,23 @@ bool decodeManifest(const QByteArray &data,Manifest &m) {
             || !boolean(l["alphaInherited"],r.layer.alphaInherited)
             || !readRect(l["rect"],m.size,r.rect)) return false;
         r.layer.opacity=qRound(r.opacityByte*100.0/255);
-        r.layer.text=l.contains("text");
+        r.layer.text=l.contains("text") || l.contains("vectorTexts");
         if (r.layer.text) {
-            TextSettings t;
-            if (r.layer.alphaLocked || !decodeText(l["text"],t)) return false;
-            r.text=t;
+            if (r.layer.alphaLocked || (l.contains("text") && l.contains("vectorTexts"))) return false;
+            if (l.contains("vectorTexts")) {
+                if (!l["vectorTexts"].isArray()) return false;
+                const auto objects=l["vectorTexts"].toArray();
+                if (objects.size()>MaxVectorTexts) return false;
+                for (const auto &object:objects) {
+                    TextSettings t;
+                    if (!decodeText(object,t)) return false;
+                    r.vectorTexts.append(t);
+                }
+            } else {
+                TextSettings t;
+                if (!decodeText(l["text"],t)) return false;
+                r.vectorTexts.append(t);
+            }
         }
         total+=byteCount(r.rect,4);
         if (total>MaxDecodedBytes) return false;
@@ -195,10 +212,14 @@ bool writeManifest(QIODevice &file,const Manifest &m,QString *error) {
     Manifest validated;
     if (data.size()>MaxManifest || !decodeManifest(data,validated))
         return fail(error,"Project exceeds format limits or contains invalid metadata.");
+    // Version 3 introduces collections; old readers must reject rather than
+    // silently flatten the editable objects.
     quint32 version=LegacyVersion;
-    for (const auto &layer:m.layers)
-        if(layer.text && (layer.text->shearX!=0 || layer.text->mirrorX || layer.text->mirrorY))
-            version=AffineTextVersion;
+    for (const auto &layer:m.layers) {
+        if (layer.layer.text && layer.vectorTexts.size()!=1) {version=3;break;}
+        for (const auto &t:layer.vectorTexts)
+            if (t.shearX!=0 || t.mirrorX || t.mirrorY) version=AffineTextVersion;
+    }
     if (!writeExact(file,Magic) || !writeU32(file,version) || !writeChunk(file,data))
         return fail(error,"Could not write project header.");
     return true;
@@ -207,14 +228,19 @@ bool readManifest(QIODevice &file,Manifest &m,QString *error) {
     quint32 version=0; QByteArray data;
     if (file.read(Magic.size())!=Magic || !readU32(file,version))
         return fail(error,"Invalid Rebuild project header.");
-    if (version!=LegacyVersion && version!=AffineTextVersion)
+    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3)
         return fail(error,"Unsupported Rebuild project version.");
     if (!readChunk(file,MaxManifest,data) || !decodeManifest(data,m))
         return fail(error,"Damaged or invalid project manifest.");
+    if (version<3)
+        for (const auto &layer:m.layers)
+            if(layer.layer.text && layer.vectorTexts.size()!=1)
+                return fail(error,"Multiple text objects require project version 3.");
     if (version==LegacyVersion)
         for (const auto &layer:m.layers)
-            if(layer.text && (layer.text->shearX!=0 || layer.text->mirrorX || layer.text->mirrorY))
-                return fail(error,"Affine text requires project version 2.");
+            for (const auto &t:layer.vectorTexts)
+                if(t.shearX!=0 || t.mirrorX || t.mirrorY)
+                    return fail(error,"Affine text requires project version 2.");
     return true;
 }
 bool writePixels(QIODevice &file,const QByteArray &raw,QString *error) {

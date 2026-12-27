@@ -19,7 +19,7 @@ launch Krita or customize its menus, toolbars or dockers.
 The first independent interface now connects the validated adapter to the
 drawing workspace: contextual tools, canvas navigation, tablet pressure for
 native presets, color history, layer thumbnails and properties, editable
-text, selection transforms, guides, live filter previews, undo/redo and
+multi-object editable vector text, selection transforms, guides, live filter previews, undo/redo and
 project/image workflows. See [interface scope and limitations](docs/INTERFACE.md).
 The original engine retains all its capabilities.
 
@@ -45,3 +45,21 @@ the entire ZIP before launching `RebuildStudio/bin/rebuild-studio.exe`.
 The unsigned development installer may be flagged by Windows SmartScreen;
 verify the artifact comes from this repository. MSYS2 is not needed on
 the end-user PC. The optional full source build remains separate.
+
+### Vector text workflow
+
+Create a **Vetorial** layer (or select Text and click a paint layer to create
+one automatically). Click an empty point of the vector layer to add another
+object, or click an existing text to edit it. The layer's object selector
+also permits selection/deletion. Apply/Cancel commit or discard the draft;
+the native preview does not modify the document. Select Move to translate,
+resize or rotate the selected object, independent of the others. Project
+version 3 stores multiple or empty vector layers; old single-text projects
+remain readable. The adapter owns native Krita SVG text shapes and
+composites their raster cache through the independent paint stack. It does
+not load Krita's UI or claim generic SVG shape editing yet.
+
+The tool rail also exposes lasso and magic wand directly, native blender
+basic/blur presets, and line, rectangle and ellipse painting (outline/fill).
+These are functional workflow improvements, not complete feature parity
+with other drawing applications.

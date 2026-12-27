@@ -5,7 +5,6 @@
 #include <functional>
 class QWidget;
 namespace editor {
-std::optional<rebuild::TextSettings> editText(QWidget *parent,const QStringList &fonts,rebuild::TextSettings settings);
 std::optional<rebuild::FilterRequest> chooseFilter(QWidget *parent,rebuild::Document &doc,
                                         const std::function<void(const QImage&)> &preview);
 std::optional<rebuild::GuideSettings> editGuide(QWidget *parent,QSize size,rebuild::GuideSettings guide);

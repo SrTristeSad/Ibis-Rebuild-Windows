@@ -27,57 +27,8 @@ QDialogButtonBox *buttons(QDialog &dialog) {
     QObject::connect(box,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     return box;
 }
-QPushButton *colorButton(QWidget *parent,QColor &color) {
-    auto *button=new QPushButton(color.name(),parent);
-    auto update=[button,&color]{button->setText(color.name());button->setStyleSheet("border-bottom: 4px solid "+color.name());};
-    update();
-    QObject::connect(button,&QPushButton::clicked,parent,[parent,&color,update]{
-        const auto picked=QColorDialog::getColor(color,parent,QStringLiteral("Cor"),QColorDialog::ShowAlphaChannel);
-        if(picked.isValid()){color=picked;update();}
-    });
-    return button;
-}
 }
 namespace editor {
-std::optional<rebuild::TextSettings> editText(QWidget *parent,const QStringList &fonts,rebuild::TextSettings s) {
-    QDialog dialog(parent); dialog.setWindowTitle("Texto editável"); dialog.resize(460,640);
-    auto *outer=new QVBoxLayout(&dialog);
-    auto *content=new QTextEdit; content->setPlainText(s.content); content->setMinimumHeight(100); outer->addWidget(content,1);
-    auto *formPage=new QWidget;auto *form=new QFormLayout(formPage);
-    auto *scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(formPage);outer->addWidget(scroll,3);
-    auto *font=new QComboBox; font->setEditable(true); font->addItems(fonts); font->setCurrentText(s.fontFamily); form->addRow("Fonte",font);
-    auto *size=number(1,512,s.fontSize); form->addRow("Tamanho (px)",size);
-    auto *weight=new QComboBox;
-    weight->addItem("Normal",400);weight->addItem("Negrito",700);weight->setCurrentIndex(s.fontWeight>=600?1:0);form->addRow("Peso",weight);
-    auto *italic=new QCheckBox;italic->setChecked(s.italic);form->addRow("Itálico",italic);
-    form->addRow("Cor",colorButton(&dialog,s.color)); form->addRow("Contorno",colorButton(&dialog,s.outlineColor));
-    auto *outline=number(0,64,s.outlineWidth);form->addRow("Espessura do contorno",outline);
-    auto *align=new QComboBox;align->addItems({"Esquerda","Centro","Direita"});align->setCurrentIndex(int(s.alignment));form->addRow("Alinhamento",align);
-    auto *letter=number(-20,100,s.letterSpacing);form->addRow("Espaçamento",letter);
-    auto *line=number(0.5,4,s.lineSpacing,2);form->addRow("Entrelinhas",line);
-    auto *x=number(-65536,65536,s.position.x(),4),*y=number(-65536,65536,s.position.y(),4);
-    form->addRow("Posição X",x);form->addRow("Posição Y",y);
-    auto *rotation=number(-36000,36000,s.rotation,4);form->addRow("Rotação (°)",rotation);
-    auto *sx=number(0.05,8,s.scaleX,4),*sy=number(0.05,8,s.scaleY,4);form->addRow("Escala X",sx);form->addRow("Escala Y",sy);
-    auto *shear=number(-16,16,s.shearX,4);form->addRow("Inclinação horizontal",shear);
-    auto *mirX=new QCheckBox("Horizontal"),*mirY=new QCheckBox("Vertical");
-    mirX->setChecked(s.mirrorX);mirY->setChecked(s.mirrorY);
-    auto *mirrors=new QWidget;auto *mirrorLayout=new QHBoxLayout(mirrors);mirrorLayout->setContentsMargins(0,0,0,0);
-    mirrorLayout->addWidget(mirX);mirrorLayout->addWidget(mirY);form->addRow("Espelhamento",mirrors);
-    const qreal initialX=x->value(),initialY=y->value(),initialRotation=rotation->value(),
-        initialSX=sx->value(),initialSY=sy->value(),initialShear=shear->value();
-    outer->addWidget(buttons(dialog));
-    if(dialog.exec()!=QDialog::Accepted)return {};
-    s.content=content->toPlainText();s.fontFamily=font->currentText();s.fontSize=size->value();
-    s.fontWeight=weight->currentData().toInt();s.italic=italic->isChecked();
-    s.outlineWidth=outline->value();s.alignment=static_cast<rebuild::TextAlignment>(align->currentIndex());
-    s.letterSpacing=letter->value();s.lineSpacing=line->value();
-    if(x->value()!=initialX)s.position.setX(x->value());if(y->value()!=initialY)s.position.setY(y->value());
-    if(rotation->value()!=initialRotation)s.rotation=rotation->value();
-    if(sx->value()!=initialSX)s.scaleX=sx->value();if(sy->value()!=initialSY)s.scaleY=sy->value();
-    if(shear->value()!=initialShear)s.shearX=shear->value();
-    s.mirrorX=mirX->isChecked();s.mirrorY=mirY->isChecked();return s;
-}
 std::optional<rebuild::FilterRequest> chooseFilter(QWidget *parent,rebuild::Document &doc,const std::function<void(const QImage&)> &preview) {
     const auto filters=doc.filters();if(filters.isEmpty())return {};
     QDialog dialog(parent);dialog.setWindowTitle("Filtros e efeitos");dialog.resize(350,300);

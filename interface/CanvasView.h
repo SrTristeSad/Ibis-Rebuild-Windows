@@ -13,13 +13,16 @@ class QPainter;
 
 class CanvasView final : public QWidget {
 public:
-    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan };
+    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur };
+    static bool usesBrush(Tool tool) {return tool==Tool::Brush||tool==Tool::Eraser||tool==Tool::Smudge||tool==Tool::Blur;}
     enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor, Polygon };
     void setSelectionShape(SelectionShape shape);
     enum class MoveMode { Free, Perspective, Mesh };
     void setMoveMode(MoveMode mode);
     void applyDeformation();
     bool keepProportions=true;
+    rebuild::DrawingShape drawingShape=rebuild::DrawingShape::Line;
+    bool filledShape=false;
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
     bool hasStrokePreview() const { return !strokeTiles.isEmpty(); }
     explicit CanvasView(QWidget *parent=nullptr);
@@ -49,6 +52,7 @@ public:
     std::function<void()> changed;
     std::function<void(QColor)> picked;
     std::function<void(QPointF)> textRequested;
+    std::function<void()> textSelectionChanged;
     std::function<void(QString)> rejected;
     std::function<void()> zoomChanged;
 protected:

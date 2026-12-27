@@ -59,8 +59,16 @@ histórico à direita.
   pincel facilitam o uso. O estado definitivo só é alterado ao soltar o
   ponteiro.
 - Lista de camadas com miniaturas, visibilidade, ordem, nome, opacidade,
-  mesclagem, recorte e bloqueio alfa; texto identificado por T e editável
-  com duplo clique ou botão dedicado.
+  mesclagem, recorte e bloqueio alfa. Camadas vetoriais identificadas por V
+  e contagem de objetos. O seletor da camada permite editar e excluir
+  textos individualmente. A ferramenta Texto cria uma camada vetorial
+  automaticamente quando a camada atual é raster; na vetorial, clicar
+  no vazio insere outro texto e clicar no existente abre seu editor.
+  A edição não-modal na tela tem prévia do motor nativo e Aplicar/Cancelar.
+- Laço e varinha mágica acessíveis diretamente. Misturar e Desfocar
+  ativam presets Blender Basic e Blender Blur do motor colorsmudge.
+  Formas desenha linhas, retângulos e elipses com espessura/opacidade,
+  contorno ou preenchimento nativos nas camadas raster.
 - Texto com fonte, cor, contorno, alinhamento, peso, espaçamento, escala e
   rotação. Mover abre alças de escala nos oito pontos, mantendo a proporção
   nos cantos por padrão e permitindo esticar cada eixo nos lados ou nos
@@ -107,7 +115,8 @@ mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalado
 A CI compila `rebuild-studio`, executa a suíte do adaptador e um teste de
 interação gráfica offscreen (`rebuild-ui-smoke`). O teste abre a janela,
 faz um traço por eventos de ponteiro, desfaz/refaz, cria e recorta camadas,
-seleciona/inverte e cria texto por meio do diálogo. Também movimenta,
+seleciona/inverte, cria dois textos na mesma camada vetorial e edita um
+deles independentemente por meio do editor na tela. Também movimenta,
 redimensiona e gira texto, transforma a seleção raster com prévia,
 testa elipse, laço, polígono, varinha mágica, cores similares, combinação de máscaras,
 espelhamento, escalas independentes, prévia de texto, suavização, perspectiva e malha com múltiplos pontos, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui

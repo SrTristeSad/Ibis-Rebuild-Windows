@@ -84,23 +84,28 @@ int main(int argc,char **argv){
     brush->click();CHECK(brush->isChecked()&&size->isVisible()&&!invert->isVisible());
     size->setValue(24);CHECK(canvas->brush.size==24);
     text->click();
-    // Enter the text through the actual modal editor, not the adapter directly.
-    bool dialogEdited=false;
-    QTimer::singleShot(0,&window,[&]{
-        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!dialog)return;
-        auto *input=dialog->findChild<QTextEdit*>();auto *buttons=dialog->findChild<QDialogButtonBox*>();
-        if(input&&buttons){input->setPlainText("Texto de teste");dialogEdited=true;buttons->button(QDialogButtonBox::Ok)->click();}
-        else dialog->reject();
-    });
-    // A modal watchdog must not survive its own dialog: otherwise a later
-    // slow resource load can deliver the stale timeout to an unrelated editor.
+    // Actual UI: two text objects, entered in the canvas editor, in one
+    // vector layer. Select the first by clicking its glyph bounds and edit it.
+    auto *addVector=window.findChild<QPushButton*>("addVectorLayer");CHECK(addVector);
+    addVector->click();CHECK(layers->count()==3 && layers->item(0)->text().startsWith("V"));
+    auto enterText=[&](QPointF point,const QString &value){
+        stroke(canvas,point,point);
+        auto *input=window.findChild<QTextEdit*>("canvasTextInput");
+        auto *apply=window.findChild<QPushButton*>("applyTextObject");
+        if(!input||!apply||!input->isVisible())return false;
+        input->setPlainText(value);apply->click();QApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QApplication::processEvents();return true;
+    };
+    CHECK(enterText({320,180},"Texto de teste"));
+    const QRectF firstBounds=canvas->transformBounds();CHECK(!firstBounds.isEmpty());
+    CHECK(enterText({580,275},"Outro texto"));
+    auto *objects=window.findChild<QComboBox*>("textObjects");
+    CHECK(objects&&objects->count()==2&&layers->count()==3&&objects->currentIndex()==1);
+    CHECK(enterText(firstBounds.center(),"Texto editado"));
+    CHECK(objects->count()==2 && objects->currentIndex()==0);
+    CHECK(objects->itemText(0).contains("Texto editado")&&objects->itemText(1).contains("Outro texto"));
+    CHECK(window.findChild<QPushButton*>("editText")->isVisible());
     QTimer dialogWatchdog;dialogWatchdog.setSingleShot(true);
     QObject::connect(&dialogWatchdog,&QTimer::timeout,&window,[&]{if(auto *d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();});
-    dialogWatchdog.start(2500);
-    stroke(canvas,{320,180},{320,180});dialogWatchdog.stop();
-    CHECK(dialogEdited&&layers->count()==3&&layers->item(0)->text().startsWith("T"));
-    CHECK(window.findChild<QPushButton*>("editText")->isVisible());
     auto *move=window.findChild<QPushButton*>("toolMove");
     auto *focus=window.findChild<QPushButton*>("focusMode");
     CHECK(move&&focus);
@@ -140,7 +145,7 @@ int main(int argc,char **argv){
     CHECK(history->currentRow()==beforeMove+4 && !canvas->hasTransformPreview());
     flipH->click();CHECK(history->currentRow()==beforeMove+5);
     flipV->click();CHECK(history->currentRow()==beforeMove+6);
-    CHECK(layers->item(0)->text().startsWith("T"));
+    CHECK(layers->item(0)->text().startsWith("V"));
     undo->click();undo->click();undo->click();
     CHECK(history->currentRow()==beforeMove+3);
     const QString screenshot=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
@@ -467,5 +472,18 @@ int main(int argc,char **argv){
     CHECK(history->currentRow()==beforeOrigin&&!canvas->hasStrokePreview());
     eraser->click();CHECK(!origin->isVisible()&&!cloneMerged->isVisible());
     brush->click();CHECK(origin->isVisible()&&cloneMerged->isVisible()&&cloneMerged->isChecked());
+    // Native effect brush shortcuts are distinct from the regular brush.
+    auto *smudge=window.findChild<QPushButton*>("toolSmudge");
+    auto *blur=window.findChild<QPushButton*>("toolBlur");
+    CHECK(smudge&&blur);
+    smudge->click();const QString smudgePreset=canvas->preset;CHECK(!smudgePreset.isEmpty());
+    blur->click();CHECK(!canvas->preset.isEmpty()&&canvas->preset!=smudgePreset);
+    // Direct shortcuts go to the corresponding selection mode.
+    auto *lasso=window.findChild<QPushButton*>("toolLasso"),*wand=window.findChild<QPushButton*>("toolMagicWand");
+    CHECK(lasso&&wand);lasso->click();CHECK(shape->currentIndex()==int(CanvasView::SelectionShape::Lasso));
+    wand->click();CHECK(shape->currentIndex()==int(CanvasView::SelectionShape::MagicWand));
+    auto *geometry=window.findChild<QPushButton*>("toolShape");
+    auto *geometryType=window.findChild<QComboBox*>("drawingShape");
+    CHECK(geometry&&geometryType);geometry->click();CHECK(geometryType->isVisible());
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }

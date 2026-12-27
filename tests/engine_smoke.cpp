@@ -691,6 +691,60 @@ static int test_text() {
     return EXIT_SUCCESS;
 }
 
+static int test_vector_objects() {
+    rebuild::Document doc(320,200);
+    CHECK(doc.addVectorLayer("Vector") && doc.isTextLayer(1));
+    CHECK(doc.textObjectCount(1)==0 && doc.selectedTextObject(1)==-1);
+    rebuild::TextSettings one,two;
+    one.content="First";one.position={20,50};one.fontSize=28;one.color=Qt::red;
+    two.content="Second";two.position={180,125};two.fontSize=28;two.color=Qt::blue;
+    CHECK(doc.addTextObject(1,one));
+    const auto firstBounds=doc.textBounds(1);
+    const auto firstPixels=doc.projection().copy(firstBounds.toAlignedRect());
+    const auto secondPreview=doc.previewTextObject(1,-1,two);
+    CHECK(!secondPreview.isNull()&&doc.textObjectCount(1)==1);
+    CHECK(doc.addTextObject(1,two)&&doc.projection()==secondPreview);
+    CHECK(doc.layers().size()==2 && doc.textObjectCount(1)==2);
+    CHECK(doc.selectedTextObject(1)==1 && doc.textObjectAt(1,firstBounds.center())==0);
+    CHECK(doc.projection().copy(firstBounds.toAlignedRect())==firstPixels);
+    CHECK(doc.selectTextObject(1,0));
+    one.content="Edited";CHECK(doc.setTextLayer(1,one));
+    CHECK(doc.textObject(1,1)->content==two.content);
+    CHECK(doc.selectTextObject(1,1));
+    const auto before=doc.projection();
+    const auto preview=doc.previewTextTransform(1,{12,15},1,1,0);
+    CHECK(!preview.isNull()&&preview!=before&&doc.projection()==before);
+    CHECK(doc.transformTextLayer(1,{12,15}) && doc.projection()==preview);
+    CHECK(doc.textObject(1,0)->content==one.content);
+    CHECK(doc.undo() && doc.projection()==before);
+    CHECK(doc.redo() && doc.projection()==preview);
+    QTemporaryDir dir;CHECK(dir.isValid());
+    const auto path=dir.filePath("vector.rebuild");
+    CHECK(doc.saveProject(path));
+    auto loaded=rebuild::Document::openProject(path);
+    CHECK(loaded&&loaded->textObjectCount(1)==2&&loaded->layers().size()==2);
+    CHECK(loaded->projection()==preview);
+    CHECK(loaded->textObject(1,0)->content==one.content&&loaded->textObject(1,1)->content==two.content);
+    CHECK(loaded->removeTextObject(1,0)&&loaded->textObjectCount(1)==1);
+    CHECK(loaded->removeTextObject(1,0)&&loaded->isTextLayer(1)&&loaded->textObjectCount(1)==0);
+    CHECK(loaded->saveProject(path));auto empty=rebuild::Document::openProject(path);
+    CHECK(empty&&empty->isTextLayer(1)&&empty->textObjectCount(1)==0);
+    CHECK(loaded->undo()&&loaded->textObjectCount(1)==1);
+    CHECK(loaded->undo()&&loaded->textObjectCount(1)==2&&loaded->projection()==preview);
+    CHECK(!loaded->drawShape(rebuild::DrawingShape::Rectangle,{10,10},{60,60},rebuild::Brush{},true));
+    CHECK(loaded->selectLayer(0));
+    rebuild::Brush brush;brush.color=Qt::green;brush.size=4;
+    auto blank=loaded->projection();
+    CHECK(loaded->drawShape(rebuild::DrawingShape::Rectangle,{10,140},{65,180},brush,true));
+    CHECK(loaded->sampleColor({30,160},false).green()>100 && loaded->projection()!=blank);
+    CHECK(loaded->undo()&&loaded->projection()==blank);
+    CHECK(loaded->drawShape(rebuild::DrawingShape::Ellipse,{10,140},{65,180},brush,false));
+    CHECK(loaded->sampleColor({30,160},false).alpha()==0);
+    CHECK(loaded->drawShape(rebuild::DrawingShape::Line,{80,145},{140,180},brush));
+    CHECK(loaded->sampleColor({110,162},false).alpha()>0);
+    return EXIT_SUCCESS;
+}
+
 static int test_guides() {
     // Rulers, perspective and native symmetry are document-local.
     rebuild::Document guides(64,64);
@@ -1336,6 +1390,7 @@ static const TestCase cases[] = {
     {"filters",test_filters},
     {"history",test_history},
     {"text",test_text},
+    {"vector_objects",test_vector_objects},
     {"guides",test_guides},
     {"project",test_project},
     {"formats",test_formats},
