@@ -2,6 +2,7 @@
 
 #include "KisStudioActionAdapter.h"
 #include "KisStudioCommandBinding.h"
+#include "KisStudioContextBar.h"
 
 #include <QDebug>
 #include <QDockWidget>
@@ -153,6 +154,7 @@ KisStudioActionAdapter::KisStudioActionAdapter(KisKActionCollection *collection,
     connect(view->nodeManager(), &KisNodeManager::sigNodeActivated, this, &KisStudioActionAdapter::observeActiveLayer);
     connect(view->nodeManager(), &KisNodeManager::sigUiNeedChangeSelectedNodes, this, &KisStudioActionAdapter::refresh);
     observeDocument();
+    new KisStudioContextBar(m_collection, view, this);
 }
 
 bool KisStudioActionAdapter::allows(Context context) const

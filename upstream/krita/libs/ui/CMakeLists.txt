@@ -434,6 +434,7 @@ set(kritaui_LIB_SRCS
     kis_async_action_feedback.cpp
     KisMainWindow.cpp
     KisStudioActionAdapter.cpp
+    KisStudioContextBar.cpp
     KisOpenPane.cpp
     KisPart.cpp
     KisTemplate.cpp

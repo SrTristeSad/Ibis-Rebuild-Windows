@@ -206,3 +206,36 @@ irmãs; os outros controles rápidos exigem uma camada ativa única e
 documento gravável. Grupos pass-through não têm mesclagem/recorte rápido.
 Os controles refletem estado real em mudanças do modelo, undo/redo e
 troca de documento. As ações e o combo avançado nativos continuam acessíveis.
+
+### Interface contextual
+
+KisStudioContextModel classifica os IDs reais de KoToolManager: Brush,
+ShapePaint, Color, Selection, Transform, Move, Text, Vector, Guides e
+Other. None é reservado para ausência de documento ou tela que não pertence
+à janela ativa. O modelo não registra ferramentas nem altera o motor.
+KisStudioContextBar é criado depois de todos os comandos Studio e antes da
+criação do XMLGUI, mantendo uma lista de aliases exclusivos studio_ctx_*.
+Somente a visibilidade de cada apresentação contextual é alterada; o
+QAction original, os aliases Studio de outros menus, os dockers e os
+atalhos continuam intactos. O clique revalida o contexto e o estado do
+comando fonte. Unknown/plugin tools mantêm Tool Options e Layers.
+
+Tool Options usa sharedtooldocker quando configurado como docker e
+show_tool_options (popup nativo) na configuração alternativa. A opção
+Layers e Text Properties usa as ações de visibilidade dos dockers
+originais. A barra fixa Quick selection permanece configurável; o XML
+novo apenas altera seu padrão para oculto. O layout salvo pelo usuário
+pode substituir esses padrões.
+
+Os dois KisDoubleSliderSpinBox do contexto de pincel leem e escrevem o
+KisCanvasResourceProvider atual (tamanho em pixels, opacidade de 0 a 1);
+não gravam estados de pintura próprios. A troca de ferramenta, canvas,
+documento, nó e recurso agenda a atualização. Os sinais dos widgets são
+bloqueados ao refletir valores nativos. O destino é validado novamente ao
+editar (controller ativo, canvas, camada, tool ID, provider, preset e
+permissão de pintura). Uma mudança de destino desarma uma edição pendente
+até novo gesto de entrada, para evitar aplicar um arraste anterior a
+outra obra. A barra não substitui os parâmetros avançados e não força
+abertura/fechamento dos dockers. O teste Qt isolado cobre classificação,
+transição de visibilidade, estado e revalidação do alias; a integração com
+a tela real ainda depende da homologação gráfica.

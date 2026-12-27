@@ -76,7 +76,7 @@ assert "KisStudioActionAdapter.cpp" in (root / "libs/ui/CMakeLists.txt").read_te
 cmake = (root / "krita/CMakeLists.txt").read_text(encoding="utf-8")
 digest = hashlib.md5(re.sub(rb"[ \t\r\n]+", b"", patched)).hexdigest()
 assert f'set(krita5_xmlgui_hash_expected "{digest}")' in cmake
-assert "set(KRITA5_XMLGUI_VERSION 551)" in cmake
+assert "set(KRITA5_XMLGUI_VERSION 552)" in cmake
 print("OK: 48 bindings, 13 drawing controls, native targets, layer text button and original menus preserved.")
 
 text_root = root / "plugins/dockers/textproperties"
@@ -425,3 +425,43 @@ assert "KisLayerPropertiesIcons::inheritAlpha, !isAlphaDisabled" in native_nodes
 assert "maskLayer->disableAlphaChannel(true)" in native_nodes
 assert "disableAlphaChannel(" not in docker
 print("OK: common and full native blend modes, native opacity commands, alpha lock and clipping, selected-layer and document guards (static checks).")
+
+# Contextual controls are an additional presentation layer: no native QAction
+# visibility is modified, and the previous selection toolbar is still usable.
+context_bar = new.find("k:ToolBar[@name='rebuildContextTools']", namespace)
+assert context_bar is not None
+assert selection_quick.attrib.get("hidden") == "true"
+context_src = (root / "libs/ui/KisStudioContextBar.cpp").read_text(encoding="utf-8")
+context_model = (root / "libs/ui/KisStudioContextModel.h").read_text(encoding="utf-8")
+context_commands = set(re.findall(r'add\("(studio_ctx_[^"]+)"', context_src))
+assert len(context_commands) == 21
+assert names(context_bar) == context_commands | {"studio_ctx_brush_controls"}
+assert not (names(context_bar) & (registered | names(studio) | names(quick) | names(selection_quick)))
+assert "KisStudioContextBar.cpp" in (root / "libs/ui/CMakeLists.txt").read_text()
+assert "new KisStudioContextBar(m_collection, view, this)" in adapter
+for native_id in re.findall(r'action\("([^"]+)"\)', context_src):
+    assert native_id in registered or native_id in bindings or native_id in {
+        "studio_brush_panel", "studio_color_panel", "studio_selection_options"
+    }, f"unknown context target: {native_id}"
+assert 'docker("sharedtooldocker")' in context_src and 'action("show_tool_options")' in context_src
+assert 'docker("KisLayerBox")' in context_src and 'docker("TextProperties")' in context_src
+assert "canvas->canvasController() == manager->activeCanvasController()" in context_src
+assert "&KoToolManager::changedTool" in context_src and "&KoToolManager::changedCanvas" in context_src
+assert "&KisViewManager::viewChanged" in context_src
+assert "item.binding->action()->setVisible(Model::shows(item.contexts, context))" in context_src
+assert "return Model::shows(contexts, currentContext());" in context_src
+assert "source->setVisible(" not in context_src and "dock->hide(" not in context_src
+assert "provider->resourceManager() == canvas->resourceManager()" in context_src
+assert "document->isReadWrite() && node && node->isEditable(true)" in context_src
+assert "node->hasEditablePaintDevice()" in context_src
+assert "m_view->activeNode() == m_sliderNode" in context_src
+assert "m_view->canvasBase() == m_sliderCanvas.data()" in context_src
+assert "if (!sliderTargetCurrent() || !canEditBrush()" in context_src
+assert "provider->setSize(value)" in context_src and "provider->setOpacity(value / 100.0)" in context_src
+assert "m_ignoreSizeInput = true" in context_src and "m_ignoreOpacityInput = true" in context_src
+assert "QEvent::MouseButtonPress" in context_src and "QEvent::KeyPress" in context_src
+assert "QSignalBlocker sizeBlock" in context_src and "QSignalBlocker opacityBlock" in context_src
+assert "m_brushAction->setVisible(context == ToolContext::Brush)" in context_src
+assert "if (!ownsCanvas) return ToolContext::None" in context_model
+assert "return ToolContext::Other" in context_model
+print("OK: 22 contextual controls, native tool options, tool/canvas isolation, native brush parameters and original visibility preserved (static checks).")

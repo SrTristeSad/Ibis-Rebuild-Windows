@@ -127,11 +127,11 @@ endif()
 # you specify should always be one higher than any version number you see here,
 # no matter what you're doing. Do not re-use versions.
 # The new Studio menu and Quick drawing toolbar apply to all platforms.
-set(KRITA5_XMLGUI_VERSION 551)
+set(KRITA5_XMLGUI_VERSION 552)
 
 # After updating the version number properly, put the new hash that the CMake
 # error lists as the "actual hash" here.
-set(krita5_xmlgui_hash_expected "2846875a7c854c21e455c62848cef28e")
+set(krita5_xmlgui_hash_expected "df87f9c4cd3014c4f4ff4ecf234adb7e")
 
 # You can stop reading now, the stuff that follows doesn't need to be modified.
 # ==============================================================================

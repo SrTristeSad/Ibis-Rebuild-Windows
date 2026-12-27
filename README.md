@@ -135,3 +135,16 @@ Alpha lock, Clip (herança alfa) e Clip group (grupo de recorte nativo).
 Todos os comandos usam o histórico nativo e conservam o formato .kra.
 O recorte herda a composição das camadas abaixo dentro do grupo; não
 é uma máscara exclusiva da camada imediatamente anterior.
+
+### Interface contextual
+
+A barra **Context controls** apresenta apenas os comandos da ferramenta
+ativa. Pincel recebe tamanho e opacidade reais, pincéis, cores, borracha
+e estabilizador; seleção recebe selecionar/inverter/limpar/transformar;
+texto recebe edição, transformação e acesso às propriedades; transformação,
+movimento, cor e assistentes têm suas próprias opções. Ferramentas nativas
+ou plugins não classificados conservam Tool Options e Layers.
+A antiga barra fixa Quick selection continua disponível no menu de barras
+de ferramentas (oculta por padrão nas novas configurações). Nenhum menu,
+docker ou ação nativa foi removido. A barra original do Krita continua
+disponível, assim como os atalhos e as configurações de interface existentes.

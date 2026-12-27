@@ -252,3 +252,30 @@ paleta, motor de preenchimento ou algoritmo de conta-gotas.
   camadas bloqueadas e documento somente leitura. Salvar/reabrir .kra e
   verificar modos, opacidade, recorte e bloqueio. Homologação gráfica no
   Windows continua necessária; os contratos estáticos verificam integração.
+
+## Interface contextual
+
+- Abrir duas obras e alternar pincel, borracha, formas, preenchimento,
+  gradiente, conta-gotas, seleções, movimento, transformação, texto,
+  seleção vetorial, ferramenta de assistentes e uma ferramenta de plugin.
+  Conferir os controles visíveis e os menus nativos ainda disponíveis.
+- No pincel, alterar tamanho e opacidade pela faixa, pelo painel de
+  presets e pela barra original; os valores devem acompanhar o mesmo
+  provider. Testar E e as preferências de tamanho/opacidade da borracha.
+  Trocar aba, janela, ferramenta ou camada durante um arraste e confirmar
+  que um valor antigo não chega à nova obra. Testar camada bloqueada,
+  máscara não editável, documento somente leitura, teclado e mesa.
+- Em seleção, testar os comandos rápidos e a guarda de Transform Selection.
+  Em Move, alternar para Transform; no Transform, experimentar Free e
+  Perspective e abrir os modos avançados em Tool Options.
+- Em texto/vetor, abrir Text Properties, editar texto existente e
+  transformar. Testar seleção de formas sem texto e camada bloqueada.
+- Testar Tool Options na configuração docker e popup. Abrir/fechar ou
+  reorganizar os dockers pela interface nativa; a faixa não deve fechar
+  painéis por conta própria. Reabrir Quick selection pelo menu de barras
+  de ferramentas, mudar workspace e testar restauração do layout.
+- Fechar a última obra e confirmar que os comandos contextuais somem;
+  abrir outra e conferir atualização. Repetir em duas janelas, temas,
+  DPI elevado, tela estreita e com atalhos nativos.
+- Rodar os testes estáticos e test_studio_context na CI Qt. A compilação
+  integral e o teste visual no Windows ainda são necessários.

@@ -550,7 +550,7 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
     <Action name="studio_layer_new"/>
     <Action name="studio_filters"/>
   </ToolBar>
-  <ToolBar name="rebuildQuickSelection" fullWidth="false" position="top">
+  <ToolBar name="rebuildQuickSelection" fullWidth="false" position="top" hidden="true">
     <Text>Quick selection</Text>
     <Action name="studio_select_rectangle"/>
     <Action name="studio_select_ellipse"/>
@@ -564,6 +564,31 @@ xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0  http://www.kde.org
     <Separator/>
     <Action name="studio_selection_options"/>
     <Action name="studio_selection_bar"/>
+  </ToolBar>
+  <ToolBar name="rebuildContextTools" fullWidth="false" position="top" iconText="IconTextRight">
+    <Text>Context controls</Text>
+    <Action name="studio_ctx_brush_controls"/>
+    <Action name="studio_ctx_presets"/>
+    <Action name="studio_ctx_color"/>
+    <Action name="studio_ctx_eraser"/>
+    <Action name="studio_ctx_stabilizer"/>
+    <Action name="studio_ctx_sampler"/>
+    <Action name="studio_ctx_selection_all"/>
+    <Action name="studio_ctx_selection_invert"/>
+    <Action name="studio_ctx_selection_clear"/>
+    <Action name="studio_ctx_selection_transform"/>
+    <Action name="studio_ctx_transform_enter"/>
+    <Action name="studio_ctx_transform_free"/>
+    <Action name="studio_ctx_transform_perspective"/>
+    <Action name="studio_ctx_text_properties"/>
+    <Action name="studio_ctx_text_edit"/>
+    <Action name="studio_ctx_text_transform"/>
+    <Action name="studio_ctx_rulers"/>
+    <Action name="studio_ctx_guides"/>
+    <Action name="studio_ctx_assistants"/>
+    <Action name="studio_ctx_assistant_preview"/>
+    <Action name="studio_ctx_options"/>
+    <Action name="studio_ctx_layers"/>
   </ToolBar>
   <ToolBar name="customToolBar1" fullWidth="false" position="top">
     <Text>Custom toolbar 1</Text>
