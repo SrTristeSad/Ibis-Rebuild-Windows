@@ -10,7 +10,7 @@ bash "$root/scripts/check-msys2-recipe.sh"
 work="$root/.msys-validation"
 mkdir -p "$work" "$root/artifacts"
 rm -rf "$work/source" "$work/build"
-mkdir -p "$work/source"
+bash "$root/scripts/prepare-windows-source.sh" "$work/source"
 cd "$work"
 MINGW_PACKAGE_PREFIX=mingw-w64-clang-x86_64
 source "$root/scripts/msys2-recipe/PKGBUILD"
@@ -42,10 +42,6 @@ fi
 installed="$(pacman -Q "$pkgname" | awk '{print $2}')"
 [[ "$installed" == "$expected" ]] || { echo "Engine version mismatch: $installed, expected $expected" >&2; exit 1; }
 printf 'Krita native package: %s %s\n' "$pkgname" "$installed" | tee "$root/artifacts/native-engine-version.txt"
-git -C "$root" archive HEAD:upstream/krita | tar -xf - -C source
-for item in "$root/scripts/msys2-recipe/"*.patch; do
-    (cd source; patch --batch -Np1 -i "$item")
-done
 MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" cmake -S source -B build -GNinja \
     -DCMAKE_INSTALL_PREFIX="$(cygpath -m "$MINGW_PREFIX")" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 \

@@ -24,6 +24,11 @@ smoke suite, and build pipeline. No authoring interface or vendored core changes
   keyring permission checks; the local installation now enforces
   Required TrustedOnly directly through pacman, without altering the system
   keyring or disabling signature checks.
+  The signed package installation then passed. Windows tar failed to create
+  an unrelated Linux AppImage test-fixture symlink. The disposable build
+  source now excludes precisely that symlink and the architecture job tests
+  extraction and patch application before dispatching the Windows job.
+  The original Git tree retains the symlink.
   Full source packaging remains opt-in and uses the same checked recipe.
 
 ## Validation scope and limitations
