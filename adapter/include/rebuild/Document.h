@@ -26,6 +26,19 @@ struct Brush {
     bool eraser = false;
 };
 
+struct StrokeSample {
+    QPointF position;
+    qreal pressure = 1;
+    qreal timeMs = 0;
+};
+struct NativeBrushPreset {
+    QString id;
+    QString name;
+    QString engine;
+    QImage thumbnail;
+    bool favorite;
+};
+
 struct FilterParameter {
     QString key;
     double minimum;
@@ -85,6 +98,15 @@ public:
     // Positive rotation is clockwise in canvas coordinates.
     bool transformSelection(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
                             qreal clockwiseDegrees = 0);
+    // Load installed brush resources into the independent application's
+    // native resource catalog; no UI or Krita window is required.
+    bool initializeBrushPresets();
+    QVector<NativeBrushPreset> brushPresets(bool favoritesOnly = false) const;
+    bool setBrushFavorite(const QString &id, bool favorite);
+    static QVector<StrokeSample> stabilizeStroke(const QVector<StrokeSample> &samples,
+                                                 int strength);
+    bool strokePreset(const QString &id, const QVector<StrokeSample> &samples,
+                      const Brush &brush, int stabilization = 0);
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
     // Synchronous native filter execution. Preview returns the merged image
     // without mutating the document. Null image/false means invalid request.

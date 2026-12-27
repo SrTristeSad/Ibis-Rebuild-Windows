@@ -2,12 +2,14 @@
 #include <rebuild/Document.h>
 #include <QApplication>
 #include <QTemporaryDir>
+#include <QStandardPaths>
 #include <QDebug>
 #include <cstdlib>
 #define CHECK(x) do { if (!(x)) { qCritical() << "Failed:" << #x; return EXIT_FAILURE; } } while (0)
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
     app.setApplicationName(QStringLiteral("RebuildStudioTest"));
+    QStandardPaths::setTestModeEnabled(true);
     rebuild::Document doc(64,64);
     CHECK(doc.layers().size()==1);
     CHECK(doc.projection().size()==QSize(64,64));
@@ -191,6 +193,49 @@ int main(int argc,char **argv) {
     CHECK(effects.applyFilter(invert));
     CHECK(effects.projection()==composited);
     CHECK(!effects.previewFilter({"gaussian blur",100,{{"horizRadius",3},{"vertRadius",3}}}).isNull());
+    // Native preset discovery, pressure and persistent favorites.
+    rebuild::Document nativeLight(64,64), nativeHeavy(64,64);
+    CHECK(nativeLight.initializeBrushPresets());
+    const auto brushes = nativeLight.brushPresets();
+    CHECK(!brushes.isEmpty());
+    QString nativeId;
+    for (const auto &entry : brushes) {
+        CHECK(!entry.id.isEmpty() && entry.engine=="paintbrush");
+        if (entry.name.contains("Basic-5 Size",Qt::CaseInsensitive)) nativeId=entry.id;
+    }
+    CHECK(!nativeId.isEmpty());
+    CHECK(nativeLight.setBrushFavorite(nativeId,true));
+    CHECK(nativeHeavy.initializeBrushPresets());
+    bool favoriteFound=false;
+    for (const auto &entry : nativeHeavy.brushPresets(true))
+        if (entry.id==nativeId) favoriteFound=entry.favorite;
+    CHECK(favoriteFound);
+    CHECK(nativeHeavy.setBrushFavorite(nativeId,false));
+    for (const auto &entry : nativeLight.brushPresets(true)) CHECK(entry.id!=nativeId);
+    CHECK(!nativeLight.setBrushFavorite("missing",true));
+    const QVector<rebuild::StrokeSample> jitter{
+        {QPointF(8,32),0.2,0}, {QPointF(24,45),0.5,10},
+        {QPointF(40,19),0.8,20}, {QPointF(56,32),1.0,30}};
+    const auto smooth=rebuild::Document::stabilizeStroke(jitter,100);
+    CHECK(smooth.size()==jitter.size());
+    CHECK(smooth.first().position==jitter.first().position);
+    CHECK(smooth.last().position==jitter.last().position);
+    CHECK(qAbs(smooth[1].position.y()-32)<13);
+    CHECK(smooth[1].pressure==jitter[1].pressure && smooth[1].timeMs==jitter[1].timeMs);
+    CHECK(rebuild::Document::stabilizeStroke(jitter,0)[1].position==jitter[1].position);
+    rebuild::Brush nativeBrush;
+    nativeBrush.color=Qt::red;
+    nativeBrush.size=24;
+    const QImage blank=nativeHeavy.projection();
+    CHECK(nativeLight.strokePreset(nativeId,{{QPointF(32,32),0.2,0}},nativeBrush));
+    CHECK(nativeHeavy.strokePreset(nativeId,{{QPointF(32,32),1.0,0}},nativeBrush));
+    CHECK(nativeHeavy.projection()!=blank);
+    CHECK(nativeHeavy.projection()!=nativeLight.projection());
+    CHECK(!nativeHeavy.strokePreset(nativeId,{{QPointF(32,32),1.1,0}},nativeBrush));
+    CHECK(nativeHeavy.addLayer("Selected brush"));
+    CHECK(nativeHeavy.selectRectangle(QRect(0,0,32,64)));
+    CHECK(nativeHeavy.strokePreset(nativeId,jitter,nativeBrush,50));
+    CHECK(nativeHeavy.sampleColor(QPoint(48,32),false).alpha()==0);
     QTemporaryDir temp;
     CHECK(temp.isValid() && doc.exportPng(temp.filePath("result.png")));
     CHECK(QImage(temp.filePath("result.png")).size()==QSize(64,64));

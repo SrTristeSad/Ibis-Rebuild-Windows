@@ -11,7 +11,7 @@ target_include_directories(rebuild_adapter PRIVATE
     $<TARGET_PROPERTY:kritapigment,INCLUDE_DIRECTORIES>
 )
 # Krita internal libraries intentionally use the same ABI/compiler as this target.
-foreach(lib image pigment global command resources metadata widgets widgetutils psdutils koplugin store multiarch)
+foreach(lib image pigment global command resources metadata widgets widgetutils psdutils koplugin store multiarch brush)
     target_include_directories(rebuild_adapter PRIVATE "${CMAKE_SOURCE_DIR}/libs/${lib}" "${CMAKE_BINARY_DIR}/libs/${lib}")
 endforeach()
-target_link_libraries(rebuild_adapter PUBLIC Qt6::Core Qt6::Gui PRIVATE kritaimage kritapigment)
+target_link_libraries(rebuild_adapter PUBLIC Qt6::Core Qt6::Gui PRIVATE kritaimage kritapigment kritalibbrush)

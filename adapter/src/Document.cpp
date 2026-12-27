@@ -31,9 +31,79 @@
 #include <cmath>
 #include <algorithm>
 #include <QVariant>
+#include <QDir>
+#include <QSettings>
+#include <QSet>
+#include <KoResourcePaths.h>
+#include <KisResourceLoaderRegistry.h>
+#include <KisResourceLoader.h>
+#include <KisResourceCacheDb.h>
+#include <KisResourceLocator.h>
+#include <KisResourceModel.h>
+#include <kis_gbr_brush.h>
+#include <kis_imagepipe_brush.h>
+#include <kis_png_brush.h>
+#include <kis_svg_brush.h>
+#include <KoPattern.h>
+#include <KoSegmentGradient.h>
+#include <KoStopGradient.h>
+#include <brushengine/kis_paintop_preset.h>
+#include <brushengine/kis_paintop_registry.h>
+#include <brushengine/kis_paintop_settings.h>
+#include <brushengine/kis_paintop.h>
+#include <brushengine/kis_paint_information.h>
+#include <brushengine/kis_stroke_random_source.h>
+#include <kis_distance_information.h>
+#include <KisFakeRunnableStrokeJobsExecutor.h>
+#include <KisRunnableStrokeJobData.h>
 
 namespace rebuild {
 namespace {
+// Register the native resource types needed by the initial pixel-paintop
+// adapter. All resources stay in the independent application's data path.
+bool initializeNativeBrushResources() {
+    static bool ready = false;
+    if (ready) return true;
+    auto *registry = KisResourceLoaderRegistry::instance();
+    const auto registerLoader = [registry](KisResourceLoaderBase *loader) {
+        if (registry->contains(loader->id())) delete loader;
+        else registry->add(loader);
+    };
+    registerLoader(new KisResourceLoader<KisPaintOpPreset>(ResourceSubType::KritaPaintOpPresets,
+        ResourceType::PaintOpPresets, "Brush presets", {"application/x-krita-paintoppreset"}));
+    registerLoader(new KisResourceLoader<KisGbrBrush>(ResourceSubType::GbrBrushes,
+        ResourceType::Brushes, "Brush tips", {"image/x-gimp-brush"}));
+    registerLoader(new KisResourceLoader<KisImagePipeBrush>(ResourceSubType::GihBrushes,
+        ResourceType::Brushes, "Brush tips", {"image/x-gimp-brush-animated"}));
+    registerLoader(new KisResourceLoader<KisPngBrush>(ResourceSubType::PngBrushes,
+        ResourceType::Brushes, "Brush tips", {"image/png"}));
+    registerLoader(new KisResourceLoader<KisSvgBrush>(ResourceSubType::SvgBrushes,
+        ResourceType::Brushes, "Brush tips", {"image/svg+xml"}));
+    registerLoader(new KisResourceLoader<KoPattern>(ResourceType::Patterns,
+        ResourceType::Patterns, "Patterns", {"application/x-gimp-pattern","image/x-gimp-pat","image/png"}));
+    registerLoader(new KisResourceLoader<KoSegmentGradient>(ResourceSubType::SegmentedGradients,
+        ResourceType::Gradients, "Gradients", {"application/x-gimp-gradient"}));
+    registerLoader(new KisResourceLoader<KoStopGradient>(ResourceSubType::StopGradients,
+        ResourceType::Gradients, "Gradients", {"image/svg+xml"}));
+    const QString location = KoResourcePaths::getAppDataLocation();
+    if (!QDir().mkpath(location) || !KisResourceCacheDb::initialize(location)) return false;
+    KisPaintOpRegistry::instance();
+    ready = KisResourceLocator::instance()->initialize(
+        KoResourcePaths::getApplicationRoot() + "/share/krita") == KisResourceLocator::LocatorError::Ok;
+    return ready;
+}
+
+bool supportedPreset(const KisPaintOpPresetSP &preset) {
+    return preset && preset->valid() && preset->settings()
+        && preset->paintOp().id() == "paintbrush"
+        && !preset->hasMaskingPreset() && preset->requiredCanvasResources().isEmpty();
+}
+
+QStringList savedFavorites() {
+    QSettings settings;
+    return settings.value("brushes/favorites").toStringList();
+}
+
 // Curated, resource-independent native filters. Keys and defaults match
 // the pinned upstream implementations. Bounds keep kernel allocations sane.
 QVector<FilterInfo> supportedFilters() {
@@ -122,6 +192,7 @@ struct Document::Impl {
     QVector<KisPaintLayerSP> layers;
     int active = -1;
     KisSelectionSP selection;
+    QMap<QString, KisPaintOpPresetSP> presets;
     KisSelectionSP newSelection() const {
         return new KisSelection(new KisDefaultBounds(image), toQShared(new KisImageResolutionProxy(image)));
     }
@@ -387,6 +458,138 @@ bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scale
     }
     d->selection = bounded;
     node->setDirty(source.united(target));
+    d->image->waitForDone();
+    return true;
+}
+bool Document::initializeBrushPresets() {
+    if (!initializeNativeBrushResources()) return false;
+    QMap<QString, KisPaintOpPresetSP> catalog;
+    KisResourceModel model(ResourceType::PaintOpPresets);
+    for (int row = 0; row < model.rowCount(); ++row) {
+        auto preset = model.resourceForIndex(model.index(row, 0)).dynamicCast<KisPaintOpPreset>();
+        if (!supportedPreset(preset)) continue;
+        const QString hash = preset->md5Sum();
+        if (!hash.isEmpty()) catalog.insert("preset:" + hash, preset);
+    }
+    d->presets = catalog;
+    return !catalog.isEmpty();
+}
+QVector<NativeBrushPreset> Document::brushPresets(bool favoritesOnly) const {
+    QVector<NativeBrushPreset> result;
+    const auto favorites = savedFavorites();
+    for (auto it = d->presets.cbegin(); it != d->presets.cend(); ++it) {
+        const bool favorite = favorites.contains(it.key());
+        if (favoritesOnly && !favorite) continue;
+        result.append({it.key(), it.value()->name(), it.value()->paintOp().id(),
+                       it.value()->image(), favorite});
+    }
+    return result;
+}
+bool Document::setBrushFavorite(const QString &id, bool favorite) {
+    if (!d->presets.contains(id)) return false;
+    auto favorites = savedFavorites();
+    favorites.removeAll(id);
+    if (favorite) favorites.append(id);
+    QSettings settings;
+    settings.setValue("brushes/favorites", favorites);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+QVector<StrokeSample> Document::stabilizeStroke(const QVector<StrokeSample> &samples, int strength) {
+    if (samples.size() < 3 || strength <= 0) return samples;
+    QVector<StrokeSample> result = samples;
+    // Centered, bounded smoothing across the supplied sample batch. Keep
+    // endpoint positions and original pressure/time; zero is exact passthrough.
+    const int radius = 1 + qBound(0, strength, 100) / 10;
+    const qreal amount = qBound(0, strength, 100) / 100.0;
+    for (int i = 1; i < samples.size() - 1; ++i) {
+        QPointF sum;
+        int weightSum = 0;
+        for (int j = qMax(0, i-radius); j <= qMin(int(samples.size())-1, i+radius); ++j) {
+            int weight = radius + 1 - qAbs(j-i);
+            sum += samples[j].position * weight;
+            weightSum += weight;
+        }
+        result[i].position = samples[i].position * (1-amount) + (sum / weightSum) * amount;
+    }
+    return result;
+}
+bool Document::strokePreset(const QString &id, const QVector<StrokeSample> &samples,
+                            const Brush &brush, int stabilization) {
+    if (!d->valid(d->active) || !d->presets.contains(id) || samples.isEmpty()
+        || samples.size() > 8192 || !brush.color.isValid() || !qIsFinite(brush.size)
+        || brush.size < 1 || brush.size > 512 || brush.opacity < 0 || brush.opacity > 100
+        || stabilization < 0 || stabilization > 100) return false;
+    qreal previousTime = 0;
+    for (const auto &s : samples) {
+        if (!qIsFinite(s.position.x()) || !qIsFinite(s.position.y())
+            || !QRectF(d->image->bounds()).contains(s.position)
+            || !qIsFinite(s.pressure) || s.pressure < 0 || s.pressure > 1
+            || !qIsFinite(s.timeMs) || s.timeMs < previousTime) return false;
+        previousTime = s.timeMs;
+    }
+    auto node = d->layers[d->active];
+    if (!node->isEditable(true)) return false;
+    if (brush.opacity == 0 || (d->selection && selectionBounds().isEmpty())) return true;
+    d->image->waitForDone();
+    auto preset = d->presets.value(id)->cloneWithResourcesSnapshot(
+        KisGlobalResourcesInterface::instance(), {}, {});
+    if (!supportedPreset(preset)) return false;
+    // Direct incremental painting in this first integration. Do not
+    // change the saved preset or its pressure curves.
+    preset->settings()->setProperty("PaintOpAction", 1);
+    preset->settings()->setPaintOpSize(brush.size);
+    preset->settings()->setPaintOpOpacity(brush.opacity / 100.0);
+    preset->settings()->setPaintOpCompositeOp(brush.eraser ? COMPOSITE_ERASE : COMPOSITE_OVER);
+
+    auto device = node->paintDevice();
+    KisPaintDeviceSP work = new KisPaintDevice(*device);
+    KisFakeRunnableStrokeJobsExecutor runner(KisFakeRunnableStrokeJobsExecutor::AllowBarrierJobs);
+    KisPainter painter(work, d->selection);
+    painter.setRunnableStrokeJobsInterface(&runner);
+    painter.setPaintColor(KoColor(brush.color, device->colorSpace()));
+    painter.setBackgroundColor(KoColor(Qt::white, device->colorSpace()));
+    painter.setCompositeOpId(brush.eraser ? COMPOSITE_ERASE : COMPOSITE_OVER);
+    painter.setOpacityF(brush.opacity / 100.0);
+    painter.setChannelFlags(node->channelLockFlags());
+    painter.setPaintOpPreset(preset, node, d->image);
+    if (!painter.paintOp()) return false;
+
+    const auto points = stabilizeStroke(samples, stabilization);
+    KisStrokeRandomSource random;
+    KisDistanceInformation distance;
+    const auto info = [&random](const StrokeSample &s) {
+        KisPaintInformation result(s.position, s.pressure);
+        result.setCurrentTime(s.timeMs);
+        result.setRandomSource(random.source());
+        result.setPerStrokeRandomSource(random.perStrokeSource());
+        return result;
+    };
+    auto prev = info(points.first());
+    painter.paintAt(prev, &distance);
+    for (int i = 1; i < points.size(); ++i) {
+        auto next = info(points[i]);
+        painter.paintLine(prev, next, &distance);
+        prev = next;
+    }
+    // Pixel brush dabs are rendered in jobs. Execute synchronously using
+    // Krita's own synchronous executor and drain before committing.
+    bool pending = true;
+    for (int i = 0; pending && i < 4096; ++i) {
+        QVector<KisRunnableStrokeJobData*> jobs;
+        pending = painter.paintOp()->doAsynchronousUpdate(jobs).second;
+        QVector<KisRunnableStrokeJobDataBase*> runnable;
+        for (auto *job : jobs) runnable.append(job);
+        runner.addRunnableJobs(runnable);
+    }
+    if (pending) return false;
+    QRect dirty;
+    for (const QRect &rect : painter.takeDirtyRegion()) dirty |= rect;
+    painter.end();
+    dirty = dirty.intersected(d->image->bounds());
+    if (dirty.isEmpty()) return true;
+    KisPainter::copyAreaOptimized(dirty.topLeft(), work, device, dirty);
+    node->setDirty(dirty);
     d->image->waitForDone();
     return true;
 }

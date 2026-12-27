@@ -13,8 +13,8 @@ initial integration, not the final asynchronous tablet/rendering architecture.
 
 The first round brush generates stroke geometry, then calls KisPainter to
 rasterize, apply native opacity/composite operations and honor channel locks.
-This is not a substitute for the full native preset stroke engine; that is a
-next integration milestone. No modifications to upstream sources are needed.
+This basic brush remains available independently of the native preset
+path described below. No modifications to upstream sources are needed.
 
 Future tools must be implemented behind the public adapter boundary, with
 specific native integration tests. The previous Studio patches and checks
@@ -68,3 +68,28 @@ the active document. `applyFilter(request)` uses the same pixel pipeline and
 commits only the affected canvas region. Zero intensity is a no-op and
 100 uses the full native effect. No GUI, cancellation/background processing,
 undo or persistent non-destructive filter masks are implemented here.
+
+
+## Native brush presets
+
+Initialize the resource catalog with `initializeBrushPresets()`, then query
+`brushPresets()` or `brushPresets(true)` for actual installed presets,
+their names, native thumbnails and favorites. Favorites persist in the
+application QSettings, keyed by preset content hash. Native resource types
+and the Krita resource locator initialize without Krita's main window.
+
+`strokePreset(id, samples, brush, stabilization)` clones the selected
+preset with its native resources and submits position, normalized pressure
+(0–1), and elapsed milliseconds to KisPaintInformation and KisPainter.
+Color, size, opacity and eraser are per-stroke overrides. The native
+pixel-paintop dab jobs complete synchronously on a temporary device before
+the result is committed, honoring the active pixel selection and alpha lock.
+
+This first native preset path supports the pixel (paintbrush) engine,
+without masking presets or required canvas resources, in incremental mode.
+Other paint engines, airbrush timing, tilt, sensor calibration, import,
+live tablet capture and undo remain future work. Stabilization is an
+adapter-side weighted smoothing of a completed sample batch (0–100,
+zero passes input through); it preserves endpoints, pressure, and timing.
+It is not Krita's interactive stabilization timer. No interface changes are
+required by these APIs.

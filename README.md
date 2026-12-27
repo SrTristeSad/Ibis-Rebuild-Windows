@@ -27,7 +27,9 @@ new interface yet. The independent C++ adapter additionally supports layer
 removal/reordering, thumbnails, sampling colors, rectangular selection,
 select all, invert, deselect, solid and contiguous fills, native alpha
 inheritance, selection translation/scaling/rotation, and an initial native
-filter catalog with validated parameters, intensity and composited preview. Those commands
+filter catalog with validated parameters, intensity and composited preview,
+plus native pixel brush presets, persistent favorites, sampled pressure and
+batch stroke stabilization. Those commands
 are covered by adapter smoke tests;
 their UI integration is intentionally deferred. The original engine retains
 all its capabilities.
