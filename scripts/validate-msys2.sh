@@ -14,9 +14,24 @@ mkdir -p "$work/source"
 cd "$work"
 MINGW_PACKAGE_PREFIX=mingw-w64-clang-x86_64
 source "$root/scripts/msys2-recipe/PKGBUILD"
-pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}" "$pkgname"
+# The rolling MSYS2 repository may now offer a newer Krita than the pinned
+# source. Install its other dependencies normally, then fetch the exact
+# signed binary release from the official package archive.
+pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}"
+expected="$pkgver-$pkgrel"
+installed="$(pacman -Q "$pkgname" 2>/dev/null | awk '{print $2}' || true)"
+if [[ "$installed" != "$expected" ]]; then
+    package="$pkgname-$expected-any.pkg.tar.zst"
+    url="https://repo.msys2.org/mingw/clang64/$package"
+    curl --fail --location --retry 5 --retry-all-errors --output "$package" "$url"
+    curl --fail --location --retry 5 --retry-all-errors --output "$package.sig" "$url.sig"
+    # Do not bypass MSYS2's signature verification or accept another engine.
+    pacman-key --verify "$package.sig" "$package"
+    pacman -U --noconfirm "$package"
+fi
 installed="$(pacman -Q "$pkgname" | awk '{print $2}')"
-[[ "$installed" == "$pkgver-$pkgrel" ]] || { echo "Engine version mismatch: $installed, expected $pkgver-$pkgrel" >&2; exit 1; }
+[[ "$installed" == "$expected" ]] || { echo "Engine version mismatch: $installed, expected $expected" >&2; exit 1; }
+printf 'Krita native package: %s %s\n' "$pkgname" "$installed" | tee "$root/artifacts/native-engine-version.txt"
 git -C "$root" archive HEAD:upstream/krita | tar -xf - -C source
 for item in "$root/scripts/msys2-recipe/"*.patch; do
     (cd source; patch --batch -Np1 -i "$item")
@@ -28,7 +43,7 @@ MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" cmake -S source -B build -GNinja \
     -DENABLE_UPDATERS=OFF -DPython_EXECUTABLE="$MINGW_PREFIX/bin/python" \
     -DCMAKE_INSTALL_DATAROOTDIR=share \
     -DCMAKE_PROJECT_krita_INCLUDE="$(cygpath -m "$root/cmake/AttachRebuild.cmake")" \
-    -DREBUILD_VALIDATE_INSTALLED=ON
+    -DREBUILD_VALIDATE_INSTALLED=ON 2>&1 | tee "$root/artifacts/adapter-configure.txt"
 cmake --build build --target rebuild-engine-smoke --parallel 2 2>&1 | tee "$root/artifacts/adapter-build.txt"
 exe="$(find build -name rebuild-engine-smoke.exe -type f -print -quit)"
 test -s "$exe"
