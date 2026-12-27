@@ -1539,7 +1539,8 @@ QString Document::brushPresetEngine(const QString &id) const {
     return preset?preset->paintOp().id():QString{};
 }
 bool Document::setCloneSource(QPointF point) {
-    if(d->pendingStroke||!finitePoint(point)||!QRectF(d->image->bounds()).contains(point))return false;
+    if(d->pendingStroke||!finitePoint(point)||point.x()<0||point.y()<0||
+       point.x()>=size().width()||point.y()>=size().height())return false;
     d->cloneAnchor=point;
     return true;
 }
@@ -1895,7 +1896,7 @@ bool Document::beginStroke(const QString &id,const Brush &brush,int stabilizatio
                 settings->setProperty("Duplicateop/CloneFromProjection",false);
                 settings->setProperty("Duplicateop/MoveSourcePoint",true);
                 settings->setProperty("Duplicateop/ResetSourcePoint",true);
-                settings->mousePressEvent(KisPaintInformation(*d->cloneAnchor,1),Qt::ControlModifier,node);
+                settings->mousePressEvent(KisPaintInformation(*d->cloneAnchor,1),Qt::ControlModifier,KisNodeWSP(node.data()));
                 session->clone=true;
             }
             session->painter=std::make_unique<KisPainter>(isolated?session->isolatedDabs:session->work,

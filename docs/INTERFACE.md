@@ -95,8 +95,8 @@ histórico à direita.
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
 Ainda faltam alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, pincéis que exigem recursos de tela, máscara
-secundária ou composição especial (por exemplo clone, filtro, marcador e
-MyPaint), editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
+secundária e preenchimento de forma por padrão, importação direta de presets
+MyPaint .myb, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
 
 A CI compila `rebuild-studio`, executa a suíte do adaptador e um teste de
