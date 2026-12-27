@@ -311,50 +311,11 @@ int main(int argc,char **argv){
     mode->setCurrentIndex(0);CHECK(flipH->isVisible()&&!applyDeform->isVisible());
     brush->click();CHECK(!combine->isVisible()&&!tolerance->isVisible()&&!flipH->isVisible());
     auto *presetButton=window.findChild<QPushButton*>("presetButton");CHECK(presetButton);
-    bool catalogChecked=false;
-    QTimer catalogTimer;catalogTimer.setInterval(30);
-    QObject::connect(&catalogTimer,&QTimer::timeout,&window,[&]{
-        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!dialog||dialog->objectName()!="brushCatalog")return;
-        catalogTimer.stop();
-        auto *search=dialog->findChild<QLineEdit*>("brushSearch");
-        auto *scope=dialog->findChild<QComboBox*>("brushScope");
-        auto *list=dialog->findChild<QListWidget*>("brushList");
-        auto *favorite=dialog->findChild<QPushButton*>("brushFavorite");
-        auto *buttons=dialog->findChild<QDialogButtonBox*>();
-        if(!search||!scope||!list||!favorite||!buttons){dialog->reject();return;}
-        search->setText("zzzz_no_brush_in_catalog");
-        if(list->count()!=0||buttons->button(QDialogButtonBox::Ok)->isEnabled()){dialog->reject();return;}
-        search->setText("Basic-5 Size");
-        if(!list->currentItem()){dialog->reject();return;}
-        const QString id=list->currentItem()->data(Qt::UserRole).toString();
-        if(id.isEmpty()){dialog->reject();return;}
-        if(!list->currentItem()->data(Qt::UserRole+1).toBool())favorite->click();
-        scope->setCurrentIndex(1);
-        if(!list->currentItem()||list->currentItem()->data(Qt::UserRole).toString()!=id){dialog->reject();return;}
-        catalogChecked=true;buttons->button(QDialogButtonBox::Ok)->click();
-    });
-    catalogTimer.start();presetButton->click();catalogTimer.stop();
-    CHECK(catalogChecked&&!canvas->preset.isEmpty());
-    const auto selectedPreset=canvas->preset;
-    eraser->click();CHECK(canvas->preset.isEmpty());
-    brush->click();CHECK(canvas->preset==selectedPreset);
-    bool recentChecked=false;
-    QTimer::singleShot(0,&window,[&]{
-        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!dialog)return;
-        auto *scope=dialog->findChild<QComboBox*>("brushScope");
-        auto *list=dialog->findChild<QListWidget*>("brushList");
-        if(scope&&list){scope->setCurrentIndex(2);recentChecked=list->count()>0&&list->item(0)->data(Qt::UserRole).toString()==selectedPreset;}
-        dialog->reject();
-    });
-    presetButton->click();CHECK(recentChecked);
-    bool editorChecked=false,editorSeen=false,variantSelected=false,catalogSeen=false;
+    bool editorChecked=false,editorSeen=false,variantSelected=false;
     QString variantId;
-    QTimer editCatalogTimer;editCatalogTimer.setInterval(25);
     QTimer editorTimer;editorTimer.setInterval(25);
     QTimer previewTimer;previewTimer.setInterval(25);
-    int catalogTicks=0,editorTicks=0,previewTicks=0;
+    int editorTicks=0,previewTicks=0;
     // Offscreen Qt platforms need not update the application's active modal
     // widget synchronously. Find the actual, visible dialog in its QObject
     // hierarchy instead of assuming native-window activation.
@@ -390,38 +351,66 @@ int main(int argc,char **argv){
         automatic->setChecked(false);spacing->setValue(0.5);flow->setValue(0.75);name->setText("UI custom brush");
         previewTimer.start();
     });
-    QObject::connect(&editCatalogTimer,&QTimer::timeout,&window,[&]{
-        auto *catalog=currentCatalog();
-        if(!catalog||!catalog->isVisible()){
-            if(++catalogTicks>200){editCatalogTimer.stop();std::fprintf(stderr,"Brush catalog never became visible\n");if(catalog)catalog->reject();}
-            return;
+    bool catalogChecked=false;
+    QTimer catalogTimer;catalogTimer.setInterval(30);
+    QObject::connect(&catalogTimer,&QTimer::timeout,&window,[&]{
+        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog||dialog->objectName()!="brushCatalog")return;
+        catalogTimer.stop();
+        auto *search=dialog->findChild<QLineEdit*>("brushSearch");
+        auto *scope=dialog->findChild<QComboBox*>("brushScope");
+        auto *list=dialog->findChild<QListWidget*>("brushList");
+        auto *favorite=dialog->findChild<QPushButton*>("brushFavorite");
+        auto *buttons=dialog->findChild<QDialogButtonBox*>();
+        if(!search||!scope||!list||!favorite||!buttons){dialog->reject();return;}
+        search->setText("zzzz_no_brush_in_catalog");
+        if(list->count()!=0||buttons->button(QDialogButtonBox::Ok)->isEnabled()){dialog->reject();return;}
+        search->setText("Basic-5 Size");
+        if(!list->currentItem()){dialog->reject();return;}
+        const QString id=list->currentItem()->data(Qt::UserRole).toString();
+        if(id.isEmpty()){dialog->reject();return;}
+        if(!list->currentItem()->data(Qt::UserRole+1).toBool())favorite->click();
+        scope->setCurrentIndex(1);
+        if(!list->currentItem()||list->currentItem()->data(Qt::UserRole).toString()!=id){dialog->reject();return;}
+        // Exercise the actual nested editor during the first catalog session.
+        // Opening another modal immediately after rejection can leave the
+        // offscreen parent's button temporarily disabled.
+        auto *customize=dialog->findChild<QPushButton*>("customizeBrush");
+        auto *engine=dialog->findChild<QComboBox*>("brushEngine");
+        if(!customize||!engine||!customize->isEnabled()){
+            std::fprintf(stderr,"Brush customization controls unavailable\n");dialog->reject();return;
         }
-        editCatalogTimer.stop();catalogSeen=true;
-        auto *customize=catalog->findChild<QPushButton*>("customizeBrush");
-        auto *engine=catalog->findChild<QComboBox*>("brushEngine");
-        auto *list=catalog->findChild<QListWidget*>("brushList");
-        if(!customize||!engine||!list){
-            std::fprintf(stderr,"Missing brush catalog controls: customize=%d engine=%d list=%d\n",bool(customize),bool(engine),bool(list));
-            catalog->reject();return;
-        }
-        bool found=false;
-        for(int i=0;i<list->count();++i)
-            if(list->item(i)->data(Qt::UserRole).toString()==selectedPreset){list->setCurrentRow(i);found=true;break;}
-        if(!found||!customize->isEnabled()){std::fprintf(stderr,"Selected brush not available for customization\n");catalog->reject();return;}
+        catalogChecked=true;
         editorTimer.start();customize->click();editorTimer.stop();previewTimer.stop();
         if(!editorSeen)std::fprintf(stderr,"Customize returned without a visible brush editor\n");
         if(editorChecked&&list->currentItem()){
             variantId=list->currentItem()->data(Qt::UserRole).toString();
-            variantSelected=!variantId.isEmpty()&&variantId!=selectedPreset&&list->currentItem()->data(Qt::UserRole+2).toString()=="UI custom brush";
+            variantSelected=!variantId.isEmpty()&&variantId!=id&&list->currentItem()->data(Qt::UserRole+2).toString()=="UI custom brush";
         }
-        if(variantSelected)catalog->accept();else catalog->reject();
+        if(variantSelected)buttons->button(QDialogButtonBox::Ok)->click();else dialog->reject();
     });
-    editCatalogTimer.start();presetButton->click();editCatalogTimer.stop();
-    CHECK(catalogSeen);
+    catalogTimer.start();presetButton->click();catalogTimer.stop();
+    CHECK(catalogChecked);
     CHECK(editorSeen);
     CHECK(editorChecked);
     CHECK(variantSelected);
     CHECK(canvas->preset==variantId);
+    QApplication::processEvents();
+    const auto selectedPreset=canvas->preset;
+    eraser->click();CHECK(canvas->preset.isEmpty());
+    brush->click();CHECK(canvas->preset==selectedPreset);
+    bool recentChecked=false;
+    QApplication::processEvents();
+    QTimer::singleShot(0,&window,[&]{
+        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        auto *scope=dialog->findChild<QComboBox*>("brushScope");
+        auto *list=dialog->findChild<QListWidget*>("brushList");
+        if(scope&&list){scope->setCurrentIndex(2);recentChecked=list->count()>0&&list->item(0)->data(Qt::UserRole).toString()==selectedPreset;}
+        dialog->reject();
+    });
+    presetButton->click();CHECK(recentChecked);
+    QApplication::processEvents();
     select->click();
     auto *clearSelection=window.findChild<QPushButton*>("clearSelection");CHECK(clearSelection);
     clearSelection->click();brush->click();
