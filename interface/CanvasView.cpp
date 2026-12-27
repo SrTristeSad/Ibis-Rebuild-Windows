@@ -152,14 +152,21 @@ QPointF CanvasView::rotationHandle() const {
 CanvasView::Transform CanvasView::hitTransform(QPointF screen) const {
     const auto bounds=transformBounds();
     if(bounds.isEmpty()) return Transform::None;
-    auto near=[&](QPointF point){return QLineF(screen,canvasRect().topLeft()+point*scale).length()<=9;};
-    if(near(rotationHandle())) return Transform::Rotate;
+    auto distance=[&](QPointF point){return QLineF(screen,canvasRect().topLeft()+point*scale).length();};
+    if(distance(rotationHandle())<=9) return Transform::Rotate;
+    // Small text or selections can have a side handle less than 9 screen
+    // pixels from their center. Keep an unambiguous translation region
+    // and shrink each handle's hit area as the frame gets smaller.
+    const qreal horizontal=qMin(9.0,bounds.width()*scale/4);
+    const qreal vertical=qMin(9.0,bounds.height()*scale/4);
+    if(bounds.contains(toDocument(screen)) &&
+       distance(bounds.center())<=qMin(horizontal,vertical)) return Transform::Translate;
     for(const auto &point:{bounds.topLeft(),bounds.topRight(),bounds.bottomLeft(),bounds.bottomRight()})
-        if(near(point)) return Transform::Scale;
-    if(near(QPointF(bounds.left(),bounds.center().y())) ||
-       near(QPointF(bounds.right(),bounds.center().y()))) return Transform::ScaleX;
-    if(near(QPointF(bounds.center().x(),bounds.top())) ||
-       near(QPointF(bounds.center().x(),bounds.bottom()))) return Transform::ScaleY;
+        if(distance(point)<=qMin(horizontal,vertical)) return Transform::Scale;
+    if(distance(QPointF(bounds.left(),bounds.center().y()))<=horizontal ||
+       distance(QPointF(bounds.right(),bounds.center().y()))<=horizontal) return Transform::ScaleX;
+    if(distance(QPointF(bounds.center().x(),bounds.top()))<=vertical ||
+       distance(QPointF(bounds.center().x(),bounds.bottom()))<=vertical) return Transform::ScaleY;
     return bounds.contains(toDocument(screen))?Transform::Translate:Transform::None;
 }
 QTransform CanvasView::pendingTransform() const {
