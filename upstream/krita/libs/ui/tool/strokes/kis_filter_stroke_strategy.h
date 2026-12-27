@@ -84,8 +84,7 @@ public:
     KisFilterStrokeStrategy(KisFilterSP filter,
                             KisFilterConfigurationSP filterConfig,
                             KisResourcesSnapshotSP resources,
-                            ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage,
-                            int intensityPercent = 100);
+                            ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage);
     KisFilterStrokeStrategy(const KisFilterStrokeStrategy &rhs, int levelOfDetail);
 
     ~KisFilterStrokeStrategy() override;

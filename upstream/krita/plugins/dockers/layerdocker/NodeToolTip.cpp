@@ -38,22 +38,6 @@ QTextDocument *NodeToolTip::createDocument(const QModelIndex &index)
     // Note: Can't use <nobr> due to https://bugreports.qt.io/browse/QTBUG-1135
     // It breaks randomly with CJK. Works fine with `white-space:pre` though.
     const QString row = QString("<tr><td align=\"right\"><p style=\"white-space:pre\">%1:</p></td><td align=\"left\">%2</td></tr>");
-    const auto textInfo = index.data(KisNodeModel::StudioTextLayerInfoRole).toMap();
-    const int textCount = textInfo.value(QStringLiteral("textCount")).toInt();
-    if (textCount > 0) {
-        const bool mixed = textInfo.value(QStringLiteral("otherCount")).toInt() > 0;
-        rows.append(row.arg(i18n("Layer type").toHtmlEscaped(),
-                            (mixed ? i18n("Text and vector shapes") : i18n("Text")).toHtmlEscaped()));
-        rows.append(row.arg(i18n("Text objects").toHtmlEscaped(), QString::number(textCount)));
-        const QString preview = index.data(KisNodeModel::StudioTextPreviewRole).toString();
-        if (!preview.isEmpty()) {
-            rows.append(row.arg(i18n("Preview").toHtmlEscaped(), preview.toHtmlEscaped()));
-        }
-        if (textInfo.value(QStringLiteral("directTextCount")).toInt() == 0) {
-            rows.append(row.arg(i18n("Editing").toHtmlEscaped(),
-                i18n("Text is inside a vector group; select it with the vector tool.").toHtmlEscaped()));
-        }
-    }
     QString value;
     for(int i = 0, n = properties.count(); i < n; ++i) {
         if (properties[i].id == KisLayerPropertiesIcons::layerError.id() ||
@@ -93,7 +77,7 @@ QTextDocument *NodeToolTip::createDocument(const QModelIndex &index)
     rows = QString("<table>%1</table>").arg(rows);
 
     const QString image = QString("<table border=\"1\"><tr><td><img src=\"data:thumbnail\"></td></tr></table>");
-    const QString body = QString("<h3 align=\"center\">%1</h3>").arg(name.toHtmlEscaped())
+    const QString body = QString("<h3 align=\"center\">%1</h3>").arg(name)
                        + errorMessage
                        + dropReason
                        + QString("<p><table><tr><td>%1</td><td>%2</td></tr></table></p>").arg(image).arg(rows);

@@ -26,7 +26,6 @@ public:
     ~KisDlgFilter() override;
 
     void setFilter(KisFilterSP f, KisFilterConfigurationSP overrideDefaultConfig);
-    void setIntensityPercent(int percent);
 
 protected Q_SLOTS:
 
@@ -43,9 +42,7 @@ public Q_SLOTS:
     void adjustSize();
 
 private:
-    bool startApplyingFilter(KisFilterConfigurationSP config);
-    bool hasCurrentContext() const;
-    void updateFilterButtons();
+    void startApplyingFilter(KisFilterConfigurationSP config);
     void setDialogTitle(KisFilterSP f);
 
 

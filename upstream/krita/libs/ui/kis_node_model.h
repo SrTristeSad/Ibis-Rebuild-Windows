@@ -110,10 +110,6 @@ public:
         // shows that mask's properties dialog.
         LayerColorOverlayPropertiesRole,
 
-        // Presentation-only text classification and first text preview.
-        StudioTextLayerInfoRole,
-        StudioTextPreviewRole,
-
         /// This is to ensure that we can extend the data role in the future, since it's not possible to add a role after BeginThumbnailRole (due to "Hack")
         ReservedRole = Qt::UserRole + 99,
 

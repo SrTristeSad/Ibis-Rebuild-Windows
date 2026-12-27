@@ -11,12 +11,6 @@
 #include <QMimeData>
 #include <QBuffer>
 #include <QPointer>
-#include <QHash>
-#include <KoShapeGroup.h>
-#include <KoShapeManager.h>
-#include <KoSvgTextShape.h>
-#include "flake/kis_shape_layer.h"
-#include "KisStudioTextLayerInfo.h"
 
 #include <KoColorSpaceConstants.h>
 #include <KoCompositeOpRegistry.h>
@@ -69,7 +63,6 @@ struct KisNodeModel::Private
 
     KisSignalAutoConnectionsStore nodeDisplayModeAdapterConnections;
 
-    QHash<KisNodeDummy *, QList<QMetaObject::Connection>> studioShapeConnections;
     QList<KisNodeDummy*> updateQueue;
     KisSignalCompressor updateCompressor;
 
@@ -258,28 +251,6 @@ void KisNodeModel::connectDummy(KisNodeDummy *dummy, bool needConnect)
         qWarning() << "Dummy node has no node!" << dummy << dummy->node();
         return;
     }
-    // Use the same model update compressor as native layer changes. A
-    // vector layer can change type even if an empty/hidden text has no pixels.
-    for (const auto &connection : m_d->studioShapeConnections.take(dummy)) {
-        disconnect(connection);
-    }
-    if (needConnect) {
-        auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
-        if (layer && layer->shapeManager()) {
-            const QPointer<KisNodeDummy> guardedDummy(dummy);
-            const QPointer<KisDummiesFacadeBase> facade(m_d->dummiesFacade);
-            const auto update = [this, guardedDummy, facade] {
-                if (guardedDummy && facade && m_d->dummiesFacade == facade
-                    && m_d->studioShapeConnections.contains(guardedDummy.data())) {
-                    slotDummyChanged(guardedDummy.data());
-                }
-            };
-            m_d->studioShapeConnections.insert(dummy, {
-                connect(layer->shapeManager(), &KoShapeManager::contentChanged, this, update, Qt::QueuedConnection),
-                connect(layer->shapeManager(), &KoShapeManager::shapeStructureChanged, this, update, Qt::QueuedConnection)
-            });
-        }
-    }
     KisNodeProgressProxy *progressProxy = node->nodeProgressProxy();
     if(progressProxy) {
         if(needConnect) {
@@ -338,12 +309,6 @@ void KisNodeModel::setDummiesFacade(KisDummiesFacadeBase *dummiesFacade,
         }
     }
 
-    for (const auto &connections : m_d->studioShapeConnections) {
-        for (const auto &connection : connections) disconnect(connection);
-    }
-    m_d->studioShapeConnections.clear();
-    m_d->updateCompressor.stop();
-    m_d->updateQueue.clear();
     m_d->image = image;
     m_d->dummiesFacade = dummiesFacade;
     m_d->parentOfRemovedNode = 0;
@@ -547,43 +512,13 @@ QModelIndex KisNodeModel::sibling(int row, int column, const QModelIndex &idx) c
     return index(row, column, parent(idx));
 }
 
-namespace {
-void summarizeStudioShapes(const QList<KoShape *> &shapes, bool direct,
-                           bool includePreview, KisStudioTextLayerInfo &summary)
-{
-    for (KoShape *shape : shapes) {
-        if (auto *text = dynamic_cast<KoSvgTextShape *>(shape)) {
-            summary.addText(direct, includePreview && summary.preview.isEmpty()
-                ? text->plainText() : QString());
-        } else if (auto *group = dynamic_cast<KoShapeGroup *>(shape)) {
-            // Group containers are not themselves drawing content. Do not
-            // descend into SVG text's own internal contour/path shapes.
-            summarizeStudioShapes(group->shapes(), false, includePreview, summary);
-        } else if (shape) {
-            ++summary.otherCount;
-        }
-    }
-}
-}
-
 QVariant KisNodeModel::data(const QModelIndex &index, int role) const
 {
     if (!m_d->dummiesFacade || !index.isValid() || !m_d->image.isValid()) return QVariant();
 
     KisNodeSP node = nodeFromIndex(index);
-    if (!node) return QVariant();
 
     switch (role) {
-    case KisNodeModel::StudioTextLayerInfoRole:
-    case KisNodeModel::StudioTextPreviewRole: {
-        auto *layer = dynamic_cast<KisShapeLayer *>(node.data());
-        if (!layer) return QVariant();
-        KisStudioTextLayerInfo summary;
-        const bool includePreview = role == KisNodeModel::StudioTextPreviewRole;
-        summarizeStudioShapes(layer->shapes(), true, includePreview, summary);
-        if (includePreview) return summary.preview;
-        return summary.properties();
-    }
     case Qt::DisplayRole: return node->name();
     case Qt::DecorationRole: return node->icon();
     case Qt::EditRole: return node->name();

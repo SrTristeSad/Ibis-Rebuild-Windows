@@ -110,8 +110,6 @@ CollapsibleGroupProperty {
     }
 
     function setButtonsChecked() {
-        const wasBlocked = blockSignals;
-        blockSignals = true;
         if (properties.textAnchorState !== KoSvgTextPropertiesModel.PropertyUnset) {
             if (textAnchor === KoSvgText.AnchorStart) {
                 alignStartBtn.checked = true;
@@ -170,7 +168,6 @@ CollapsibleGroupProperty {
             alignMiddleBtn.checked = false;
             alignEndBtn.checked = false;
         }
-        blockSignals = wasBlocked;
     }
 
     function setAlignmentFromButtons() {
@@ -236,7 +233,7 @@ CollapsibleGroupProperty {
                 icon.color: palette.buttonText;
                 ButtonGroup.group: alignGroup;
                 Layout.preferredWidth: height;
-                onClicked: setAlignmentFromButtons();
+                onToggled: setAlignmentFromButtons();
             }
             Kis.GroupButton {
                 id: alignMiddleBtn;
@@ -248,7 +245,7 @@ CollapsibleGroupProperty {
                 icon.color: palette.buttonText;
                 ButtonGroup.group: alignGroup;
                 Layout.preferredWidth: height;
-                onClicked: {
+                onToggled: {
                     setAlignmentFromButtons();
                 }
             }
@@ -263,7 +260,7 @@ CollapsibleGroupProperty {
                 icon.color: palette.buttonText;
                 ButtonGroup.group: alignGroup;
                 Layout.preferredWidth: height;
-                onClicked: setAlignmentFromButtons();
+                onToggled: setAlignmentFromButtons();
             }
         Item {
             Layout.fillWidth: true;
@@ -278,7 +275,7 @@ CollapsibleGroupProperty {
             icon.color: palette.buttonText;
             icon.source: "qrc:///16_light_format-justify-fill.svg";
             Layout.preferredWidth: height;
-            onClicked: setAlignmentFromButtons();
+            onToggled: setAlignmentFromButtons();
         }
         }
     }

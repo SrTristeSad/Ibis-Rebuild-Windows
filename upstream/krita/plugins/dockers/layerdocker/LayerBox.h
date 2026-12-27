@@ -149,12 +149,6 @@ private:
     // reimp from KisNodeManager
     qint32 convertOpacityToInt(qreal opacity);
 
-    bool canEditStudioLayer(KisNodeSP node) const;
-    bool isSingleStudioLayer(KisNodeSP node) const;
-    void syncStudioAppearance(KisNodeSP node);
-    void applyStudioComposite(const QString &id);
-    void triggerStudioLayerAction(const char *id);
-    QList<QMetaObject::Connection> m_studioLayerActionConnections;
     KisNodeSP findNonHidableNode(KisNodeSP startNode);
 private:
 

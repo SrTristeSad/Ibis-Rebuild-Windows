@@ -55,129 +55,11 @@ Control {
         setProperties();
     }
 
-    property bool advancedFormatting: false;
-    readonly property KoSvgTextPropertiesModel quickCharacterModel:
-        canvasObserver.characterProperties.enabled && canvasObserver.characterProperties.spanSelection
-            ? canvasObserver.characterProperties : canvasObserver.textProperties;
-
-    Button {
-        id: modeSwitch;
-        anchors.top: parent.top;
-        anchors.right: parent.right;
-        anchors.left: parent.left;
-        text: root.advancedFormatting ? i18n("Show Quick Formatting") : i18n("Show Advanced Formatting");
-        onClicked: root.advancedFormatting = !root.advancedFormatting;
-    }
-
-    ScrollView {
-        id: quickFormatting;
-        anchors.top: modeSwitch.bottom;
-        anchors.bottom: parent.bottom;
-        anchors.right: parent.right;
-        anchors.left: parent.left;
-        visible: !root.advancedFormatting;
-        clip: true;
-        contentWidth: availableWidth;
-
-        ColumnLayout {
-            width: quickFormatting.availableWidth;
-            spacing: 5;
-
-            Button {
-                Layout.fillWidth: true;
-                visible: canvasObserver.quickTextSwitchAvailable;
-                text: canvasObserver.quickTextTransforming ? i18n("Edit Text") : i18n("Move, Rotate, Resize");
-                onClicked: canvasObserver.switchQuickTextTool();
-            }
-
-            Label {
-                Layout.fillWidth: true;
-                wrapMode: Text.WordWrap;
-                text: canvasObserver.quickTextTransforming
-                      ? i18n("Drag inside to move, a handle to resize, or just outside a corner to rotate. Shift keeps proportions.")
-                      : !canvasObserver.quickTextEditable ? i18n("Select an editable text object.")
-                      : canvasObserver.characterProperties.enabled && canvasObserver.characterProperties.spanSelection
-                          ? i18n("Formatting selected characters (alignment applies to the paragraph).")
-                          : i18n("Formatting the text object.");
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true;
-                enabled: canvasObserver.quickTextEditable;
-                FontFamily {
-                    Layout.fillWidth: true;
-                    parentPropertyType: TextPropertyConfigModel.Character;
-                    properties: root.quickCharacterModel;
-                    dpi: root.canvasDPI;
-                    locales: canvasObserver.locales;
-                }
-                FontSize {
-                    Layout.fillWidth: true;
-                    parentPropertyType: TextPropertyConfigModel.Character;
-                    properties: root.quickCharacterModel;
-                    dpi: root.canvasDPI;
-                }
-                RowLayout {
-                    Layout.fillWidth: true;
-                    Button {
-                        Layout.fillWidth: true;
-                        text: i18n("Text Color");
-                        onClicked: canvasObserver.chooseQuickFill();
-                    }
-                    Rectangle {
-                        Layout.preferredWidth: 28;
-                        Layout.preferredHeight: 24;
-                        border.color: root.palette.mid;
-                        color: canvasObserver.quickFillIsSolid ? canvasObserver.quickFill : "transparent";
-                        // An invalid QColor represents mixed, non-solid or absent fill.
-                        visible: canvasObserver.quickFillIsSolid;
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true;
-                    Button {
-                        Layout.fillWidth: true;
-                        text: i18n("Outline Color");
-                        onClicked: canvasObserver.chooseQuickOutline();
-                    }
-                    Rectangle {
-                        Layout.preferredWidth: 28;
-                        Layout.preferredHeight: 24;
-                        border.color: root.palette.mid;
-                        color: canvasObserver.quickOutlineIsSolid ? canvasObserver.quickOutline : "transparent";
-                        visible: canvasObserver.quickOutlineIsSolid;
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true;
-                    Button {
-                        Layout.fillWidth: true;
-                        enabled: canvasObserver.quickOutlineWidth >= 0;
-                        text: enabled ? i18n("Width: %1 pt", canvasObserver.quickOutlineWidth.toFixed(2))
-                                      : i18n("Mixed outline widths");
-                        onClicked: canvasObserver.chooseQuickOutlineWidth();
-                    }
-                    Button {
-                        text: i18n("Remove");
-                        onClicked: canvasObserver.removeQuickOutline();
-                    }
-                }
-                TextAlign {
-                    Layout.fillWidth: true;
-                    parentPropertyType: TextPropertyConfigModel.Paragraph;
-                    properties: canvasObserver.textProperties;
-                    dpi: root.canvasDPI;
-                }
-            }
-        }
-    }
-
     TabBar {
         id: tabs
-        visible: root.advancedFormatting;
         anchors.right: parent.right;
         anchors.left: parent.left;
-        anchors.top: modeSwitch.bottom;
+        anchors.top: parent.top;
         Kis.TabButtonBase {
             text: i18nc("@title:tab", "Paragraph")
         }
@@ -190,7 +72,6 @@ Control {
     }
 
     StackLayout {
-        visible: root.advancedFormatting;
         currentIndex: tabs.currentIndex;
         anchors.bottom: parent.bottom;
         anchors.right: parent.right;

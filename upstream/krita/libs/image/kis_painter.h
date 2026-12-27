@@ -94,11 +94,6 @@ public:
                                   const QRect &originalSrcRect,
                                   KisSelectionSP selection);
 
-    /// Copy pixels at the same coordinates with native COPY opacity and selection.
-    /// 0 is a no-op; 1 uses the original optimized path.
-    static void copyAreaWithOpacity(KisPaintDeviceSP src, KisPaintDeviceSP dst,
-                                    const QRect &rect, KisSelectionSP selection, qreal opacity);
-
     static KisPaintDeviceSP convertToAlphaAsAlpha(KisPaintDeviceSP src);
     static KisPaintDeviceSP convertToAlphaAsGray(KisPaintDeviceSP src);
 

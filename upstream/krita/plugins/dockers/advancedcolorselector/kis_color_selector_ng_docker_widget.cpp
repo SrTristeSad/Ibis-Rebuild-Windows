@@ -10,8 +10,6 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QToolButton>
-#include <QDockWidget>
-#include <klocalizedstring.h>
 
 #include <kconfig.h>
 #include <kconfiggroup.h>
@@ -70,36 +68,7 @@ KisColorSelectorNgDockerWidget::KisColorSelectorNgDockerWidget(QWidget *parent) 
     m_fallbackSettingsButton->hide();
 
     //layout
-    auto *outerLayout = new QVBoxLayout(this);
-    outerLayout->setContentsMargins(0, 0, 0, 0);
-    outerLayout->setSpacing(3);
-
-    auto makeButton = [this](const QString &text) {
-        auto *button = new QToolButton(this);
-        button->setText(text);
-        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        return button;
-    };
-    auto *tools = new QHBoxLayout();
-    m_quickPicker = makeButton(i18n("Color Picker"));
-    m_quickFill = makeButton(i18n("Fill"));
-    tools->addWidget(m_quickPicker);
-    tools->addWidget(m_quickFill);
-    outerLayout->addLayout(tools);
-
-    auto *colors = new QHBoxLayout();
-    m_quickHistory = makeButton(i18n("History"));
-    m_quickFavorites = makeButton(i18n("Favorites"));
-    m_quickAddFavorite = makeButton(i18n("+ Favorite"));
-    m_quickAddFavorite->setToolTip(i18n("Save the current foreground color to the favorites palette"));
-    colors->addWidget(m_quickHistory);
-    colors->addWidget(m_quickFavorites);
-    colors->addWidget(m_quickAddFavorite);
-    outerLayout->addLayout(colors);
-
-    m_widgetLayout = new QHBoxLayout();
-    outerLayout->addLayout(m_widgetLayout, 1);
+    m_widgetLayout = new QHBoxLayout(this);
     m_widgetLayout->setSpacing(0);
     m_widgetLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -159,26 +128,11 @@ KisColorSelectorNgDockerWidget::KisColorSelectorNgDockerWidget(QWidget *parent) 
     connect(m_commonColorsAction, SIGNAL(triggered()), m_commonColorsWidget, SLOT(showPopup()), Qt::UniqueConnection);
 
     connect(m_fallbackSettingsButton, SIGNAL(clicked()), this, SLOT(openSettings()));
-    connect(m_quickHistory, &QToolButton::clicked, this, [this] {
-        if (hasActiveCanvas()) m_colorHistoryAction->trigger();
-    });
-    connect(m_quickFavorites, &QToolButton::clicked, this, [this] { openFavorites(false); });
-    connect(m_quickAddFavorite, &QToolButton::clicked, this, [this] { openFavorites(true); });
-    updateQuickActions();
 }
 
 void KisColorSelectorNgDockerWidget::unsetCanvas()
 {
-    disconnect(m_quickViewConnection);
-    if (m_canvas && m_canvas->viewManager()) {
-        auto *collection = m_canvas->viewManager()->actionCollection();
-        if (collection->action("show_color_history") == m_colorHistoryAction)
-            collection->takeAction(m_colorHistoryAction);
-        if (collection->action("show_common_colors") == m_commonColorsAction)
-            collection->takeAction(m_commonColorsAction);
-    }
     m_canvas = 0;
-    updateQuickActions();
     m_commonColorsWidget->unsetCanvas();
     m_colorHistoryWidget->unsetCanvas();
     m_colorSelectorContainer->unsetCanvas();
@@ -186,18 +140,11 @@ void KisColorSelectorNgDockerWidget::unsetCanvas()
 
 void KisColorSelectorNgDockerWidget::setCanvas(KisCanvas2 *canvas)
 {
-    disconnect(m_quickViewConnection);
-    if (!canvas) {
-        unsetCanvas();
-        return;
-    }
-    if (m_canvas && m_canvas->viewManager()) {
+    if (m_canvas) {
         m_canvas->disconnect(this);
         KisKActionCollection *ac = m_canvas->viewManager()->actionCollection();
-        if (ac->action("show_color_history") == m_colorHistoryAction)
-            ac->takeAction(m_colorHistoryAction);
-        if (ac->action("show_common_colors") == m_commonColorsAction)
-            ac->takeAction(m_commonColorsAction);
+        ac->takeAction(ac->action("show_color_history"));
+        ac->takeAction(ac->action("show_common_colors"));
     }
 
     m_canvas = canvas;
@@ -213,49 +160,8 @@ void KisColorSelectorNgDockerWidget::setCanvas(KisCanvas2 *canvas)
         actionCollection->addAction("show_common_colors", m_commonColorsAction);
 
         connect(m_canvas->viewManager()->mainWindow(), SIGNAL(themeChanged()), m_colorSelectorContainer, SLOT(slotUpdateIcons()), Qt::UniqueConnection);
-        m_quickViewConnection = connect(canvas->viewManager(), &KisViewManager::viewChanged,
-                                        this, &KisColorSelectorNgDockerWidget::updateQuickActions);
     }
-    updateQuickActions();
-}
 
-bool KisColorSelectorNgDockerWidget::hasActiveCanvas() const
-{
-    return m_canvas && m_canvas->viewManager()
-        && m_canvas->viewManager()->canvasBase() == m_canvas.data()
-        && m_canvas->viewManager()->document();
-}
-
-void KisColorSelectorNgDockerWidget::updateQuickActions()
-{
-    auto *view = hasActiveCanvas() ? m_canvas->viewManager() : nullptr;
-    // The adapter shares the actual sampler and fill actions, including their
-    // enabled/checked state; the native tools own the canvas interactions.
-    auto *picker = view ? view->actionCollection()->action("studio_sampler") : nullptr;
-    auto *fill = view ? view->actionCollection()->action("studio_fill") : nullptr;
-    m_quickPicker->setDefaultAction(picker);
-    m_quickFill->setDefaultAction(fill);
-    if (!picker) m_quickPicker->setText(i18n("Color Picker"));
-    if (!fill) m_quickFill->setText(i18n("Fill"));
-    m_quickPicker->setEnabled(picker && picker->isEnabled());
-    m_quickFill->setEnabled(fill && fill->isEnabled());
-    m_quickHistory->setEnabled(view != nullptr);
-    const bool paletteAvailable = view && view->mainWindow()
-        && view->mainWindow()->dockWidget(QStringLiteral("PaletteDocker"));
-    m_quickFavorites->setEnabled(paletteAvailable);
-    m_quickAddFavorite->setEnabled(paletteAvailable);
-}
-
-void KisColorSelectorNgDockerWidget::openFavorites(bool addCurrent)
-{
-    if (!hasActiveCanvas()) return;
-    auto *window = m_canvas->viewManager()->mainWindow();
-    if (!window) return;
-    // Dock plugins stay independent; invoke the public Qt slot of the
-    // native palette docker rather than duplicating its palette model.
-    if (auto *palette = window->dockWidget(QStringLiteral("PaletteDocker")))
-        QMetaObject::invokeMethod(palette, "showStudioFavorites", Qt::DirectConnection,
-                                  Q_ARG(bool, addCurrent));
 }
 
 void KisColorSelectorNgDockerWidget::openSettings()

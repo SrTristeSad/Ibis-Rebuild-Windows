@@ -17,8 +17,6 @@
 #include <kis_layer.h>
 #include <kis_paint_layer.h>
 #include <KisViewManager.h>
-#include <KisDocument.h>
-#include <kis_slider_spin_box.h>
 #include <kis_config.h>
 
 #include "kis_selection.h"
@@ -58,8 +56,6 @@ struct KisDlgFilter::Private {
     // dialog is open
     QScopedPointer<KisInputActionGroupsMaskGuard> blockModifyingActionsGuard;
     KisSignalCompressor updateCompressor;
-    KisSliderSpinBox *intensity = nullptr;
-    bool previewDirty = true;
 };
 
 KisDlgFilter::KisDlgFilter(KisViewManager *view, KisNodeSP node, KisFilterManager *filterManager, QWidget *parent) :
@@ -70,19 +66,6 @@ KisDlgFilter::KisDlgFilter(KisViewManager *view, KisNodeSP node, KisFilterManage
 
     d->uiFilterDialog.setupUi(this);
     d->node = node;
-    d->intensity = new KisSliderSpinBox(this);
-    d->intensity->setRange(0, 100);
-    d->intensity->setValue(100);
-    d->intensity->setPrefix(i18n("Intensity: "));
-    d->intensity->setSuffix(QStringLiteral("%"));
-    d->intensity->setAccessibleName(i18n("Filter intensity"));
-    d->intensity->setToolTip(i18n("0% shows the original image; 100% uses the full filter result."));
-    d->uiFilterDialog.verticalLayout->insertWidget(0, d->intensity);
-    connect(d->intensity, QOverload<int>::of(&KisSliderSpinBox::valueChanged), this, [this](int) {
-        d->previewDirty = true;
-        updateFilterButtons();
-        d->updateCompressor.start();
-    });
 
     d->uiFilterDialog.filterSelection->setView(view);
     d->uiFilterDialog.filterSelection->showFilterGallery(KisConfig(true).showFilterGallery());
@@ -121,14 +104,16 @@ KisDlgFilter::KisDlgFilter(KisViewManager *view, KisNodeSP node, KisFilterManage
     d->uiFilterDialog.chkFilterSelectedFrames->setChecked(d->filterManager->filterAllSelectedFrames());
 
     //Handle create mask toggle based on state of chkFilterSelectedFrames
-    connect(d->uiFilterDialog.chkFilterSelectedFrames, &QCheckBox::toggled,
-            this, [this] { updateFilterButtons(); });
+    connect(d->uiFilterDialog.chkFilterSelectedFrames, &QCheckBox::toggled, [this](const bool state){
+        if (d->currentFilter) {
+            d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(!state && d->currentFilter->supportsAdjustmentLayers());
+        }
+    });
 
     d->uiFilterDialog.chkFilterSelectedFrames->setToolTip(i18n("In addition to filtering the currently visible frame, \nfilter all other keyframe selected in the Animation Timeline docker."));
 
     restoreGeometry(KisConfig(true).readEntry("filterdialog/geometry", QByteArray()));
     connect(&d->updateCompressor, SIGNAL(timeout()), this, SLOT(updatePreview()));
-    updateFilterButtons();
 
 }
 
@@ -143,9 +128,9 @@ void KisDlgFilter::setFilter(KisFilterSP f, KisFilterConfigurationSP overrideDef
     Q_ASSERT(f);
     setDialogTitle(f);
     d->uiFilterDialog.filterSelection->setFilter(f, overrideDefaultConfig);
+    const bool multiframeEnabled = d->uiFilterDialog.chkFilterSelectedFrames->isChecked();
+    d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(f->supportsAdjustmentLayers() && !multiframeEnabled);
     d->currentFilter = f;
-    d->previewDirty = true;
-    updateFilterButtons();
     d->updateCompressor.start();
 }
 
@@ -154,64 +139,32 @@ void KisDlgFilter::setDialogTitle(KisFilterSP filter)
     setWindowTitle(filter.isNull() ? i18nc("@title:window", "Filter") : i18nc("@title:window", "Filter: %1", filter->name()));
 }
 
-void KisDlgFilter::setIntensityPercent(int percent)
+void KisDlgFilter::startApplyingFilter(KisFilterConfigurationSP config)
 {
-    d->intensity->setValue(qBound(0, percent, 100));
-}
-
-bool KisDlgFilter::hasCurrentContext() const
-{
-    return d->view && d->view->document() && d->view->document()->isReadWrite()
-        && d->node && d->view->activeNode() == d->node && d->node->isEditable()
-        && d->node->hasEditablePaintDevice();
-}
-
-void KisDlgFilter::updateFilterButtons()
-{
-    const bool valid = hasCurrentContext() && d->currentFilter
-        && d->uiFilterDialog.filterSelection->configuration();
-    const bool fullStrength = d->intensity->value() == 100;
-    const bool maskAllowed = valid && fullStrength && !d->node->inherits("KisMask")
-        && d->currentFilter->supportsAdjustmentLayers()
-        && d->currentFilter->configurationAllowedForMask(d->uiFilterDialog.filterSelection->configuration())
-        && !d->uiFilterDialog.chkFilterSelectedFrames->isChecked();
-    d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(maskAllowed);
-    d->uiFilterDialog.pushButtonCreateMaskEffect->setToolTip(fullStrength ? QString()
-        : i18n("Filter masks use full intensity. Set intensity to 100% to create a mask."));
-    d->uiFilterDialog.buttonBox->button(QDialogButtonBox::Ok)->setEnabled(valid && d->intensity->value() > 0);
-}
-
-bool KisDlgFilter::startApplyingFilter(KisFilterConfigurationSP config)
-{
-    if (!config || !hasCurrentContext()) return false;
+    if (!d->uiFilterDialog.filterSelection->configuration()) return;
 
     if (d->node->inherits("KisPaintLayer")) {
         config->setChannelFlags(qobject_cast<KisPaintLayer*>(d->node.data())->channelLockFlags());
     }
 
-    return d->filterManager->applyWithIntensity(config, d->intensity->value());
+    d->filterManager->apply(config);
 }
 
 void KisDlgFilter::updatePreview()
 {
-    if (!hasCurrentContext()) {
-        reject();
-        return;
-    }
     KisFilterConfigurationSP config = d->uiFilterDialog.filterSelection->configuration();
-    updateFilterButtons();
     if (!config) return;
 
-    if (d->intensity->value() == 0) {
-        if (d->filterManager->isStrokeRunning()) d->filterManager->cancelRunningStroke();
-        d->previewDirty = true;
-        return;
-    }
+    bool maskCreationAllowed = !d->currentFilter || d->currentFilter->configurationAllowedForMask(config);
+    const bool multiframeEnabled = d->uiFilterDialog.chkFilterSelectedFrames->isChecked();
+    d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(maskCreationAllowed && !multiframeEnabled);
+
     if (d->uiFilterDialog.checkBoxPreview->isChecked()) {
-        // The native compressor and stroke scheduler cancel the previous
-        // preview and recompute from the unfiltered pixels.
-        d->previewDirty = !startApplyingFilter(config);
+        KisFilterConfigurationSP config(d->uiFilterDialog.filterSelection->configuration());
+        startApplyingFilter(config);
     }
+
+    d->uiFilterDialog.buttonBox->button(QDialogButtonBox::Ok)->setEnabled(true);
 }
 
 void KisDlgFilter::adjustSize()
@@ -226,21 +179,9 @@ void KisDlgFilter::slotFilterWidgetSizeChanged()
 
 void KisDlgFilter::slotOnAccept()
 {
-    d->updateCompressor.stop();
-    const auto config = d->uiFilterDialog.filterSelection->configuration();
-    if (!hasCurrentContext() || !config || d->intensity->value() == 0) {
-        if (d->filterManager->isStrokeRunning()) d->filterManager->cancelRunningStroke();
-        return;
-    }
-
-    // If Apply is pressed before the compressed preview catches up, use
-    // the latest filter settings and intensity, never the previous preview.
-    if (d->previewDirty || !d->filterManager->isStrokeRunning()
-        || !d->uiFilterDialog.checkBoxPreview->isChecked()) {
-        if (!startApplyingFilter(config)) {
-            if (d->filterManager->isStrokeRunning()) d->filterManager->cancelRunningStroke();
-            return;
-        }
+    if (!d->filterManager->isStrokeRunning()) {
+        KisFilterConfigurationSP config(d->uiFilterDialog.filterSelection->configuration());
+        startApplyingFilter(config);
     }
 
     d->filterManager->setFilterAllSelectedFrames(d->uiFilterDialog.chkFilterSelectedFrames->isChecked());
@@ -253,7 +194,6 @@ void KisDlgFilter::slotOnAccept()
 
 void KisDlgFilter::slotOnReject()
 {
-    d->updateCompressor.stop();
     if (d->filterManager->isStrokeRunning()) {
         d->filterManager->cancelRunningStroke();
     }
@@ -263,11 +203,7 @@ void KisDlgFilter::slotOnReject()
 
 void KisDlgFilter::createMask()
 {
-    if (!hasCurrentContext() || d->intensity->value() != 100 || d->node->inherits("KisMask")) return;
-    if (!d->uiFilterDialog.filterSelection->configuration() || !d->currentFilter
-        || !d->currentFilter->configurationAllowedForMask(d->uiFilterDialog.filterSelection->configuration())
-        || !d->currentFilter->supportsAdjustmentLayers() || d->uiFilterDialog.chkFilterSelectedFrames->isChecked()) return;
-    d->updateCompressor.stop();
+    if (d->node->inherits("KisMask")) return;
 
     if (d->filterManager->isStrokeRunning()) {
         d->filterManager->cancelRunningStroke();
@@ -277,9 +213,7 @@ void KisDlgFilter::createMask()
         }
     }
 
-    if (!hasCurrentContext()) return;
     KisLayer *layer = qobject_cast<KisLayer*>(d->node.data());
-    if (!layer) return;
     KisFilterMaskSP mask = new KisFilterMask(d->view->image(), i18n("Filter Mask"));
     mask->setName(d->currentFilter->name());
     mask->initSelection(d->view->selection(), layer);
@@ -295,7 +229,6 @@ void KisDlgFilter::createMask()
 
 void KisDlgFilter::enablePreviewToggled(bool checked)
 {
-    d->previewDirty = true;
     if (checked) {
         d->updateCompressor.start();
     } else if (d->filterManager->isStrokeRunning()) {
@@ -313,7 +246,7 @@ void KisDlgFilter::filterSelectionChanged()
     KisFilterSP filter = d->uiFilterDialog.filterSelection->currentFilter();
     setDialogTitle(filter);
     d->currentFilter = filter;
-    d->previewDirty = true;
-    updateFilterButtons();
+    const bool multiframeEnabled = d->uiFilterDialog.chkFilterSelectedFrames->isChecked();
+    d->uiFilterDialog.pushButtonCreateMaskEffect->setEnabled(filter.isNull() ? false : (filter->supportsAdjustmentLayers() && !multiframeEnabled));
     d->updateCompressor.start();
 }

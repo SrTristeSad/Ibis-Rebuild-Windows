@@ -1,4 +1,4 @@
-name: Krita foundation
+name: Independent Rebuild Studio
 on:
   push:
     branches: [main]
@@ -8,34 +8,19 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: krita-foundation-${{ github.ref }}
+  group: rebuild-studio-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  source-contract:
-    name: Validate upstream and Studio patch
+  architecture:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch pinned source and apply changes
-        run: bash scripts/prepare-source.sh
-      - name: Validate native action mappings
-        run: python3 tests/test_studio_contract.py upstream/krita
-      - name: Install Qt for binding unit tests
-        run: sudo apt-get update && sudo apt-get install -y qt6-base-dev
-      - name: Compile and test the command adapter
-        run: |
-          g++ -std=c++17 -fPIC -I upstream/krita/libs/ui tests/test_studio_binding.cpp \
-            $(pkg-config --cflags --libs Qt6Widgets) -o /tmp/test-studio-binding
-          QT_QPA_PLATFORM=offscreen /tmp/test-studio-binding
-          g++ -std=c++17 -fPIC -I upstream/krita/libs/ui tests/test_studio_text_layer_info.cpp \
-            $(pkg-config --cflags --libs Qt6Core) -o /tmp/test-studio-text-layer-info
-          /tmp/test-studio-text-layer-info
-          g++ -std=c++17 -fPIC -I upstream/krita/libs/ui tests/test_studio_context.cpp \
-            $(pkg-config --cflags --libs Qt6Widgets) -o /tmp/test-studio-context
-          QT_QPA_PLATFORM=offscreen /tmp/test-studio-context
+      - run: bash scripts/prepare-source.sh
+      - run: python3 tests/test_architecture.py
+      - run: cmake -S . -B /tmp/rebuild-configure
   windows:
-    name: Compile and smoke test Windows x64
-    needs: source-contract
+    needs: architecture
+    name: Build independent Windows x64 app and test native engine
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -48,9 +33,10 @@ jobs:
             base-devel
             curl
             git
+            python
             mingw-w64-clang-x86_64-cmake
             mingw-w64-clang-x86_64-ninja
-      - name: Build patched Krita and verify version
+      - name: Build and exercise the independent executable's engine
         shell: msys2 {0}
         run: bash scripts/build-msys2.sh
       - uses: actions/upload-artifact@v4

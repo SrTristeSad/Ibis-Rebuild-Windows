@@ -35,8 +35,6 @@ public:
     void updateGUI();
 
     void apply(KisFilterConfigurationSP filterConfig);
-    bool applyWithIntensity(KisFilterConfigurationSP filterConfig, int intensityPercent);
-    void showStudioFilterDialog(const QString &filterId);
     void finish();
     //! Cancel current running stroke
     void cancelRunningStroke();
@@ -52,8 +50,7 @@ public:
 private Q_SLOTS:
 
     void insertFilter(const QString &name);
-    void showFilterDialog(const QString &filterId, KisFilterConfigurationSP overrideDefaultConfig = nullptr,
-                          bool forceDialog = false, int intensityPercent = 100);
+    void showFilterDialog(const QString &filterId, KisFilterConfigurationSP overrideDefaultConfig = nullptr);
     void reapplyLastFilter();
     void reapplyLastFilterReprompt();
 

@@ -32,8 +32,6 @@
 
 // krita/ui
 #include "KisViewManager.h"
-#include "KisDocument.h"
-#include "KisView.h"
 #include "kis_canvas2.h"
 #include <kis_bookmarked_configuration_manager.h>
 
@@ -55,14 +53,9 @@ struct KisFilterManager::Private {
     KisKActionCollection *actionCollection = nullptr;
     KisActionManager *actionManager = nullptr;
     KisViewManager *view = nullptr;
-    QPointer<KisView> lastView;
 
     KisFilterConfigurationSP lastConfiguration;
     KisFilterConfigurationSP currentlyAppliedConfiguration;
-    int lastIntensityPercent = 100;
-    int currentlyAppliedIntensityPercent = 100;
-    KisImageSP strokeImage;
-    KisNodeSP strokeNode;
     KisStrokeId currentStrokeId;
     KisFilterStrokeStrategy::ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage;
     KisFilterStrokeStrategy::IdleBarrierData::IdleBarrierCookie idleBarrierCookie;
@@ -90,11 +83,7 @@ KisFilterManager::~KisFilterManager()
 
 void KisFilterManager::setView(QPointer<KisView>imageView)
 {
-    if (d->filterDialog && d->lastView != imageView) {
-        // A modeless preview must not survive a change of document/view.
-        d->filterDialog->reject();
-    }
-    d->lastView = imageView;
+    Q_UNUSED(imageView);
 }
 
 
@@ -184,30 +173,19 @@ void KisFilterManager::reapplyLastFilter()
 {
     if (!d->lastConfiguration) return;
 
-    if (applyWithIntensity(d->lastConfiguration, d->lastIntensityPercent)) finish();
+    apply(d->lastConfiguration);
+    finish();
 }
 
 void KisFilterManager::reapplyLastFilterReprompt()
 {
     if (!d->lastConfiguration) return;
 
-    showFilterDialog(d->lastConfiguration->name(), d->lastConfiguration, true, d->lastIntensityPercent);
+    showFilterDialog(d->lastConfiguration->name(), d->lastConfiguration);
 }
 
-void KisFilterManager::showStudioFilterDialog(const QString &filterId)
+void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfigurationSP overrideDefaultConfig)
 {
-    showFilterDialog(filterId, nullptr, true, 100);
-}
-
-void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfigurationSP overrideDefaultConfig,
-                                        bool forceDialog, int intensityPercent)
-{
-    if (!d->view || !d->view->document() || !d->view->document()->isReadWrite() ||
-        !d->view->image() || !d->view->activeNode()) return;
-    const KisNodeSP targetNode = d->view->activeNode();
-    KisImageSP targetImage = d->view->image();
-    KisFilterSP filter = KisFilterRegistry::instance()->value(filterId);
-    if (!filter) return;
     if (!d->view->activeNode()->isEditable()) {
         d->view->showFloatingMessage(i18n("Cannot apply filter to locked layer."),
                                       KisIconUtils::loadIcon("object-locked"));
@@ -215,8 +193,8 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
     }
 
     if (d->filterDialog && d->filterDialog->isVisible()) {
+        KisFilterSP filter = KisFilterRegistry::instance()->value(filterId);
         d->filterDialog->setFilter(filter, overrideDefaultConfig);
-        d->filterDialog->setIntensityPercent(intensityPercent);
         return;
     }
 
@@ -238,15 +216,16 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
         return;
     }
 
-    if (!d->view || !d->view->document() || !d->view->document()->isReadWrite()
-        || d->view->image().data() != targetImage.data()
-        || d->view->activeNode() != targetNode || !targetNode->isEditable()) return;
+    Q_ASSERT(d->view);
+    Q_ASSERT(d->view->activeNode());
 
     KisPaintDeviceSP dev = d->view->activeNode()->paintDevice();
     if (!dev) {
         warnKrita << "KisFilterManager::showFilterDialog(): Filtering was requested for illegal active layer!" << d->view->activeNode();
         return;
     }
+
+    KisFilterSP filter = KisFilterRegistry::instance()->value(filterId);
 
     if (dev->colorSpace()->willDegrade(filter->colorSpaceIndependence())) {
         // Warning bells!
@@ -269,11 +248,7 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
         }
     }
 
-    // A color-space warning can run a modal event loop.
-    if (!d->view || !d->view->document() || !d->view->document()->isReadWrite()
-        || d->view->image().data() != targetImage.data()
-        || d->view->activeNode() != targetNode || !targetNode->isEditable()) return;
-    if (forceDialog || filter->showConfigurationWidget()) {
+    if (filter->showConfigurationWidget()) {
         if (!d->filterDialog) {
             d->filterDialog = new KisDlgFilter(d->view , d->view->activeNode(), this, d->view->mainWindow());
             d->filterDialog->setAttribute(Qt::WA_DeleteOnClose); // make sure that the dialog is deleted when calling `done()`
@@ -282,58 +257,29 @@ void KisFilterManager::showFilterDialog(const QString &filterId, KisFilterConfig
         }
 
         d->filterDialog->setFilter(filter, overrideDefaultConfig);
-        d->filterDialog->setIntensityPercent(intensityPercent);
         d->filterDialog->setVisible(true);
     } else {
         KisFilterConfigurationSP defaultConfiguration =
             overrideDefaultConfig ? overrideDefaultConfig : filter->defaultConfiguration(KisGlobalResourcesInterface::instance());
-        if (applyWithIntensity(defaultConfiguration, 100)) finish();
+        apply(defaultConfiguration);
+        finish();
     }
 }
 
-void KisFilterManager::apply(KisFilterConfigurationSP filterConfig)
+void KisFilterManager::apply(KisFilterConfigurationSP _filterConfig)
 {
-    applyWithIntensity(filterConfig, 100);
-}
-
-bool KisFilterManager::applyWithIntensity(KisFilterConfigurationSP _filterConfig, int intensityPercent)
-{
-    intensityPercent = qBound(0, intensityPercent, 100);
-    if (intensityPercent == 0) {
-        if (d->currentStrokeId) cancelRunningStroke();
-        return false; // no stroke, undo entry, or auto-keyframe for zero strength
-    }
-    if (!_filterConfig || !d->view || !d->view->document() || !d->view->document()->isReadWrite()
-        || !d->view->activeNode() || !d->view->activeNode()->hasEditablePaintDevice()
-        || !d->view->activeNode()->isEditable()) return false;
-    const KisNodeSP targetNode = d->view->activeNode();
     KisFilterConfigurationSP filterConfig = _filterConfig->cloneWithResourcesSnapshot();
 
     KisFilterSP filter = KisFilterRegistry::instance()->value(filterConfig->name());
-    KisImageSP image = d->view->image();
-    if (!filter || !image) return false;
+    KisImageWSP image = d->view->image();
 
     if (d->currentStrokeId) {
-        if (d->strokeImage.data() != image.data() || d->strokeNode != d->view->activeNode()) {
-            cancelRunningStroke();
-            return false;
-        }
-        d->strokeImage->cancelStroke(d->currentStrokeId);
+        image->cancelStroke(d->currentStrokeId);
 
         d->currentStrokeId.clear();
         d->idleBarrierCookie.clear();
     } else {
         image->waitForDone();
-    }
-
-    if (!d->view->document() || !d->view->document()->isReadWrite()
-        || d->view->image().data() != image.data()
-        || d->view->activeNode() != targetNode || !targetNode->isEditable()) {
-        d->strokeImage.clear();
-        d->strokeNode.clear();
-        d->externalCancelUpdatesStorage.clear();
-        d->currentlyAppliedConfiguration.clear();
-        return false;
     }
 
     if (!d->externalCancelUpdatesStorage) {
@@ -354,15 +300,12 @@ bool KisFilterManager::applyWithIntensity(KisFilterConfigurationSP _filterConfig
     KisFilterStrokeStrategy *strategy = new KisFilterStrokeStrategy(filter,
                                                                     KisFilterConfigurationSP(filterConfig),
                                                                     resources,
-                                                                    d->externalCancelUpdatesStorage.toWeakRef(),
-                                                                    intensityPercent);
+                                                                    d->externalCancelUpdatesStorage.toWeakRef());
     {
         KConfigGroup group( KSharedConfig::openConfig(), "filterdialog");
         strategy->setForceLodModeIfPossible(group.readEntry("forceLodMode", true));
     }
 
-    d->strokeImage = image;
-    d->strokeNode = d->view->activeNode();
     d->currentStrokeId =
         image->startStroke(strategy);
 
@@ -378,19 +321,11 @@ bool KisFilterManager::applyWithIntensity(KisFilterConfigurationSP _filterConfig
     }
 
     d->currentlyAppliedConfiguration = filterConfig;
-    d->currentlyAppliedIntensityPercent = intensityPercent;
-    return true;
 }
 
 void KisFilterManager::finish()
 {
-    if (!d->currentStrokeId) return;
-    if (!d->view || !d->view->document() || !d->view->document()->isReadWrite()
-        || d->view->image().data() != d->strokeImage.data()
-        || d->view->activeNode() != d->strokeNode || !d->strokeNode->isEditable()) {
-        cancelRunningStroke();
-        return;
-    }
+    Q_ASSERT(d->currentStrokeId);
 
     if (d->filterAllSelectedFrames) {   // Apply filter to the other selected frames...
         KisImageSP image = d->view->image();
@@ -407,8 +342,7 @@ void KisFilterManager::finish()
         }
     }
 
-    d->strokeImage->endStroke(d->currentStrokeId);
-    d->currentStrokeId.clear();
+    d->view->image()->endStroke(d->currentStrokeId);
 
     KisFilterSP filter = KisFilterRegistry::instance()->value(d->currentlyAppliedConfiguration->name());
     if (filter->bookmarkManager()) {
@@ -417,30 +351,24 @@ void KisFilterManager::finish()
     }
 
     d->lastConfiguration = d->currentlyAppliedConfiguration;
-    d->lastIntensityPercent = d->currentlyAppliedIntensityPercent;
     d->reapplyAction->setEnabled(true);
     d->reapplyAction->setText(i18n("Apply Filter Again: %1", filter->name()));
 
     d->idleBarrierCookie.clear();
     d->currentlyAppliedConfiguration.clear();
-    d->strokeImage.clear();
-    d->strokeNode.clear();
-    d->externalCancelUpdatesStorage.clear();
 }
 
 void KisFilterManager::cancelRunningStroke()
 {
-    if (!d->currentStrokeId) return;
+    Q_ASSERT(d->currentStrokeId);
 
     // we should to notify the stroke that it should do the updates itself.
     d->externalCancelUpdatesStorage->shouldIssueCancellationUpdates.ref();
-    d->strokeImage->cancelStroke(d->currentStrokeId);
+    d->view->image()->cancelStroke(d->currentStrokeId);
 
     d->currentStrokeId.clear();
     d->idleBarrierCookie.clear();
     d->currentlyAppliedConfiguration.clear();
-    d->strokeImage.clear();
-    d->strokeNode.clear();
     d->externalCancelUpdatesStorage.clear();
 }
 
@@ -448,7 +376,7 @@ void KisFilterManager::cancelDialog()
 {
     cancelRunningStroke();
 
-    if (d->filterDialog) d->filterDialog->reject();
+    d->filterDialog->reject();
 }
 
 bool KisFilterManager::isStrokeRunning() const
@@ -473,14 +401,14 @@ bool KisFilterManager::filterAllSelectedFrames()
 
 void KisFilterManager::slotStrokeEndRequested()
 {
-    if (d->currentStrokeId && d->filterDialog && sender() == d->strokeImage.data()) {
+    if (d->currentStrokeId && d->filterDialog) {
         d->filterDialog->accept();
     }
 }
 
 void KisFilterManager::slotStrokeCancelRequested()
 {
-    if (d->currentStrokeId && d->filterDialog && sender() == d->strokeImage.data()) {
+    if (d->currentStrokeId && d->filterDialog) {
         d->filterDialog->reject();
     }
 }

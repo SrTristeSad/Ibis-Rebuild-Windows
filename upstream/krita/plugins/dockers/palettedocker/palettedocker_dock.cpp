@@ -18,11 +18,6 @@
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QString>
-#include <QUuid>
-#include <QMessageBox>
-#include <KConfigGroup>
-#include <KSharedConfig>
-#include <KisResourceModel.h>
 
 #include <kundo2stack.h>
 #include <KisSqueezedComboBox.h>
@@ -348,106 +343,6 @@ void PaletteDockerDock::slotSavePalette()
         m_paletteEditor->saveNewPaletteVersion();
         slotUpdateLblPaletteName();
     }
-}
-
-
-void PaletteDockerDock::showStudioFavorites(bool addCurrent)
-{
-    if (!m_view || !m_view->document() || !m_view->canvasBase() || !m_resourceProvider
-        || m_resourceProvider != m_view->canvasResourceProvider()
-        || m_resourceProvider->resourceManager() != m_view->canvasBase()->resourceManager()) return;
-
-    const QPointer<PaletteDockerDock> self(this);
-    const QPointer<KisCanvas2> canvas(m_view->canvasBase());
-    const QPointer<KisDocument> document(m_view->document());
-    const KoColor color = m_resourceProvider->fgColor();
-    auto sameCanvas = [&] {
-        return self && canvas && document && m_view && m_view->canvasBase() == canvas.data()
-            && m_view->document() == document.data() && m_resourceProvider
-            && m_resourceProvider == m_view->canvasResourceProvider()
-            && m_resourceProvider->resourceManager() == canvas->resourceManager();
-    };
-
-    KConfigGroup config(KSharedConfig::openConfig(), "studioColorSelector");
-    const int storedId = config.readEntry("favoritePaletteId", -1);
-    const QString storedKey = config.readEntry("favoritePaletteKey", QString());
-    KisResourceModel resources(ResourceType::Palettes);
-    KoColorSetSP palette;
-    // The unique filename prefix protects against resource-ID reuse and is
-    // stable across native versioned saves. Only active resources are used.
-    auto matchesKey = [&storedKey](const KoColorSetSP &candidate) {
-        return candidate && candidate->valid() && !storedKey.isEmpty()
-            && candidate->filename().startsWith(storedKey);
-    };
-    if (storedId >= 0) palette = resources.resourceForId(storedId).dynamicCast<KoColorSet>();
-    if (!matchesKey(palette)) {
-        palette.clear();
-        if (!storedKey.isEmpty()) {
-            for (int row = 0; row < resources.rowCount(); ++row) {
-                const auto candidate = resources.resourceForIndex(resources.index(row, 0)).dynamicCast<KoColorSet>();
-                if (matchesKey(candidate)) {
-                    palette = candidate;
-                    break;
-                }
-            }
-        }
-    }
-    if (!palette) {
-        if (!storedKey.isEmpty()) {
-            const auto choice = QMessageBox::question(this, i18n("Favorites palette missing"),
-                i18n("The previous favorites palette is unavailable. Create a new empty favorites palette?"),
-                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-            if (!sameCanvas() || choice != QMessageBox::Yes) return;
-        }
-        const QString key = QStringLiteral("studio-favorites-")
-            + QUuid::createUuid().toString(QUuid::WithoutBraces);
-        palette.reset(new KoColorSet());
-        palette->setPaletteType(KoColorSet::KPL);
-        palette->setName(i18n("Studio Favorites"));
-        palette->setFilename(key + palette->defaultFileExtension());
-        palette->setValid(true);
-        // The default native resource storage is global, not the current
-        // document. Deduplication prevents overwriting any other palette.
-        if (!resources.addResourceDeduplicateFileName(palette, QString()) || palette->resourceId() < 0) {
-            QMessageBox::warning(this, i18n("Favorites"), i18n("Could not create the favorites palette."));
-            return;
-        }
-        config.writeEntry("favoritePaletteKey", key);
-    }
-    config.writeEntry("favoritePaletteId", palette->resourceId());
-    config.sync();
-    if (!sameCanvas()) return;
-
-    show();
-    raise();
-    m_paletteChooser->setCurrentItem(palette);
-    if (!sameCanvas()) return;
-    if (m_currentColorSet != palette) slotSetColorSet(palette);
-    if (!sameCanvas() || m_currentColorSet != palette || m_model->colorSet() != palette) return;
-    if (!addCurrent) return;
-    if (palette->isLocked()) {
-        QMessageBox::information(this, i18n("Favorites"), i18n("Unlock the favorites palette before adding a color."));
-        return;
-    }
-
-    // Preserve the original KoColor, including its profile and channel
-    // precision. Equal native colors are not inserted twice.
-    for (const auto &name : palette->swatchGroupNames()) {
-        const auto group = palette->getGroup(name);
-        if (!group) continue;
-        for (const auto &entry : group->infoList()) {
-            if (entry.swatch.color() == color) return;
-        }
-    }
-    KisSwatch swatch;
-    swatch.setColor(color);
-    swatch.setName(i18nc("Name of a favorite color swatch", "Color %1", palette->colorCount() + 1));
-    swatch.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    m_model->addSwatch(swatch, KoColorSet::GLOBAL_GROUP_NAME);
-    // Native palette undo and versioned resource persistence; no RGB-only
-    // conversion, separate swatch files or custom history.
-    m_paletteEditor->saveNewPaletteVersion();
-    if (self) slotUpdateLblPaletteName();
 }
 
 

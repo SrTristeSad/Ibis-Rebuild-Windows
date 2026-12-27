@@ -671,52 +671,6 @@ void KisPainterTest::testOptimizedCopying()
 
 }
 
-void KisPainterTest::testFilterIntensityCopy()
-{
-    const KoColorSpace *cs = KoColorSpaceRegistry::instance()->rgb8();
-    KisPaintDeviceSP src = new KisPaintDevice(cs);
-    KisPaintDeviceSP dst = new KisPaintDevice(cs);
-    const QRect rect(0, 0, 3, 1);
-    src->fill(rect, KoColor(Qt::red, cs));
-    dst->fill(rect, KoColor(Qt::blue, cs));
-    KisPainter::copyAreaWithOpacity(src, dst, rect, nullptr, 0.0);
-    QColor color;
-    dst->pixel(0, 0, &color);
-    QCOMPARE(color, QColor(Qt::blue));
-
-    KisSelectionSP selection = new KisSelection();
-    selection->pixelSelection()->select(QRect(0, 0, 1, 1), 255);
-    selection->pixelSelection()->select(QRect(1, 0, 1, 1), 128);
-    selection->updateProjection();
-    KisPainter::copyAreaWithOpacity(src, dst, rect, selection, 0.5);
-    dst->pixel(0, 0, &color);
-    QVERIFY(qAbs(color.red() - 128) <= 2);
-    QVERIFY(qAbs(color.blue() - 127) <= 2);
-    QCOMPARE(color.alpha(), 255);
-    dst->pixel(1, 0, &color);
-    QVERIFY(qAbs(color.red() - 64) <= 2);
-    QVERIFY(qAbs(color.blue() - 191) <= 2);
-    dst->pixel(2, 0, &color);
-    QCOMPARE(color, QColor(Qt::blue));
-
-    // Transparent filter results are blended as COPY, not painted OVER.
-    src->clear();
-    dst->fill(rect, KoColor(Qt::blue, cs));
-    KisPainter::copyAreaWithOpacity(src, dst, rect, selection, 0.5);
-    dst->pixel(0, 0, &color);
-    QVERIFY(qAbs(color.alpha() - 128) <= 2);
-    dst->pixel(1, 0, &color);
-    QVERIFY(qAbs(color.alpha() - 191) <= 2);
-    dst->pixel(2, 0, &color);
-    QCOMPARE(color.alpha(), 255);
-
-    src->fill(rect, KoColor(Qt::red, cs));
-    dst->fill(rect, KoColor(Qt::blue, cs));
-    KisPainter::copyAreaWithOpacity(src, dst, rect, nullptr, 1.0);
-    dst->pixel(0, 0, &color);
-    QCOMPARE(color, QColor(Qt::red));
-}
-
 KISTEST_MAIN(KisPainterTest)
 
 

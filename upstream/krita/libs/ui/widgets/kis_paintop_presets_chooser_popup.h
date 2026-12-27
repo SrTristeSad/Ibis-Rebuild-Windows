@@ -14,7 +14,6 @@
 #include <brushengine/kis_paintop_preset.h>
 
 class KoResource;
-class KisResourceItemChooser;
 
 class KRITAUI_EXPORT KisPaintOpPresetsChooserPopup : public QWidget
 {
@@ -25,7 +24,6 @@ public:
     
     void updateViewSettings();
     void setResponsiveness(bool value);
-    KisResourceItemChooser *itemChooser() const;
 public Q_SLOTS:
     void canvasResourceChanged(KisPaintOpPresetSP  preset);
     void slotThemeChanged();

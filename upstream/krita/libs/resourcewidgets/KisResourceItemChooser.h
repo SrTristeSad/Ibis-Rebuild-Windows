@@ -72,9 +72,6 @@ public:
 
     KisTagFilterResourceProxyModel *tagFilterModel() const;
 
-    /// Select through the native tag combo, keeping its UI and filter in sync.
-    void setCurrentTag(const QString &tagUrl);
-
     /// Show the button for changing the view mode.
     /// Default is false.
     void showViewModeBtn(bool visible);

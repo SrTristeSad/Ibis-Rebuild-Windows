@@ -40,16 +40,6 @@ protected Q_SLOTS:
     void updateLayout();
 
 private:
-    void updateQuickActions();
-    void openFavorites(bool addCurrent);
-    bool hasActiveCanvas() const;
-    QToolButton *m_quickPicker;
-    QToolButton *m_quickFill;
-    QToolButton *m_quickHistory;
-    QToolButton *m_quickFavorites;
-    QToolButton *m_quickAddFavorite;
-    QMetaObject::Connection m_quickViewConnection;
-
     KisColorSelectorContainer* m_colorSelectorContainer;
     KisColorHistory* m_colorHistoryWidget;
     KisCommonColors* m_commonColorsWidget;

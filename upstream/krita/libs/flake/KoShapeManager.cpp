@@ -372,7 +372,6 @@ void KoShapeManager::setShapes(const QList<KoShape *> &shapes, Repaint repaint)
     Q_FOREACH (KoShape *shape, shapes) {
         addShape(shape, repaint);
     }
-    Q_EMIT shapeStructureChanged();
 }
 
 void KoShapeManager::addShape(KoShape *shape, Repaint repaint)
@@ -405,7 +404,6 @@ void KoShapeManager::addShape(KoShape *shape, Repaint repaint)
             addShape(containerShape, repaint);
         }
     }
-    Q_EMIT shapeStructureChanged();
 }
 
 void KoShapeManager::remove(KoShape *shape)
@@ -439,7 +437,6 @@ void KoShapeManager::remove(KoShape *shape)
             remove(containerShape);
         }
     }
-    Q_EMIT shapeStructureChanged();
 }
 
 KoShapeManager::ShapeInterface::ShapeInterface(KoShapeManager *_q)

@@ -882,30 +882,6 @@ void NodeDelegate::drawVisibilityIcon(QPainter *p, const QStyleOptionViewItem &o
 void NodeDelegate::drawDecoration(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
     KisNodeViewColorScheme scm;
-    const auto textInfo = index.data(KisNodeModel::StudioTextLayerInfoRole).toMap();
-    if (textInfo.value(QStringLiteral("textCount")).toInt() > 0) {
-        // Use the existing type-icon slot: the actual composited thumbnail,
-        // lock, visibility and group expansion controls remain untouched.
-        const bool mixed = textInfo.value(QStringLiteral("otherCount")).toInt() > 0;
-        QRect rc = kisGrowRect(decorationClickRect(option, index),
-                                -(scm.decorationMargin() + scm.border()));
-        const QRect mark(rc.topLeft() - QPoint(0, 1), QSize(rc.width(), scm.decorationSize()));
-        if (mark.isValid()) {
-            p->save();
-            p->setClipRect(mark);
-            QFont font = p->font();
-            font.setBold(true);
-            font.setPixelSize(qMax(1, qMin(mark.height() - 2, mixed ? mark.width() / 2 + 1 : mark.width() - 2)));
-            p->setFont(font);
-            const bool enabled = option.state.testFlag(QStyle::State_Enabled);
-            const auto group = enabled ? QPalette::Active : QPalette::Disabled;
-            p->setPen(option.palette.color(group, option.state.testFlag(QStyle::State_Selected)
-                ? QPalette::HighlightedText : QPalette::Text));
-            p->drawText(mark, Qt::AlignCenter, mixed ? QStringLiteral("T+") : QStringLiteral("T"));
-            p->restore();
-        }
-        return;
-    }
     QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
 
     if (!icon.isNull()) {

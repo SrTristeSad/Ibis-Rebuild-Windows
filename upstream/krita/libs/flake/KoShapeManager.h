@@ -265,8 +265,6 @@ Q_SIGNALS:
     void selectionContentChanged();
     /// emitted when any object changed (moved/rotated etc)
     void contentChanged();
-    /// Shape membership changed, including shapes with no rendered pixels.
-    void shapeStructureChanged();
 
     /// Emitted upon update and used to update the canvas.
     void forwardUpdate();

@@ -8,7 +8,6 @@
 #include "kis_color_history.h"
 #include "kis_canvas2.h"
 #include "KisViewManager.h"
-#include "KisView.h"
 #include "kis_canvas_resource_provider.h"
 
 #include <KoCompositeOpRegistry.h>
@@ -23,8 +22,8 @@ Q_GLOBAL_STATIC(KisColorHistoryNotifier, s_color_history_change_notifier);
 
 KisColorHistory::KisColorHistory(QWidget *parent)
     : KisColorPatches("lastUsedColors", parent)
-    , m_document(nullptr)
-    , m_resourceProvider(nullptr)
+    , m_document(0)
+    , m_resourceProvider(0)
 {
     m_clearButton = new QToolButton(this);
     m_clearButton->setIcon(KisIconUtils::loadIcon("dialog-cancel-16"));
@@ -42,16 +41,15 @@ KisColorHistory::KisColorHistory(QWidget *parent)
 
 void KisColorHistory::unsetCanvas()
 {
-    if (m_resourceProvider) m_resourceProvider->disconnect(this);
-    m_resourceProvider = nullptr;
-    m_document = nullptr;
+    m_resourceProvider = 0;
+    m_document = 0;
 
     KisColorPatches::unsetCanvas();
 }
 
 void KisColorHistory::setCanvas(KisCanvas2 *canvas)
 {
-    if (!canvas || !canvas->imageView()) { unsetCanvas(); return; }
+    if (!canvas) return;
 
     KisColorPatches::setCanvas(canvas);
 
@@ -60,7 +58,7 @@ void KisColorHistory::setCanvas(KisCanvas2 *canvas)
     }
 
     m_resourceProvider = canvas->imageView()->resourceProvider();
-    m_document = canvas->imageView()->document();
+    m_document = canvas->viewManager()->document();
 
     setColors(colorHistory());
 

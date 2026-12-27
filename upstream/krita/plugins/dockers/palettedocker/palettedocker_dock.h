@@ -54,11 +54,6 @@ public: //KoResourceServerObserver
     void removingResource(QSharedPointer<KoColorSet> resource) override;
     void resourceChanged(QSharedPointer<KoColorSet> resource) override;
 
-public Q_SLOTS:
-    // Called by the compact color selector; native palette storage and view
-    // remain the owner of the favorite swatches.
-    void showStudioFavorites(bool addCurrent);
-
 private Q_SLOTS:
     void slotContextMenu(const QModelIndex &);
 

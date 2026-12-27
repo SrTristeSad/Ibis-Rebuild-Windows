@@ -199,27 +199,6 @@ void KisPainter::copyAreaOptimized(const QPoint &dstPt,
     }
 }
 
-void KisPainter::copyAreaWithOpacity(KisPaintDeviceSP src, KisPaintDeviceSP dst,
-                                     const QRect &rect, KisSelectionSP selection, qreal opacity)
-{
-    if (opacity <= 0.0 || rect.isEmpty()) return;
-    if (opacity >= 1.0) {
-        copyAreaOptimized(rect.topLeft(), src, dst, rect, selection);
-        return;
-    }
-    const QRect clipped = selection ? rect & selection->selectedRect() : rect;
-    if (clipped.isEmpty() || ((src->extent() & clipped).isEmpty()
-                            && (dst->extent() & clipped).isEmpty())) return;
-
-    // COPY mixes alpha and premultiplied colors, and multiplies opacity
-    // by the native selection. OVER is not equivalent (e.g. alpha filters).
-    KisPainter painter(dst);
-    painter.setSelection(selection);
-    painter.setCompositeOpId(COMPOSITE_COPY);
-    painter.setOpacityF(opacity);
-    painter.bitBlt(clipped.topLeft(), src, clipped);
-}
-
 KisPaintDeviceSP KisPainter::convertToAlphaAsAlpha(KisPaintDeviceSP src)
 {
     const KoColorSpace *srcCS = src->colorSpace();

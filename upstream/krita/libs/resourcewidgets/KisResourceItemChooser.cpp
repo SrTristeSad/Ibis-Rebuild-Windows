@@ -324,11 +324,6 @@ void KisResourceItemChooser::setListViewMode(ListViewMode newViewMode)
     }
 }
 
-void KisResourceItemChooser::setCurrentTag(const QString &tagUrl)
-{
-    d->tagManager->tagChooserWidget()->setCurrentItem(tagUrl);
-}
-
 KisTagFilterResourceProxyModel *KisResourceItemChooser::tagFilterModel() const
 {
     return d->tagFilterProxyModel;

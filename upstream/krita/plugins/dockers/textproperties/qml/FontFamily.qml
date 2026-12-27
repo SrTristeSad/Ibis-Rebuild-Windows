@@ -85,7 +85,7 @@ CollapsibleGroupProperty {
                     fontFamilies[0] = resourceName;
 
                     //Force update font families, as changing an element in an array no longer calls onChanged
-                    fontFamilies = fontFamilies.slice();
+                    fontFamilies = [fontFamilies];
 
                 } else {
                     fontFamilies = [resourceName];

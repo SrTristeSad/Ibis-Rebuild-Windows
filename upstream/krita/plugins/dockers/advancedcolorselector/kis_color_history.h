@@ -8,7 +8,6 @@
 #define KIS_COLOR_HISTORY_H
 
 #include "kis_color_patches.h"
-#include <QPointer>
 
 class QToolButton;
 class KisCanvasResourceProvider;
@@ -45,8 +44,8 @@ private:
     bool m_history_per_document = false;
 
     QToolButton* m_clearButton;
-    QPointer<KisDocument> m_document; // Color history is now stored in the document
-    QPointer<KisCanvasResourceProvider> m_resourceProvider; // to disconnect...
+    KisDocument *m_document; // Color history is now stored in the document
+    KisCanvasResourceProvider  *m_resourceProvider; // to disconnect...
 };
 
 // Singleton instance to update color history when there are multiple windows that must have it in sync.

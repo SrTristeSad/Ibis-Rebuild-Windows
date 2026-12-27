@@ -139,7 +139,6 @@
 #include "kis_statusbar.h"
 #include "KisView.h"
 #include "KisViewManager.h"
-#include "KisStudioActionAdapter.h"
 #include "thememanager.h"
 #include "kis_animation_importer.h"
 #include "dialogs/kis_dlg_import_image_sequence.h"
@@ -593,9 +592,6 @@ KisMainWindow::KisMainWindow(QUuid uuid)
 
     // Make sure the python plugins create their actions in time
     KisPart::instance()->notifyMainWindowIsBeingCreated(this);
-
-    // Bind the Studio UI only after native actions have been registered.
-    new KisStudioActionAdapter(actionCollection(), d->viewManager, this);
 
     // If we have customized the toolbars, load that first
     setLocalXMLFile(KoResourcePaths::locateLocal("data", "krita5.xmlgui"));
@@ -3213,12 +3209,6 @@ void KisMainWindow::applyToolBarLayout()
     Q_FOREACH (KisToolBar *toolBar, toolBars()) {
         toolBar->layout()->setSpacing(4);
         toolBar->setStyleSheet("QToolBar { border: none }"); // has a border in "Fusion" style that people don't like
-
-        // Our compact drawing bar is the discoverable entry point for beginners.
-        // Keep the existing Krita action objects and their enabled/checked state.
-        if (toolBar->objectName() == QStringLiteral("rebuildQuickTools")) {
-            toolBar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        }
 
         // Hide text for buttons with an icon in the toolbar
         Q_FOREACH (QAction *ac, toolBar->actions()){

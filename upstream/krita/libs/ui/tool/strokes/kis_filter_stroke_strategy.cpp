@@ -39,7 +39,6 @@ struct KisFilterStrokeStrategy::Private {
         , image(rhs.image)
         , updatesFacade(rhs.updatesFacade)
         , levelOfDetail(0)
-        , intensityPercent(rhs.intensityPercent)
         , cancelledUpdates(rhs.cancelledUpdates)
 
     {
@@ -54,7 +53,6 @@ struct KisFilterStrokeStrategy::Private {
     KisImageSP image;
     KisUpdatesFacade *updatesFacade;
     int levelOfDetail;
-    int intensityPercent = 100;
 
     ExternalCancelUpdatesStorageSP cancelledUpdates;
     QRect nextExternalUpdateRect;
@@ -141,8 +139,7 @@ KisFilterStrokeStrategy::KisFilterStrokeStrategy(KisFilterSP filter, KisFilterCo
 KisFilterStrokeStrategy::KisFilterStrokeStrategy(KisFilterSP filter,
                                                  KisFilterConfigurationSP filterConfig,
                                                  KisResourcesSnapshotSP resources,
-                                                 ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage,
-                                                 int intensityPercent)
+                                                 ExternalCancelUpdatesStorageSP externalCancelUpdatesStorage)
     : KisStrokeStrategyUndoCommandBased(kundo2_i18nc("Filter as an effect", "Filter \"%1\"", filter->name()),
                                         false,
                                         resources->image().data())
@@ -156,7 +153,6 @@ KisFilterStrokeStrategy::KisFilterStrokeStrategy(KisFilterSP filter,
     m_d->image = resources->image();
     m_d->updatesFacade = resources->image().data();
     m_d->levelOfDetail = 0;
-    m_d->intensityPercent = qBound(0, intensityPercent, 100);
     m_d->cancelledUpdates = externalCancelUpdatesStorage;
 
     setNeedsExplicitCancel(true);
@@ -291,11 +287,7 @@ void KisFilterStrokeStrategy::doStrokeCallback(KisStrokeJobData *data)
             // Make a transaction, change the target device, and "end" transaction.
             // Should be useful for undoing later.
             QScopedPointer<KisTransaction> workingTransaction( new KisTransaction(shared->targetDevice()) );
-            // Preserve the native full-strength fast path; partially blend
-            // the filtered device back into the original using native COPY.
-            KisPainter::copyAreaWithOpacity(shared->filterDevice, shared->targetDevice(),
-                                            shared->processRect, shared->selection(),
-                                            m_d->intensityPercent / 100.0);
+            KisPainter::copyAreaOptimized(shared->processRect.topLeft(), shared->filterDevice, shared->targetDevice(), shared->processRect, shared->selection());
             runAndSaveCommand( toQShared(workingTransaction->endAndTake()), KisStrokeJobData::BARRIER, KisStrokeJobData::EXCLUSIVE );
 
             if (shared->shouldRedraw()) {

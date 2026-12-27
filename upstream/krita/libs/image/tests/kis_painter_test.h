@@ -51,7 +51,6 @@ private Q_SLOTS:
 
 
     void testOptimizedCopying();
-    void testFilterIntensityCopy();
 };
 
 #endif

@@ -156,8 +156,3 @@ void KisPaintOpPresetsChooserPopup::setResponsiveness(bool value)
 {
     m_d->uiWdgPaintOpPresets.wdgPresetChooser->itemChooser()->setResponsiveness(value);
 }
-
-KisResourceItemChooser *KisPaintOpPresetsChooserPopup::itemChooser() const
-{
-    return m_d->uiWdgPaintOpPresets.wdgPresetChooser->itemChooser();
-}
