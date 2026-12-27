@@ -193,6 +193,92 @@ int main(int argc,char **argv) {
     CHECK(effects.applyFilter(invert));
     CHECK(effects.projection()==composited);
     CHECK(!effects.previewFilter({"gaussian blur",100,{{"horizRadius",3},{"vertRadius",3}}}).isNull());
+    // Editable native SVG text: changing properties regenerates only its layer.
+    rebuild::Document typography(256,160);
+    CHECK(!typography.fontFamilies().isEmpty());
+    rebuild::TextSettings text;
+    text.content=QStringLiteral("Texto <&>\nEdição");
+    text.position=QPointF(12,40);
+    text.fontSize=24;
+    text.color=Qt::red;
+    const auto blankText=typography.projection();
+    CHECK(typography.addTextLayer("Title",text));
+    CHECK(typography.activeLayer()==1 && typography.layers()[1].text);
+    CHECK(!typography.layers()[0].text && !typography.textLayer(0).has_value());
+    CHECK(typography.textLayer(1)->content==text.content);
+    CHECK(!typography.textBounds(1).isEmpty());
+    const QImage redText=typography.projection();
+    CHECK(redText!=blankText);
+    bool redGlyph=false;
+    for (int y=0;y<redText.height();++y)
+        for (int x=0;x<redText.width();++x) {
+            const QColor c=redText.pixelColor(x,y);
+            if (c.alpha()>128 && c.red()>200 && c.blue()<70) redGlyph=true;
+        }
+    CHECK(redGlyph);
+    CHECK(!typography.layerThumbnail(1).isNull());
+    text.content=QStringLiteral("Novo texto");
+    text.color=Qt::blue;
+    text.outlineColor=Qt::green;
+    text.outlineWidth=2;
+    text.fontWeight=700;
+    text.italic=true;
+    text.fontSize=30;
+    text.letterSpacing=1;
+    text.lineSpacing=1.5;
+    text.alignment=rebuild::TextAlignment::Center;
+    text.position=QPointF(130,80);
+    text.rotation=12;
+    text.scaleX=1.1;
+    text.scaleY=0.9;
+    CHECK(typography.setTextLayer(1,text));
+    CHECK(typography.textLayer(1)->content==text.content);
+    CHECK(typography.textLayer(1)->fontWeight==700);
+    CHECK(typography.textLayer(1)->rotation==12);
+    const QImage blueText=typography.projection();
+    CHECK(blueText!=redText && blueText!=blankText);
+    bool blueGlyph=false,greenOutline=false;
+    for (int y=0;y<blueText.height();++y)
+        for (int x=0;x<blueText.width();++x) {
+            const QColor c=blueText.pixelColor(x,y);
+            if (c.alpha()>128 && c.blue()>140 && c.red()<70) blueGlyph=true;
+            if (c.alpha()>128 && c.green()>140 && c.blue()<100) greenOutline=true;
+        }
+    CHECK(blueGlyph && greenOutline);
+    rebuild::TextSettings invalid=text;
+    invalid.fontSize=0;
+    CHECK(!typography.setTextLayer(1,invalid));
+    CHECK(typography.projection()==blueText);
+    CHECK(!typography.stroke({{10,10}},rebuild::Brush{}));
+    CHECK(!typography.fill(Qt::red));
+    CHECK(!typography.floodFill(QPoint(10,10),Qt::red));
+    CHECK(!typography.applyFilter({"invert",100,{}}));
+    CHECK(!typography.setLayerAlphaLocked(1,true));
+    CHECK(typography.selectRectangle(QRect(0,0,20,20)));
+    CHECK(!typography.transformSelection(QPointF(5,5)));
+    typography.clearSelection();
+    CHECK(typography.setLayerVisible(1,false));
+    CHECK(typography.projection()==blankText);
+    CHECK(typography.setLayerVisible(1,true));
+    CHECK(typography.moveLayer(1,0));
+    CHECK(typography.activeLayer()==0 && typography.isTextLayer(0));
+    CHECK(typography.textLayer(0)->content==text.content);
+    CHECK(typography.setLayerOpacity(0,50));
+    CHECK(typography.projection()!=blueText);
+    CHECK(typography.setLayerOpacity(0,100));
+    text.content.clear();
+    CHECK(typography.setTextLayer(0,text));
+    CHECK(typography.isTextLayer(0) && typography.projection()==blankText);
+    text.content=QStringLiteral("Editável");
+    CHECK(typography.setTextLayer(0,text));
+    const QImage retained=typography.projection();
+    CHECK(retained!=blankText);
+    CHECK(typography.rasterizeTextLayer(0));
+    CHECK(!typography.isTextLayer(0) && typography.projection()==retained);
+    CHECK(typography.fill(Qt::red));
+    CHECK(typography.addTextLayer("Remove text",text));
+    CHECK(typography.removeLayer(2));
+    CHECK(!typography.isTextLayer(2));
     // Rulers, perspective and native symmetry are document-local.
     rebuild::Document guides(64,64);
     using rebuild::GuideType;

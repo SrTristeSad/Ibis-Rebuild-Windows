@@ -35,6 +35,13 @@
 #include <QDir>
 #include <QSettings>
 #include <QSet>
+#include <QPainter>
+#include <QXmlStreamWriter>
+#include <QSharedPointer>
+#include <KoSvgTextShape.h>
+#include <KoSvgTextShapeMarkupConverter.h>
+#include <KoShapeManager.h>
+#include <KoFontRegistry.h>
 #include <KoResourcePaths.h>
 #include <KisResourceLoaderRegistry.h>
 #include <KisResourceLoader.h>
@@ -85,6 +92,113 @@ bool clipLine(const QPointF &p, const QPointF &d, const QRectF &bounds,
     return clipAxis(p.x(),d.x(),bounds.left(),bounds.right())
         && clipAxis(p.y(),d.y(),bounds.top(),bounds.bottom())
         && qIsFinite(lo) && qIsFinite(hi);
+}
+// Native SVG text is owned by the adapter; the associated paint layer is
+// only its projection cache, so it participates in ordinary compositing
+// without loading the Krita window or vector-layer UI.
+struct TextEntry {
+    TextSettings settings;
+    QSharedPointer<KoSvgTextShape> shape;
+    QRectF bounds;
+};
+struct PreparedText {
+    TextEntry entry;
+    QImage pixels;
+    QRect area;
+};
+bool validText(const TextSettings &t) {
+    if (t.content.size()>4096 || t.fontFamily.trimmed().isEmpty() ||
+        t.fontFamily.size()>256 || !finitePoint(t.position) ||
+        qAbs(t.position.x())>65536 || qAbs(t.position.y())>65536 ||
+        !t.color.isValid() || !t.outlineColor.isValid() ||
+        t.fontWeight<100 || t.fontWeight>900) return false;
+    const auto within=[](qreal v,qreal lo,qreal hi) {
+        return qIsFinite(v) && v>=lo && v<=hi;
+    };
+    if (!within(t.fontSize,1,512) || !within(t.outlineWidth,0,64) ||
+        !within(t.letterSpacing,-128,128) || !within(t.lineSpacing,0.5,4) ||
+        !within(t.scaleX,0.05,8) || !within(t.scaleY,0.05,8) ||
+        !within(t.rotation,-36000,36000)) return false;
+    switch (t.alignment) {
+    case TextAlignment::Left: case TextAlignment::Center: case TextAlignment::Right: break;
+    default: return false;
+    }
+    for (const QChar c:t.content)
+        if (c.unicode()<32 && c!='\n' && c!='\r' && c!='\t') return false;
+    return true;
+}
+std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canvas) {
+    if (!validText(t)) return std::nullopt;
+    QString svg;
+    QXmlStreamWriter xml(&svg);
+    const auto number=[](qreal v){ return QString::number(v,'g',15); };
+    xml.writeStartElement("text");
+    xml.writeAttribute("xml:space","preserve");
+    xml.writeAttribute("font-family",t.fontFamily);
+    xml.writeAttribute("font-size",number(t.fontSize));
+    xml.writeAttribute("font-weight",QString::number(t.fontWeight));
+    xml.writeAttribute("font-style",t.italic ? "italic" : "normal");
+    xml.writeAttribute("text-anchor",t.alignment==TextAlignment::Center ? "middle" :
+        t.alignment==TextAlignment::Right ? "end" : "start");
+    xml.writeAttribute("letter-spacing",number(t.letterSpacing));
+    xml.writeAttribute("fill",t.color.name(QColor::HexRgb));
+    xml.writeAttribute("fill-opacity",number(t.color.alphaF()));
+    xml.writeAttribute("stroke",t.outlineWidth>0 ? t.outlineColor.name(QColor::HexRgb) : "none");
+    xml.writeAttribute("stroke-width",number(t.outlineWidth));
+    xml.writeAttribute("stroke-opacity",number(t.outlineColor.alphaF()));
+    xml.writeAttribute("stroke-linejoin","round");
+    // Explicit SVG baseline positions preserve empty lines and alignment.
+    QString normalized=t.content;
+    normalized.replace("\r\n","\n").replace('\r','\n');
+    const auto lines=normalized.split('\n');
+    if (lines.size()>256) return std::nullopt;
+    for (int i=0;i<lines.size();++i) {
+        if (lines[i].isEmpty()) continue;
+        xml.writeStartElement("tspan");
+        xml.writeAttribute("x","0");
+        xml.writeAttribute("y",number(i*t.fontSize*t.lineSpacing));
+        xml.writeCharacters(lines[i]);
+        xml.writeEndElement();
+    }
+    xml.writeEndElement();
+    if (xml.hasError()) return std::nullopt;
+    PreparedText prepared;
+    prepared.entry.settings=t;
+    auto shape=QSharedPointer<KoSvgTextShape>::create();
+    if (!t.content.trimmed().isEmpty()) {
+        KoSvgTextShapeMarkupConverter converter(shape.data());
+        if (!converter.convertFromSvg(svg,QString(),QRectF(canvas),72.0)) return std::nullopt;
+    }
+    QTransform transform;
+    transform.translate(t.position.x(),t.position.y());
+    transform.rotate(t.rotation);
+    transform.scale(t.scaleX,t.scaleY);
+    shape->setTransformation(transform);
+    prepared.entry.shape=shape;
+    if (t.content.trimmed().isEmpty()) return prepared;
+    shape->relayout();
+    prepared.entry.bounds=shape->boundingRect();
+    const QRectF bounds=prepared.entry.bounds;
+    if (!finitePoint(bounds.topLeft()) || !finitePoint(bounds.bottomRight())) return std::nullopt;
+    // Bound the allocation to the canvas and retain the vector even if hidden
+    // outside it. Include antialiasing and stroke margins around glyph bounds.
+    if (!bounds.isEmpty()) {
+        const qreal margin=2+t.outlineWidth*qMax(t.scaleX,t.scaleY);
+        prepared.area=bounds.adjusted(-margin,-margin,margin,margin)
+            .intersected(QRectF(canvas)).toAlignedRect().intersected(canvas);
+    }
+    if (!prepared.area.isEmpty()) {
+        prepared.pixels=QImage(prepared.area.size(),QImage::Format_ARGB32);
+        if (prepared.pixels.isNull()) return std::nullopt;
+        prepared.pixels.fill(Qt::transparent);
+        QPainter painter(&prepared.pixels);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setRenderHint(QPainter::TextAntialiasing);
+        painter.translate(-prepared.area.topLeft());
+        painter.setClipRect(prepared.area);
+        KoShapeManager::renderSingleShape(shape.data(),painter);
+    }
+    return prepared;
 }
 // Register the native resource types needed by the initial pixel-paintop
 // adapter. All resources stay in the independent application's data path.
@@ -220,6 +334,21 @@ struct Document::Impl {
     int active = -1;
     KisSelectionSP selection;
     QMap<QString, KisPaintOpPresetSP> presets;
+    QMap<const KisPaintLayer*,TextEntry> texts;
+    bool paintable(int index) const { return valid(index) && !texts.contains(layers[index].data()); }
+    void commitText(int index, const PreparedText &prepared) {
+        image->waitForDone();
+        auto node=layers[index];
+        auto device=node->paintDevice();
+        const QRect previous=device->exactBounds().intersected(image->bounds());
+        device->clear();
+        if (!prepared.area.isEmpty())
+            device->convertFromQImage(prepared.pixels,nullptr,prepared.area.x(),prepared.area.y());
+        texts.insert(node.data(),prepared.entry);
+        const QRect dirty=previous.united(prepared.area);
+        if (!dirty.isEmpty()) node->setDirty(dirty);
+        refresh();
+    }
     GuideSettings guide;
     SymmetrySettings symmetry;
     KisSelectionSP newSelection() const {
@@ -233,7 +362,7 @@ struct Document::Impl {
         image = new KisImage(new KisDumbUndoStore(), width, height, cs, QStringLiteral("Drawing"));
         symmetry.center = QPointF(width/2.0,height/2.0);
     }
-    ~Impl() { image->waitForDone(); layers.clear(); }
+    ~Impl() { image->waitForDone(); texts.clear(); layers.clear(); }
     bool valid(int index) const { return index >= 0 && index < layers.size(); }
     void refresh() {
         image->refreshGraphAsync();
@@ -250,7 +379,8 @@ QVector<Layer> Document::layers() const {
     QVector<Layer> result;
     for (const auto &node : d->layers) {
         result.append(Layer{node->name(), node->visible(), qRound(node->opacity() * 100.0 / 255),
-                           node->compositeOpId(), node->alphaLocked(), node->alphaChannelDisabled()});
+                           node->compositeOpId(), node->alphaLocked(), node->alphaChannelDisabled(),
+                           d->texts.contains(node.data())});
     }
     return result;
 }
@@ -272,10 +402,49 @@ bool Document::addLayer(const QString &name) {
     d->refresh();
     return true;
 }
+QStringList Document::fontFamilies() const {
+    QStringList result;
+    for (const auto &family:KoFontRegistry::instance()->collectRepresentations())
+        if (!family.fontFamilyName.isEmpty()) result.append(family.fontFamilyName);
+    result.removeDuplicates();
+    result.sort(Qt::CaseInsensitive);
+    return result;
+}
+bool Document::addTextLayer(const QString &name, const TextSettings &text) {
+    if (name.trimmed().isEmpty()) return false;
+    const auto prepared=prepareText(text,d->image->bounds());
+    if (!prepared || !addLayer(name)) return false;
+    d->commitText(d->active,*prepared);
+    return true;
+}
+bool Document::isTextLayer(int index) const {
+    return d->valid(index) && d->texts.contains(d->layers[index].data());
+}
+std::optional<TextSettings> Document::textLayer(int index) const {
+    if (!isTextLayer(index)) return std::nullopt;
+    return d->texts.value(d->layers[index].data()).settings;
+}
+QRectF Document::textBounds(int index) const {
+    if (!isTextLayer(index)) return {};
+    return d->texts.value(d->layers[index].data()).bounds;
+}
+bool Document::setTextLayer(int index, const TextSettings &text) {
+    if (!isTextLayer(index) || !d->layers[index]->isEditable(true)) return false;
+    const auto prepared=prepareText(text,d->image->bounds());
+    if (!prepared) return false;
+    d->commitText(index,*prepared);
+    return true;
+}
+bool Document::rasterizeTextLayer(int index) {
+    if (!isTextLayer(index) || !d->layers[index]->isEditable(true)) return false;
+    d->image->waitForDone();
+    return d->texts.remove(d->layers[index].data())>0;
+}
 bool Document::removeLayer(int index) {
     if (!d->valid(index) || d->layers.size() <= 1) return false;
     d->image->waitForDone();
     if (!d->image->removeNode(d->layers[index])) return false;
+    d->texts.remove(d->layers[index].data());
     d->layers.removeAt(index);
     if (d->active > index) --d->active;
     else if (d->active == index) d->active = qMin(index, int(d->layers.size()) - 1);
@@ -335,7 +504,7 @@ bool Document::setLayerBlend(int index, const QString &id) {
     return true;
 }
 bool Document::setLayerAlphaLocked(int index, bool locked) {
-    if (!d->valid(index)) return false;
+    if (!d->paintable(index)) return false;
     d->image->waitForDone();
     d->layers[index]->setAlphaLocked(locked);
     return true;
@@ -382,7 +551,7 @@ QColor Document::sampleColor(const QPoint &point, bool merged) const {
     return device->pixel(point.x(), point.y(), &color) ? color : QColor();
 }
 bool Document::fill(const QColor &color, int opacity) {
-    if (!color.isValid() || opacity < 0 || opacity > 100 || !d->valid(d->active)) return false;
+    if (!color.isValid() || opacity < 0 || opacity > 100 || !d->paintable(d->active)) return false;
     auto node = d->layers[d->active];
     if (!node->isEditable(true)) return false;
     QRect area = d->selection ? selectionBounds() : d->image->bounds();
@@ -401,7 +570,7 @@ bool Document::fill(const QColor &color, int opacity) {
 }
 bool Document::floodFill(const QPoint &seed, const QColor &color, int threshold,
                          bool sampleMerged, int opacity) {
-    if (!d->valid(d->active) || !d->image->bounds().contains(seed) || !color.isValid()
+    if (!d->paintable(d->active) || !d->image->bounds().contains(seed) || !color.isValid()
         || threshold < 0 || threshold > 255 || opacity < 0 || opacity > 100) return false;
     auto node = d->layers[d->active];
     if (!node->isEditable(true)) return false;
@@ -428,7 +597,7 @@ bool Document::floodFill(const QPoint &seed, const QColor &color, int threshold,
 }
 bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scaleY,
                                   qreal clockwiseDegrees) {
-    if (!d->valid(d->active) || !d->selection || !qIsFinite(translation.x())
+    if (!d->paintable(d->active) || !d->selection || !qIsFinite(translation.x())
         || !qIsFinite(translation.y()) || !qIsFinite(scaleX) || !qIsFinite(scaleY)
         || !qIsFinite(clockwiseDegrees) || scaleX < 0.05 || scaleX > 4
         || scaleY < 0.05 || scaleY > 4 || qAbs(translation.x()) > 8192
@@ -659,7 +828,7 @@ QVector<QPointF> Document::snapStroke(const QVector<QPointF> &points) const {
 }
 bool Document::strokePreset(const QString &id, const QVector<StrokeSample> &samples,
                             const Brush &brush, int stabilization) {
-    if (!d->valid(d->active) || !d->presets.contains(id) || samples.isEmpty()
+    if (!d->paintable(d->active) || !d->presets.contains(id) || samples.isEmpty()
         || samples.size() > 8192 || !brush.color.isValid() || !qIsFinite(brush.size)
         || brush.size < 1 || brush.size > 512 || brush.opacity < 0 || brush.opacity > 100
         || stabilization < 0 || stabilization > 100) return false;
@@ -744,7 +913,7 @@ bool Document::strokePreset(const QString &id, const QVector<StrokeSample> &samp
     return true;
 }
 bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
-    if (!d->valid(d->active) || points.isEmpty() || !brush.color.isValid()
+    if (!d->paintable(d->active) || points.isEmpty() || !brush.color.isValid()
         || !qIsFinite(brush.size) || brush.size < 1 || brush.size > 512
         || brush.opacity < 0 || brush.opacity > 100) return false;
     auto node = d->layers[d->active];
@@ -804,7 +973,7 @@ QVector<FilterInfo> Document::filters() const {
     return result;
 }
 QImage Document::previewFilter(const FilterRequest &request) const {
-    if (!d->valid(d->active)) return {};
+    if (!d->paintable(d->active)) return {};
     d->image->waitForDone();
     const auto node = d->layers[d->active];
     if (!node->isEditable(true)) return {};
@@ -829,7 +998,7 @@ QImage Document::previewFilter(const FilterRequest &request) const {
     return preview->projection()->convertToQImage(nullptr, preview->bounds());
 }
 bool Document::applyFilter(const FilterRequest &request) {
-    if (!d->valid(d->active)) return false;
+    if (!d->paintable(d->active)) return false;
     d->image->waitForDone();
     auto node = d->layers[d->active];
     if (!node->isEditable(true)) return false;

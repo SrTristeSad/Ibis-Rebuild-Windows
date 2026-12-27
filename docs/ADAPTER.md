@@ -2,7 +2,7 @@
 
 The application dependency direction is:
 
-`app → interface → adapter → kritaimage / kritapigment`.
+`app → interface → adapter → kritaimage / kritapigment / kritalibbrush / kritaflake`.
 
 The public API is `adapter/include/rebuild/Document.h`. The PIMPL owns the
 native KisImage, paint-layer pointers and selected layer; the Qt interface
@@ -122,3 +122,32 @@ here because the upstream assistant classes depend on Krita's UI libraries;
 no upstream UI code is linked or modified. No curved rulers, radial
 symmetry, document serialization, interactive handles or live input
 integration are included in this initial implementation.
+
+## Editable text
+
+One editable text object per layer is represented by `TextSettings` and a
+native `KoSvgTextShape`. The adapter converts controlled, XML-escaped
+SVG text markup through `KoSvgTextShapeMarkupConverter`, lays it out
+with Krita's native flake text engine and renders it through
+`KoShapeManager::renderSingleShape`. Native font families come from
+`KoFontRegistry`. Font size, outline and spacing are in canvas pixels
+(72 DPI in the independent text coordinate space); weight, italic,
+fill and outline color/alpha, alignment, explicit multiline baselines,
+and position/rotation/nonuniform scale are supported.
+
+`addTextLayer`, `isTextLayer`, `textLayer`, `setTextLayer`,
+`textBounds` and the layer's `text` flag let a future interface identify
+and directly edit the selected text layer. Text metadata follows the native
+layer identity during reordering and is discarded on deletion.
+A bounded, freshly rendered projection cache is stored in a native
+KisPaintLayer (not a Krita UI-dependent KisShapeLayer). It therefore works
+with existing layer thumbnail, visibility, opacity, blend and clipping.
+Selection does not constrain text edits. Brush, fill, destructive filters,
+pixel-selection transforms and alpha lock are rejected on text layers to
+prevent accidental source/projection divergence. Explicit
+`rasterizeTextLayer` discards the editable source and preserves the pixels.
+
+The initial API supports one uniform style per text object. Editable source
+is retained in memory; KRA or project serialization, per-range formatting,
+text-on-path, automatic wrapping and undo are not implemented yet.
+There is no interface dependency or change to the upstream tree.

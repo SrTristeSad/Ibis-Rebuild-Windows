@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QVector>
 #include <memory>
+#include <optional>
 
 namespace rebuild {
 struct Layer {
@@ -19,6 +20,27 @@ struct Layer {
     QString blend;
     bool alphaLocked;
     bool alphaInherited; // Native clipping to the composite alpha of lower layers.
+    bool text = false; // Editable text, not a paintable raster layer.
+};
+enum class TextAlignment { Left, Center, Right };
+// One editable text object per layer. Size and outline are in canvas pixels;
+// position anchors the first baseline, rotation is clockwise.
+struct TextSettings {
+    QString content;
+    QString fontFamily = QStringLiteral("sans-serif");
+    qreal fontSize = 24;
+    QColor color = Qt::black;
+    QColor outlineColor = Qt::black;
+    qreal outlineWidth = 0;
+    int fontWeight = 400;
+    bool italic = false;
+    TextAlignment alignment = TextAlignment::Left;
+    qreal letterSpacing = 0;
+    qreal lineSpacing = 1.2;
+    QPointF position = QPointF(16,40);
+    qreal rotation = 0;
+    qreal scaleX = 1;
+    qreal scaleY = 1;
 };
 struct Brush {
     QColor color = Qt::black;
@@ -88,6 +110,15 @@ public:
     int activeLayer() const;
     bool selectLayer(int index);
     bool addLayer(const QString &name);
+    // Native vector text with a raster projection for the independent layer
+    // stack. All edits regenerate the projection from the editable source.
+    QStringList fontFamilies() const;
+    bool addTextLayer(const QString &name, const TextSettings &text);
+    bool isTextLayer(int index) const;
+    std::optional<TextSettings> textLayer(int index) const;
+    QRectF textBounds(int index) const;
+    bool setTextLayer(int index, const TextSettings &text);
+    bool rasterizeTextLayer(int index); // Explicit conversion; loses editability.
     bool removeLayer(int index); // Keep at least one paint layer.
     bool moveLayer(int from, int to); // Final index, bottom to top.
     QImage layerThumbnail(int index, QSize maximum = QSize(64, 64)) const;

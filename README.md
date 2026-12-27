@@ -10,7 +10,7 @@ launch Krita or customize its menus, toolbars or dockers.
   `UPSTREAM.lock`. The Git tree hash is checked in CI.
 - `adapter/`: GUI-independent C++ API. Native image, paint layers, compositing,
   alpha-lock and painting operations are implemented privately with
-  `kritaimage` and `kritapigment`.
+  `kritaimage`, `kritapigment`, `kritalibbrush` and `kritaflake`.
 - `interface/`: independent Qt Widgets canvas and layer controls, using only
   the adapter's public API.
 - `app/`: application entrypoint and executable targets.
@@ -30,7 +30,8 @@ inheritance, selection translation/scaling/rotation, and an initial native
 filter catalog with validated parameters, intensity and composited preview,
 plus native pixel brush presets, persistent favorites, sampled pressure and
 batch stroke stabilization, straight/infinite/parallel rulers, one- to
-three-point perspective snapping, and native two-axis stroke mirroring. Those commands
+three-point perspective snapping, native two-axis stroke mirroring, and
+editable SVG text layers with native layout, typography and transformations. Those commands
 are covered by adapter smoke tests;
 their UI integration is intentionally deferred. The original engine retains
 all its capabilities.
