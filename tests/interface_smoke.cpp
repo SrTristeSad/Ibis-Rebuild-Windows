@@ -17,12 +17,15 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QSlider>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QClipboard>
 #include <QMimeData>
 #include <QAction>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QTextEdit>
@@ -59,6 +62,51 @@ int main(int argc,char **argv){
     CHECK(canvas&&layers&&history&&add&&undo&&redo&&select&&brush&&text&&size&&clip);
     CHECK(layers->count()==1&&history->count()==1&&!undo->isEnabled());
     CHECK(canvas->canvasRect().isValid());
+    auto *toggleLayers=window.findChild<QPushButton*>("toggleLayers");
+    auto *panel=window.findChild<QWidget*>("sidePanel");
+    auto *workspace=window.findChild<QWidget*>("canvasWorkspace");
+    auto *closePanel=window.findChild<QPushButton*>("closeLayerPanel");
+    auto *optionsStrip=window.findChild<QScrollArea*>("toolOptionsStrip");
+    auto *rail=window.findChild<QScrollArea*>("toolRailScroll");
+    CHECK(toggleLayers&&panel&&workspace&&closePanel&&optionsStrip&&rail);
+    CHECK(!toggleLayers->isChecked()&&!panel->isVisible()&&canvas->isVisible());
+    auto verifyOverlay=[&]() {
+        const auto before=canvas->canvasRect();
+        const auto beforeSize=canvas->size();
+        const auto oldHistory=history->currentRow();
+        toggleLayers->click();QApplication::processEvents();
+        if(!panel->isVisible()||panel->parentWidget()!=workspace||
+           !workspace->rect().contains(panel->geometry())||
+           workspace!=canvas->parentWidget()||canvas->size()!=beforeSize||canvas->canvasRect()!=before||
+           history->currentRow()!=oldHistory)return false;
+        auto *covered=workspace->childAt(panel->geometry().center());
+        if(!covered||(covered!=panel&&!panel->isAncestorOf(covered))||
+           workspace->childAt(QPoint(2,2))!=canvas)return false;
+        closePanel->click();QApplication::processEvents();
+        return !toggleLayers->isChecked()&&!panel->isVisible()&&canvas->size()==beforeSize&&canvas->canvasRect()==before&&
+               history->currentRow()==oldHistory;
+    };
+    CHECK(verifyOverlay());
+    window.resize(800,540);QApplication::processEvents();
+    CHECK(window.width()<=820&&canvas->width()>450&&canvas->height()>200);
+    CHECK(verifyOverlay());
+    select->click();QApplication::processEvents();
+    CHECK(!size->isVisible()&&optionsStrip->isVisible());
+    auto *smallSelection=window.findChild<QPushButton*>("selectionClipboard");
+    CHECK(smallSelection&&smallSelection->isVisible());
+    optionsStrip->ensureWidgetVisible(smallSelection);
+    CHECK(optionsStrip->viewport()->rect().intersects(QRect(smallSelection->mapTo(optionsStrip->viewport(),QPoint()),smallSelection->size())));
+    brush->click();window.resize(1280,850);QApplication::processEvents();
+    const QString initialCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    if(!initialCapture.isEmpty()){
+        const QString folder=QFileInfo(initialCapture).absolutePath();
+        CHECK(window.grab().save(folder+"/workspace-default.png","PNG"));
+    }
+    // Keep layer controls open for the existing detailed layer/object tests.
+    toggleLayers->click();QApplication::processEvents();
+    CHECK(layers->isVisible()&&toggleLayers->isChecked());
+    if(!initialCapture.isEmpty())
+        CHECK(window.grab().save(QFileInfo(initialCapture).absolutePath()+"/workspace-inspector.png","PNG"));
     // A real native preview must exist before release, and escape must
     // discard it without recording a stroke.
     const auto livePoint=canvas->canvasRect().topLeft()+QPointF(150,150)*canvas->zoom();
@@ -82,6 +130,15 @@ int main(int argc,char **argv){
     brush->click();size->setValue(12);opacity->setValue(100);stabilization->setValue(0);
     stroke(canvas,{100,100},{180,100});
     CHECK(history->count()==2&&undo->isEnabled()&&window.windowTitle().contains("*"));
+    // The temporary eyedropper uses the native sampled color and preserves
+    // the active brush, size, history and layer.
+    const int layerBeforePick=layers->currentRow();
+    canvas->brush.color=Qt::red;
+    const QPointF pickPoint=canvas->canvasRect().topLeft()+QPointF(140,100)*canvas->zoom();
+    mouse(canvas,QEvent::MouseButtonPress,pickPoint,Qt::RightButton,Qt::RightButton);
+    mouse(canvas,QEvent::MouseButtonRelease,pickPoint,Qt::RightButton,Qt::NoButton);
+    CHECK(canvas->brush.color.name()==QColor(Qt::black).name()&&brush->isChecked()&&size->value()==12);
+    CHECK(history->currentRow()==1&&layers->currentRow()==layerBeforePick);
     undo->click();CHECK(history->currentRow()==0&&redo->isEnabled());
     redo->click();CHECK(history->currentRow()==1);
     add->click();CHECK(layers->count()==2&&layers->currentRow()==0&&clip->isEnabled());
@@ -101,6 +158,11 @@ int main(int argc,char **argv){
         auto *input=window.findChild<QTextEdit*>("canvasTextInput");
         auto *apply=window.findChild<QPushButton*>("applyTextObject");
         if(!input||!apply||!input->isVisible())return false;
+        if(value=="Texto de teste"){
+            QKeyEvent key(QEvent::KeyPress,Qt::Key_B,Qt::NoModifier,"b");
+            QApplication::sendEvent(input,&key);
+            if(!text->isChecked()||!input->toPlainText().contains("b"))return false;
+        }
         input->setPlainText(value);apply->click();QApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QApplication::processEvents();return true;
     };
     CHECK(enterText({320,180},"Texto de teste"));
@@ -500,9 +562,10 @@ int main(int argc,char **argv){
     sizeSlider->setValue(43);opacitySlider->setValue(65);
     CHECK(size->value()==43&&opacity->value()==65&&canvas->brush.size==43&&canvas->brush.opacity==65);
     brush->click();CHECK(sizeSlider->value()==size->value()&&opacitySlider->value()==opacity->value());
-    auto *toggleLayers=window.findChild<QPushButton*>("toggleLayers");CHECK(toggleLayers);
+    const auto beforeToggle=canvas->canvasRect();
     toggleLayers->click();QApplication::processEvents();CHECK(!layers->isVisible()&&canvas->isVisible());
-    toggleLayers->click();QApplication::processEvents();CHECK(layers->isVisible());
+    CHECK(canvas->canvasRect()==beforeToggle);
+    toggleLayers->click();QApplication::processEvents();CHECK(layers->isVisible()&&canvas->canvasRect()==beforeToggle);
     const int count=layers->count();
     auto *duplicate=window.findChild<QPushButton*>("duplicateLayer");
     CHECK(duplicate);duplicate->click();CHECK(layers->count()==count+1);

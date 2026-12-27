@@ -687,6 +687,13 @@ bool CanvasView::chooseCloneSource(QPointF pos,Qt::KeyboardModifiers modifiers) 
     return true;
 }
 void CanvasView::mousePressEvent(QMouseEvent *e) {
+    // A temporary eyedropper: retain the current brush/profile and do not
+    // create a stroke or history entry. The selected reference is shared
+    // with the normal eyedropper.
+    if(e->button()==Qt::RightButton&&tool==Tool::Brush&&doc&&!dragging&&!panning&&canvasRect().contains(e->position())) {
+        if(picked)picked(doc->sampleColor(bounded(e->position()).toPoint(),sampleMerged));
+        e->accept();return;
+    }
     if(e->button()==Qt::LeftButton&&chooseCloneSource(e->position(),e->modifiers())){e->accept();return;}
     xTilt=yTilt=stylusRotation=tangentialPressure=0;
     if(e->button()==Qt::MiddleButton||e->button()==Qt::LeftButton) {begin(e->position(),1,e->button()==Qt::MiddleButton);e->accept();}

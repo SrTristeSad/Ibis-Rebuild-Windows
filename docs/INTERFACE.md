@@ -2,10 +2,25 @@
 
 A interface é um aplicativo Qt Widgets em C++17. Ela consome exclusivamente a
 API pública de `rebuild::Document`; o código original do Krita permanece
-imutável. A apresentação provisória usa uma paleta compacta de ferramentas
-em duas colunas à esquerda, controles contextuais abaixo da área de desenho,
-e painel de camadas/histórico recolhível à direita. Tamanho e opacidade
-podem ser ajustados com sliders ou valores numéricos.
+imutável. A primeira revisão de experiência usa uma lista compacta de
+ferramentas com ícones e nomes, uma faixa inferior de propriedades da
+ferramenta ativa e um painel sobreposto de camadas/histórico, fechado por
+padrão. Abrir/fechar o painel não altera dimensões, centro ou zoom do canvas.
+Tamanho e opacidade podem ser ajustados com sliders ou valores numéricos.
+Réguas, perspectiva e simetria ficam disponíveis no menu Assistências,
+com filtros acessíveis diretamente. As faixas de comandos e propriedades
+permitem rolagem horizontal em janelas estreitas; a lista de ferramentas e
+o painel de camadas têm rolagem vertical quando necessário. F7 alterna
+camadas, F11 oculta ferramentas, painel e propriedades. O clique direito
+com o pincel recolhe a cor usando o mesmo adaptador do conta-gotas, sem
+trocar a ferramenta ou adicionar uma edição ao histórico. Atalhos de
+uma letra são restritos ao foco do canvas para não capturar texto.
+O histórico e os comandos de camada continuam disponíveis no painel e
+nos menus. O editor de texto na tela fica acima do painel se ambos
+estiverem abertos. A matriz de pesquisa está em
+[EXPERIENCE_REFERENCE.md](EXPERIENCE_REFERENCE.md) (E01, E03 e C02).
+Ainda é preciso validar a ergonomia com captura real e mesa digitalizadora;
+a seleção de camada por conteúdo e a galeria completa continuam pendentes.
 
 O objetivo de produto e os critérios de aceitação estão em
 [PRODUCT_SCOPE.md](PRODUCT_SCOPE.md). Esta descrição registra o estado atual,
