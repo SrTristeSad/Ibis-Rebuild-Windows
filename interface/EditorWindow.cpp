@@ -180,7 +180,7 @@ struct EditorWindow::Ui {
     Tool tool=Tool::Brush;
     QButtonGroup *tools=nullptr;
     QListWidget *layers=nullptr,*history=nullptr;
-    QCheckBox *visible=nullptr,*alpha=nullptr,*clip=nullptr;
+    QCheckBox *visible=nullptr,*alpha=nullptr,*clip=nullptr,*cloneMerged=nullptr;
     QSpinBox *layerOpacity=nullptr;
     QComboBox *blend=nullptr,*colors=nullptr;
     QPushButton *color=nullptr,*preset=nullptr,*cloneOrigin=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr;
@@ -241,6 +241,10 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->cloneOrigin=button("Origem","cloneOriginButton");brushLayout->addWidget(ui->cloneOrigin);
     ui->cloneOrigin->setToolTip("Definir origem do clone (Ctrl+clique)");
     ui->cloneOrigin->hide();
+    ui->cloneMerged=new QCheckBox("Mesclada");ui->cloneMerged->setObjectName("cloneMerged");
+    ui->cloneMerged->setToolTip("A próxima origem será capturada da imagem mesclada, e não da camada selecionada.");
+    brushLayout->addWidget(ui->cloneMerged);ui->cloneMerged->hide();
+    connect(ui->cloneMerged,&QCheckBox::toggled,this,[this](bool value){ui->canvas->cloneSampleMerged=value;});
     connect(ui->cloneOrigin,&QPushButton::clicked,this,[this]{ui->canvas->armCloneSource();});
     auto *size=spin(1,512,12," px"),*opacity=spin(0,100,100,"%"),*stabilization=spin(0,100,0,"%");
     ui->brushSize=size;ui->brushOpacity=opacity;ui->brushStabilization=stabilization;
@@ -550,7 +554,7 @@ void EditorWindow::choosePreset(){
     auto *summary=new QLabel;layout->addWidget(summary);
     auto *favorite=button("Adicionar aos favoritos","brushFavorite");layout->addWidget(favorite);
     auto *actions=new QHBoxLayout;layout->addLayout(actions);
-    auto *customize=button("Personalizar","customizeBrush"),*importPreset=button("Importar .kpp","importBrushPreset"),*exportPreset=button("Exportar .kpp","exportBrushPreset");
+    auto *customize=button("Personalizar","customizeBrush"),*importPreset=button("Importar pincel","importBrushPreset"),*exportPreset=button("Exportar .kpp","exportBrushPreset");
     for(auto *b:{customize,importPreset,exportPreset})actions->addWidget(b);
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
@@ -577,7 +581,7 @@ void EditorWindow::choosePreset(){
                (!engine->currentData().toString().isEmpty()&&engine->currentData().toString()!=preset.engine))continue;
             auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(preset.thumbnail)),(preset.favorite?"★ ":"")+preset.name,list);
             item->setData(Qt::UserRole,preset.id);item->setData(Qt::UserRole+1,preset.favorite);
-            item->setData(Qt::UserRole+2,preset.name);item->setToolTip(engineNames.value(preset.engine,preset.engine));
+            item->setData(Qt::UserRole+2,preset.name);item->setToolTip(engineNames.value(preset.engine,preset.engine)+(preset.secondaryMask?" — máscara secundária":""));
             if(preset.id==selected)list->setCurrentItem(item);
         }
         if(!list->currentItem()&&list->count())list->setCurrentRow(0);
@@ -597,7 +601,7 @@ void EditorWindow::choosePreset(){
         search->clear();scope->setCurrentIndex(0);engine->setCurrentIndex(0);populate(id);
     };
     connect(importPreset,&QPushButton::clicked,&dialog,[&]{
-        const auto path=QFileDialog::getOpenFileName(&dialog,"Importar pincel",{},"Pincel do Krita (*.kpp)");
+        const auto path=QFileDialog::getOpenFileName(&dialog,"Importar pincel",{},"Pincéis (*.kpp *.myb);;Krita (*.kpp);;MyPaint (*.myb)");
         if(path.isEmpty())return;
         const auto id=ui->document->importBrushPreset(path);
         if(id.isEmpty())QMessageBox::warning(&dialog,"Importação","Preset inválido ou motor não compatível.");
@@ -650,6 +654,8 @@ void EditorWindow::choosePreset(){
             numeric("Dureza","brushHardness",0,1,0.05,value.hardness,&rebuild::BrushPresetOptions::hardness);
             numeric("Densidade","brushDensity",0.01,1,0.05,value.density,&rebuild::BrushPresetOptions::density);
         }
+        if(value.secondaryMaskAvailable)
+            check("Máscara secundária","brushSecondaryMask",value.secondaryMaskEnabled,&rebuild::BrushPresetOptions::secondaryMaskEnabled);
         if(value.pixelDynamics){
             check("Dinâmica do tamanho","brushSizeDynamics",value.sizeDynamics,&rebuild::BrushPresetOptions::sizeDynamics);
             check("Dinâmica da opacidade","brushOpacityDynamics",value.opacityDynamics,&rebuild::BrushPresetOptions::opacityDynamics);
@@ -740,7 +746,7 @@ void EditorWindow::applyBrushProfile(){
     ui->canvas->brush.size=profile.size;ui->canvas->brush.opacity=profile.opacity;
     ui->canvas->stabilization=profile.stabilization;ui->canvas->preset=profile.id;
     const bool clone=ui->tool==Tool::Brush&&ui->document&&ui->document->brushPresetEngine(profile.id)=="duplicate";
-    ui->cloneOrigin->setVisible(clone);
+    ui->cloneOrigin->setVisible(clone);ui->cloneMerged->setVisible(clone);
     ui->preset->setText(profile.name);ui->preset->setToolTip(clone?profile.name+" — Ctrl+clique para definir a origem":profile.name);
     ui->canvas->update();
 }

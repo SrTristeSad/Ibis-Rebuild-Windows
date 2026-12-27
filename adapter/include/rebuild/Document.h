@@ -76,6 +76,7 @@ struct NativeBrushPreset {
     QImage thumbnail;
     bool favorite;
     bool eraserCompatible=true;
+    bool secondaryMask=false;
 };
 struct BrushPresetOptions {
     bool tipAvailable=false, automaticTip=false, pixelDynamics=false;
@@ -88,6 +89,7 @@ struct BrushPresetOptions {
     // replaces it with a single pressure sensor using normalized control points.
     QVector<QPointF> sizePressureCurve, opacityPressureCurve;
     QString pngTipId; // Native resource MD5; empty keeps original tip.
+    bool secondaryMaskAvailable=false, secondaryMaskEnabled=false;
     bool textureEnabled=false;
     QString textureId;
     qreal textureScale=1;
@@ -236,9 +238,12 @@ public:
     bool initializeBrushPresets();
     QVector<NativeBrushPreset> brushPresets(bool favoritesOnly = false) const;
     QString brushPresetEngine(const QString &id) const;
-    // A transient clone origin on the active raster layer, in image coordinates.
-    bool setCloneSource(QPointF point);
+    // Capture a source on the selected layer, or on the merged projection.
+    // Layer identity is retained across layer selection and reordering.
+    bool setCloneSource(QPointF point,bool merged=false);
     std::optional<QPointF> cloneSource() const;
+    int cloneSourceLayer() const; // -1 for merged or unavailable
+    bool cloneSourceMerged() const;
     bool setBrushFavorite(const QString &id, bool favorite);
     QVector<NativeBrushPreset> recentBrushPresets() const;
     bool rememberBrushPreset(const QString &id);

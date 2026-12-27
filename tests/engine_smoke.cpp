@@ -1171,6 +1171,54 @@ static int test_presets() {
     CHECK(live.createBrushVariant(nativeId,"Invalid tip",curveOptions).isEmpty());
     CHECK(live.brushPresetOptions(nativeId)->pngTipId==originalOptions->pngTipId);
 
+    // Secondary masks must render through both native paintops. The
+    // original preset is not modified when the user disables its mask.
+    QString maskedId;
+    for(const auto &preset:live.brushPresets())if(preset.secondaryMask){maskedId=preset.id;break;}
+    CHECK(!maskedId.isEmpty());
+    auto maskedOptions=live.brushPresetOptions(maskedId);
+    CHECK(maskedOptions&&maskedOptions->secondaryMaskAvailable&&maskedOptions->secondaryMaskEnabled);
+    nativeBrush.size=32;nativeBrush.opacity=70;nativeBrush.color=Qt::black;
+    const auto maskedPreview=live.previewBrushVariant(maskedId,*maskedOptions,nativeBrush);
+    CHECK(!maskedPreview.isNull());
+    auto unmasked=*maskedOptions;unmasked.secondaryMaskEnabled=false;
+    const auto unmaskedPreview=live.previewBrushVariant(maskedId,unmasked,nativeBrush);
+    CHECK(!unmaskedPreview.isNull()&&unmaskedPreview!=maskedPreview);
+    const auto maskedVariant=live.createBrushVariant(maskedId,"Secondary mask disabled",unmasked);
+    CHECK(!maskedVariant.isEmpty());
+    CHECK(live.brushPresetOptions(maskedVariant)&&!live.brushPresetOptions(maskedVariant)->secondaryMaskEnabled);
+    CHECK(live.brushPresetOptions(maskedId)->secondaryMaskEnabled);
+    rebuild::Document masked(128,128);CHECK(masked.initializeBrushPresets());
+    CHECK(masked.selectRectangle(QRect(16,16,48,96)));
+    const auto maskBefore=masked.projection();const int maskHistory=masked.historyIndex();
+    CHECK(masked.beginStroke(maskedId,nativeBrush));
+    CHECK(masked.appendStrokeSample({{24,64},1,0}));
+    CHECK(masked.appendStrokeSample({{104,64},1,50}));
+    const auto maskPreview=masked.previewStroke();
+    CHECK(!maskPreview.isNull()&&maskPreview!=maskBefore&&masked.projection()==maskBefore);
+    CHECK(masked.finishStroke()&&masked.projection()==maskPreview&&masked.historyIndex()==maskHistory+1);
+    CHECK(masked.sampleColor(QPoint(84,64),false).alpha()==0);
+    CHECK(masked.undo()&&masked.projection()==maskBefore);
+
+    // The native MyPaint JSON loader, not a reimplementation, imports .myb
+    // and persists its settings as a Krita KPP resource.
+    bool hasMyPaint=false;
+    for(const auto &preset:live.brushPresets())if(preset.engine=="mypaintbrush")hasMyPaint=true;
+    if(hasMyPaint) {
+        const auto mybPath=brushesFolder.filePath("native-mypaint.myb");
+        CHECK(QFile::copy(QStringLiteral(REBUILD_MYPAINT_FIXTURE),mybPath));
+        const auto myb=live.importBrushPreset(mybPath);
+        CHECK(!myb.isEmpty()&&live.brushPresetEngine(myb)=="mypaintbrush");
+        CHECK(live.brushPresetOptions(myb));
+        const auto mybPreview=live.previewBrushVariant(myb,*live.brushPresetOptions(myb),nativeBrush);
+        CHECK(!mybPreview.isNull());
+        CHECK(live.exportBrushPreset(myb,brushesFolder.filePath("native-mypaint.kpp")));
+        CHECK(live.initializeBrushPresets()&&live.brushPresetEngine(myb)=="mypaintbrush");
+        QFile invalidMyb(brushesFolder.filePath("invalid.myb"));
+        CHECK(invalidMyb.open(QIODevice::WriteOnly));invalidMyb.write("invalid-json");invalidMyb.close();
+        CHECK(live.importBrushPreset(invalidMyb.fileName()).isEmpty());
+    }
+    nativeBrush.opacity=100;
     // Additional installed engines must render native strokes, and pixel
     // replacement engines are deliberately excluded from eraser selection.
     QSet<QString> testedEngines, visibleEngines;
@@ -1228,6 +1276,24 @@ static int test_presets() {
         const auto copied=clone.sampleColor(QPoint(94,64),false);
         CHECK(copied.red()>copied.blue());
         CHECK(clone.undo()&&clone.projection()==before);
+        // Capture a particular layer and keep its identity after reordering.
+        CHECK(clone.addLayer("Destination"));
+        CHECK(clone.cloneSourceLayer()==0);
+        CHECK(clone.strokePreset(cloneId,{{{90,64},1,0},{{102,64},1,50}},nativeBrush));
+        CHECK(clone.sampleColor(QPoint(94,64),false).red()>200);
+        CHECK(clone.undo());
+        CHECK(clone.moveLayer(0,1)&&clone.cloneSourceLayer()==1);
+        CHECK(clone.selectLayer(0));
+        CHECK(clone.strokePreset(cloneId,{{{90,64},1,0},{{102,64},1,50}},nativeBrush));
+        CHECK(clone.sampleColor(QPoint(94,64),false).red()>200);
+        CHECK(clone.undo());
+        CHECK(clone.setCloneSource({24,64},true)&&clone.cloneSourceMerged());
+        CHECK(clone.strokePreset(cloneId,{{{90,64},1,0},{{102,64},1,50}},nativeBrush));
+        CHECK(clone.sampleColor(QPoint(94,64),false).red()>200);
+        CHECK(clone.undo());
+        CHECK(clone.selectLayer(1)&&clone.setCloneSource({24,64}));
+        CHECK(clone.removeLayer(1)&&!clone.cloneSource());
+        CHECK(!clone.beginStroke(cloneId,nativeBrush));
     }
     if(!markerId.isEmpty()) {
         rebuild::Document marker(128,128);CHECK(marker.initializeBrushPresets());

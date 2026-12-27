@@ -465,7 +465,7 @@ void CanvasView::end(QPointF pos,qreal pressure) {
 void CanvasView::armCloneSource() {
     if(!doc||tool!=Tool::Brush||doc->brushPresetEngine(preset)!="duplicate")return;
     cancelGesture();cloneSourceArmed=true;
-    if(rejected)rejected(tr("Clique na origem que deseja copiar na camada atual."));
+    if(rejected)rejected(tr("Clique no ponto de origem que deseja copiar."));
 }
 bool CanvasView::chooseCloneSource(QPointF pos,Qt::KeyboardModifiers modifiers) {
     if(!doc||tool!=Tool::Brush||doc->brushPresetEngine(preset)!="duplicate") {
@@ -473,9 +473,11 @@ bool CanvasView::chooseCloneSource(QPointF pos,Qt::KeyboardModifiers modifiers) 
     }
     if(!cloneSourceArmed&&!(modifiers&Qt::ControlModifier))return false;
     if(dragging||!canvasRect().contains(pos))return true;
-    if(doc->setCloneSource(bounded(pos))) {
+    if(doc->setCloneSource(bounded(pos),cloneSampleMerged)) {
         cloneSourceArmed=false;update();
-        if(rejected)rejected(tr("Origem definida. Pinte na área de destino."));
+        const QString source=doc->cloneSourceMerged()?tr("imagem mesclada"):
+            doc->layers()[doc->cloneSourceLayer()].name;
+        if(rejected)rejected(tr("Origem definida: %1. Escolha a camada de destino e pinte.").arg(source));
     }
     return true;
 }

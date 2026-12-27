@@ -457,13 +457,15 @@ int main(int argc,char **argv){
     presetButton->click();CHECK(cloneSelected);
     QApplication::processEvents();
     auto *origin=window.findChild<QPushButton*>("cloneOriginButton");
-    CHECK(origin&&origin->isVisible());
+    auto *cloneMerged=window.findChild<QCheckBox*>("cloneMerged");
+    CHECK(origin&&origin->isVisible()&&cloneMerged&&cloneMerged->isVisible());
+    cloneMerged->setChecked(true);
     const int beforeOrigin=history->currentRow();
     origin->click();
     mouse(canvas,QEvent::MouseButtonPress,nativePoint,Qt::LeftButton,Qt::LeftButton);
     mouse(canvas,QEvent::MouseButtonRelease,nativePoint,Qt::LeftButton,Qt::NoButton);
     CHECK(history->currentRow()==beforeOrigin&&!canvas->hasStrokePreview());
-    eraser->click();CHECK(!origin->isVisible());
-    brush->click();CHECK(origin->isVisible());
+    eraser->click();CHECK(!origin->isVisible()&&!cloneMerged->isVisible());
+    brush->click();CHECK(origin->isVisible()&&cloneMerged->isVisible()&&cloneMerged->isChecked());
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }

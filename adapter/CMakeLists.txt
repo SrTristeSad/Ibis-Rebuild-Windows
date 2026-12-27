@@ -1,6 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 add_library(rebuild_adapter STATIC src/Document.cpp src/ProjectFormat.cpp src/ImageFormat.cpp)
 target_compile_features(rebuild_adapter PUBLIC cxx_std_17)
+# Reuse the unmodified native brush-mask compositor as a private rendering
+# component. It lives under libs/ui, but has no window/tool dependencies.
+set(_mask_src "${CMAKE_SOURCE_DIR}/libs/ui/tool/strokes")
+target_sources(rebuild_adapter PRIVATE
+    "${_mask_src}/KisMaskingBrushRenderer.cpp"
+    "${_mask_src}/KisMaskingBrushCompositeOpFactory.cpp")
+target_include_directories(rebuild_adapter PRIVATE "${_mask_src}" "${CMAKE_BINARY_DIR}/libs/ui")
+target_compile_definitions(rebuild_adapter PRIVATE KRITAUI_STATIC_DEFINE)
+if(OpenEXR_FOUND)
+    target_link_libraries(rebuild_adapter PRIVATE ${LINK_OPENEXR_LIB})
+endif()
 target_include_directories(rebuild_adapter PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # Native internal headers are private. Use the same source and generated
 # include directories as Krita's image library; no QtWidgets UI types exposed.

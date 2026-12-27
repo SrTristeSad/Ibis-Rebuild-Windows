@@ -65,6 +65,8 @@
 #include <KoResourcePaths.h>
 #include <KisResourceLoaderRegistry.h>
 #include <KisResourceLoader.h>
+#include "KisMaskingBrushRenderer.h"
+#include "KisMaskingBrushCompositeOpFactory.h"
 #include <KisResourceCacheDb.h>
 #include <KisResourceLocator.h>
 #include <KisResourceModel.h>
@@ -291,8 +293,17 @@ bool eraserEngine(const QString &engine) {
 bool supportedPreset(const KisPaintOpPresetSP &preset) {
     if (!preset || !preset->valid() || !preset->settings()) return false;
     const auto engine=preset->paintOp().id();
-    if (!KisPaintOpRegistry::instance()->contains(engine) || preset->hasMaskingPreset() ||
+    if (!KisPaintOpRegistry::instance()->contains(engine) ||
         !preset->requiredCanvasResources().isEmpty()) return false;
+    if(preset->hasMaskingPreset()) {
+        // The native secondary brush is a pixel brush. Its two paintops
+        // render indirectly, independently of the document's final blend.
+        if(engine!="paintbrush")return false;
+        const auto mask=preset->createMaskingPreset();
+        if(!mask||!mask->valid()||!mask->requiredCanvasResources().isEmpty()||
+           !KisMaskingBrushCompositeOpFactory::supportedCompositeOpIds().contains(
+               preset->settings()->maskingBrushCompositeOp()))return false;
+    }
     // Pattern-filled shape presets need canvas pattern resources not supplied
     // by this adapter. A filter brush needs a registered paint-capable filter.
     if (engine=="experimentbrush") return preset->settings()->getInt("Experiment/fillType",0)==0;
@@ -359,6 +370,9 @@ BrushPresetOptions readBrushOptions(const KisPaintOpPresetSP &preset) {
     const auto generator=tip.firstChildElement("MaskGenerator");
     BrushPresetOptions options;
     options.pixelDynamics=preset->paintOp().id()=="paintbrush";
+    options.secondaryMaskEnabled=preset->hasMaskingPreset();
+    options.secondaryMaskAvailable=options.pixelDynamics&&
+        (options.secondaryMaskEnabled||settings->hasProperty("MaskingBrush/Preset/paintop"));
     options.tipAvailable=!tip.isNull();
     options.automaticTip=options.tipAvailable&&!generator.isNull();
     options.flow=settings->paintOpFlow();
@@ -440,6 +454,10 @@ KisPaintOpPresetSP editedPreset(const KisPaintOpPresetSP &base,const BrushPreset
         }
         settings->setProperty("brush_definition",doc.toString());
         if(!replacement&&options.angle!=previous.angle)settings->setPaintOpAngle(options.angle);
+    }
+    if(options.secondaryMaskEnabled!=previous.secondaryMaskEnabled) {
+        if(!previous.secondaryMaskAvailable)return {};
+        settings->setProperty("MaskingBrush/Enabled",options.secondaryMaskEnabled);
     }
     if (previous.pixelDynamics) {
         if(!options.sizePressureCurve.isEmpty()&&options.sizePressureCurve!=previous.sizePressureCurve)
@@ -605,21 +623,25 @@ struct PendingStroke {
     KisImageSP image;
     KisNodeSP node;
     KisPaintDeviceSP work, isolatedDabs;
+    std::unique_ptr<KisMaskingBrushRenderer> maskRenderer;
+    KisNodeSP cloneNode;
     bool clone=false;
     QRect dirty;
     QRegion changedTiles,dirtyRegion;
     bool noInk=false;
     KisFakeRunnableStrokeJobsExecutor runner{KisFakeRunnableStrokeJobsExecutor::AllowBarrierJobs};
     KisStrokeRandomSource random;
-    KisDistanceInformation distance;
+    KisDistanceInformation distance, maskDistance;
     std::optional<KisPaintInformation> previous;
-    std::unique_ptr<KisPainter> painter;
+    std::unique_ptr<KisPainter> painter, maskPainter;
     ~PendingStroke() {
         if (painter) {
             if (clone && painter->preset()) painter->preset()->settings()->mouseReleaseEvent();
             painter->end();
         }
         painter.reset();
+        if(maskPainter)maskPainter->end();
+        maskPainter.reset();
         if (image) image->waitForDone();
     }
 };
@@ -659,11 +681,11 @@ QRect paintBasicPath(KisPaintDeviceSP work, KisSelectionSP selection,
     painter.end();
     return dirty;
 }
-bool drainPreset(PendingStroke &stroke) {
+bool drainPreset(PendingStroke &stroke,KisPainter &painter) {
     bool pending=true;
     for (int i=0;pending && i<4096;++i) {
         QVector<KisRunnableStrokeJobData*> jobs;
-        pending=stroke.painter->paintOp()->doAsynchronousUpdate(jobs).second;
+        pending=painter.paintOp()->doAsynchronousUpdate(jobs).second;
         QVector<KisRunnableStrokeJobDataBase*> runnable;
         for (auto *job:jobs) runnable.append(job);
         stroke.runner.addRunnableJobs(runnable);
@@ -678,6 +700,8 @@ struct Document::Impl {
     KisSelectionSP selection;
     QMap<QString, KisPaintOpPresetSP> presets;
     std::optional<QPointF> cloneAnchor;
+    KisNodeWSP cloneLayer;
+    bool cloneMerged=false;
     QMap<const KisPaintLayer*,TextEntry> texts;
     KUndo2Stack history;
     std::unique_ptr<PendingStroke> pendingStroke;
@@ -1538,13 +1562,27 @@ QString Document::brushPresetEngine(const QString &id) const {
     const auto preset=d->presets.value(id);
     return preset?preset->paintOp().id():QString{};
 }
-bool Document::setCloneSource(QPointF point) {
+bool Document::setCloneSource(QPointF point,bool merged) {
     if(d->pendingStroke||!finitePoint(point)||point.x()<0||point.y()<0||
-       point.x()>=size().width()||point.y()>=size().height())return false;
+       point.x()>=size().width()||point.y()>=size().height()||
+       (!merged&&(d->active<0||d->active>=d->layers.size())))return false;
     d->cloneAnchor=point;
+    d->cloneMerged=merged;
+    d->cloneLayer=merged?KisNodeWSP{}:KisNodeWSP(d->layers[d->active].data());
     return true;
 }
-std::optional<QPointF> Document::cloneSource() const { return d->cloneAnchor; }
+int Document::cloneSourceLayer() const {
+    if(!d->cloneAnchor||d->cloneMerged)return -1;
+    const KisNodeSP source=d->cloneLayer;
+    if(!source)return -1;
+    for(int i=0;i<d->layers.size();++i)
+        if(d->layers[i].data()==source.data())return i;
+    return -1;
+}
+bool Document::cloneSourceMerged() const {return d->cloneAnchor.has_value()&&d->cloneMerged;}
+std::optional<QPointF> Document::cloneSource() const {
+    return d->cloneMerged||cloneSourceLayer()>=0?d->cloneAnchor:std::nullopt;
+}
 QVector<NativeBrushPreset> Document::brushPresets(bool favoritesOnly) const {
     QVector<NativeBrushPreset> result;
     const auto favorites = savedFavorites();
@@ -1552,7 +1590,7 @@ QVector<NativeBrushPreset> Document::brushPresets(bool favoritesOnly) const {
         const bool favorite = favorites.contains(it.key());
         if (favoritesOnly && !favorite) continue;
         result.append({it.key(), it.value()->name(), it.value()->paintOp().id(),
-                       it.value()->image(), favorite,eraserEngine(it.value()->paintOp().id())});
+                       it.value()->image(), favorite,eraserEngine(it.value()->paintOp().id()),it.value()->hasMaskingPreset()});
     }
     std::sort(result.begin(),result.end(),[](const NativeBrushPreset &a,const NativeBrushPreset &b){
         const int order=a.name.compare(b.name,Qt::CaseInsensitive);
@@ -1576,7 +1614,7 @@ QVector<NativeBrushPreset> Document::recentBrushPresets() const {
     QVector<NativeBrushPreset> result;
     for (const auto &id:ids) {
         const auto preset=d->presets.value(id);
-        if (preset) result.append({id,preset->name(),preset->paintOp().id(),preset->image(),favorites.contains(id),eraserEngine(preset->paintOp().id())});
+        if (preset) result.append({id,preset->name(),preset->paintOp().id(),preset->image(),favorites.contains(id),eraserEngine(preset->paintOp().id()),preset->hasMaskingPreset()});
     }
     return result;
 }
@@ -1686,17 +1724,34 @@ QImage Document::previewBrushVariant(const QString &id,const BrushPresetOptions 
     return sample.strokePreset(id,points,style)?sample.projection():QImage{};
 }
 QString Document::importBrushPreset(const QString &path) {
-    if(!initializeNativeBrushResources()||!path.endsWith(".kpp",Qt::CaseInsensitive))return {};
+    const bool mypaint=path.endsWith(".myb",Qt::CaseInsensitive);
+    if(!initializeNativeBrushResources()||(!mypaint&&!path.endsWith(".kpp",Qt::CaseInsensitive)))return {};
     QFile file(path);
     if(!file.open(QIODevice::ReadOnly)||file.size()<=0||file.size()>32*1024*1024)return {};
-    auto candidate=KisPaintOpPresetSP(new KisPaintOpPreset(QFileInfo(path).fileName()));
-    if(!candidate->loadFromDevice(&file,KisGlobalResourcesInterface::instance())||
-       !supportedPreset(candidate)||!file.seek(0))return {};
+    const auto name=QFileInfo(path).fileName();
+    const auto mime=mypaint?"application/x-mypaint-brush":"application/x-krita-paintoppreset";
+    auto *loader=KisResourceLoaderRegistry::instance()->loader(ResourceType::PaintOpPresets,mime);
+    if(!loader)return {};
+    auto candidate=loader->load(name,file,KisGlobalResourcesInterface::instance()).dynamicCast<KisPaintOpPreset>();
+    if(!supportedPreset(candidate)||(mypaint&&candidate->paintOp().id()!="mypaintbrush")||!file.seek(0))return {};
+    // MyPaint's native reader converts its JSON into native paintop
+    // settings. Persist the result in the normal KPP catalog, preserving
+    // its settings and preventing extension/filename collisions.
+    QBuffer converted;QIODevice *input=&file;
+    auto filename=name;
+    if(mypaint) {
+        if(candidate->image().isNull()) {
+            QImage thumbnail(64,64,QImage::Format_ARGB32);thumbnail.fill(Qt::transparent);
+            candidate->setImage(thumbnail);
+        }
+        if(!converted.open(QIODevice::ReadWrite)||!candidate->saveToDevice(&converted)||!converted.seek(0))return {};
+        filename="Rebuild-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".kpp";
+        input=&converted;
+    }
     KisResourceModel model(ResourceType::PaintOpPresets);
-    auto filename=QFileInfo(path).fileName();
     if(model.importWillOverwriteResource(filename))
         filename="Rebuild-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".kpp";
-    auto stored=model.importResource(filename,&file,false).dynamicCast<KisPaintOpPreset>();
+    auto stored=model.importResource(filename,input,false).dynamicCast<KisPaintOpPreset>();
     if(!supportedPreset(stored)||stored->md5Sum().isEmpty())return {};
     const QString id="preset:"+stored->md5Sum();d->presets.insert(id,stored);return id;
 }
@@ -1856,7 +1911,7 @@ bool Document::beginStroke(const QString &id,const Brush &brush,int stabilizatio
         stabilization<0 || stabilization>100 || (!id.isEmpty()&&!d->presets.contains(id))) return false;
     const auto engine=brushPresetEngine(id);
     if(brush.eraser&&!id.isEmpty()&&!eraserEngine(engine))return false;
-    if(engine=="duplicate"&&!d->cloneAnchor)return false;
+    if(engine=="duplicate"&&!cloneSource())return false;
     auto node=d->layers[d->active];
     if (!node->visible() || !node->isEditable(true)) return false;
     auto session=std::make_unique<PendingStroke>();
@@ -1881,26 +1936,38 @@ bool Document::beginStroke(const QString &id,const Brush &brush,int stabilizatio
             // Marker writes directly to its paint device; Experiment replaces
             // its entire shape. Keep their native dabs on a transparent device
             // and composite their union with selection, opacity and alpha lock.
-            const bool isolated=engine=="roundmarker"||engine=="experimentbrush";
-            if(isolated) session->isolatedDabs=new KisPaintDevice(session->work->colorSpace());
+            const bool masked=preset->hasMaskingPreset();
+            const bool isolated=masked||engine=="roundmarker"||engine=="experimentbrush";
+            if(isolated) {
+                session->isolatedDabs=new KisPaintDevice(session->work->colorSpace());
+                session->isolatedDabs->setDefaultBounds(session->work->defaultBounds());
+            }
+            if(masked)session->maskRenderer=std::make_unique<KisMaskingBrushRenderer>(
+                session->isolatedDabs,preset->settings()->maskingBrushCompositeOp());
+            // Both primary and secondary dabs use native indirect painting.
             const qreal opacity=isolated?1.0:brush.opacity/100.0;
             preset->settings()->setPaintOpOpacity(opacity);
             preset->settings()->setEraserMode(brush.eraser&&!isolated);
-            const QString composite=isolated?COMPOSITE_OVER:brush.eraser?COMPOSITE_ERASE:
+            const QString composite=masked?preset->settings()->indirectPaintingCompositeOp():
+                isolated?COMPOSITE_OVER:brush.eraser?COMPOSITE_ERASE:
                 (engine=="deformbrush"||engine=="duplicate"||engine=="filter")?COMPOSITE_COPY:COMPOSITE_OVER;
             preset->settings()->setPaintOpCompositeOp(composite);
             if(engine=="duplicate") {
-                // A fixed origin on the active layer, sampled from the
-                // committed image rather than pixels being changed in preview.
+                // Sample a committed node (including the root projection)
+                // rather than the changing preview image.
                 auto settings=preset->settings();
                 settings->setProperty("Duplicateop/CloneFromProjection",false);
                 settings->setProperty("Duplicateop/MoveSourcePoint",true);
                 settings->setProperty("Duplicateop/ResetSourcePoint",true);
-                settings->mousePressEvent(KisPaintInformation(*d->cloneAnchor,1),Qt::ControlModifier,KisNodeWSP(node.data()));
+                session->cloneNode=d->cloneMerged?KisNodeSP(d->image->rootLayer()):KisNodeSP(d->cloneLayer);
+                if(!session->cloneNode)return false;
+                settings->mousePressEvent(KisPaintInformation(*d->cloneAnchor,1),Qt::ControlModifier,
+                                          KisNodeWSP(session->cloneNode));
                 session->clone=true;
             }
-            session->painter=std::make_unique<KisPainter>(isolated?session->isolatedDabs:session->work,
-                                                         isolated?KisSelectionSP{}:d->selection);
+            session->painter=std::make_unique<KisPainter>(
+                masked?session->maskRenderer->strokeDevice():isolated?session->isolatedDabs:session->work,
+                isolated?KisSelectionSP{}:d->selection);
             auto &painter=*session->painter;
             painter.setRunnableStrokeJobsInterface(&session->runner);
             painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
@@ -1911,6 +1978,20 @@ bool Document::beginStroke(const QString &id,const Brush &brush,int stabilizatio
             if(!isolated)painter.setChannelFlags(node->channelLockFlags());
             painter.setPaintOpPreset(preset,session->node,session->image);
             if (!painter.paintOp()) return false;
+            if(masked) {
+                auto mask=preset->createMaskingPreset();
+                if(!mask||!mask->valid())return false;
+                auto &target=session->maskPainter;
+                target=std::make_unique<KisPainter>(session->maskRenderer->maskDevice());
+                target->setRunnableStrokeJobsInterface(&session->runner);
+                target->setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
+                target->setPaintColor(KoColor(Qt::white,target->device()->colorSpace()));
+                target->setBackgroundColor(KoColor(Qt::black,target->device()->colorSpace()));
+                target->setCompositeOpId(COMPOSITE_ALPHA_DARKEN);
+                target->setOpacityToUnit();
+                target->setPaintOpPreset(mask,session->node,session->image);
+                if(!target->paintOp())return false;
+            }
         }
     }
     d->pendingStroke=std::move(session);
@@ -1957,9 +2038,20 @@ bool Document::renderPendingStroke(bool final) {
                 if(s->clone)s->painter->preset()->settings()->mousePressEvent(info,Qt::NoModifier,s->node);
                 s->painter->paintAt(info,&s->distance);
             }
+            if(s->maskPainter) {
+                if(s->previous)s->maskPainter->paintLine(*s->previous,info,&s->maskDistance);
+                else s->maskPainter->paintAt(info,&s->maskDistance);
+            }
             s->previous.emplace(info);
         }
-        if (!drainPreset(*s)) return false;
+        if (!drainPreset(*s,*s->painter)) return false;
+        if(s->maskPainter) {
+            if(!drainPreset(*s,*s->maskPainter))return false;
+            for(const auto &rect:s->maskPainter->takeDirtyRegion()) {
+                const auto clipped=rect.intersected(d->image->bounds());
+                changed|=clipped;frameChanges|=clipped;
+            }
+        }
         for (const auto &rect:s->painter->takeDirtyRegion()) {
             const auto clipped=rect.intersected(d->image->bounds());
             changed |= clipped;frameChanges |= clipped;
@@ -1971,6 +2063,7 @@ bool Document::renderPendingStroke(bool final) {
             composite.setOpacityF(s->brush.opacity/100.0);
             composite.setChannelFlags(d->layers[d->active]->channelLockFlags());
             for(const auto &rect:frameChanges) {
+                if(s->maskRenderer)s->maskRenderer->updateProjection(rect);
                 KisPainter::copyAreaOptimized(rect.topLeft(),original,s->work,rect);
                 composite.bitBlt(rect.topLeft(),s->isolatedDabs,rect);
             }

@@ -24,8 +24,15 @@ histórico à direita.
   normal map e MyPaint não entram no catálogo da borracha.
   A clonagem usa a origem indicada com Ctrl+clique ou o botão Origem na
   tela; cada gesto mantém o deslocamento a partir dessa origem e amostra
-  os pixels já confirmados na camada ativa, sem copiar a composição das
-  outras camadas. O marcador e a forma usam um dispositivo nativo
+  uma camada de origem identificada mesmo após mudar ou reordenar as
+  camadas. A opção Mesclada captura a projeção confirmada inteira; a
+  remoção da camada de origem invalida o ponto selecionado.
+  Pincéis Pixel com máscara secundária usam os dois paintops e o compositor
+  de máscara do Krita, compilado sem alterações e sem vincular seu editor.
+  O editor de preset permite desligar a máscara numa cópia.
+  A importação .myb usa o leitor MyPaint nativo e guarda o resultado como
+  .kpp, preservando o preset original.
+  O marcador e a forma usam um dispositivo nativo
   temporário e compõem seus dabs na seleção com a opacidade indicada.
 - Editor de preset nativo: fluxo, ângulo, espaçamento fixo ou automático,
   formato/proporção/dureza/densidade da ponta automática, dinâmica de
@@ -94,9 +101,7 @@ histórico à direita.
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
 Ainda faltam alças de tangente e malha de densidade configurável, prévia econômica em telas
-grandes para transformação, pincéis que exigem recursos de tela, máscara
-secundária e preenchimento de forma por padrão, importação direta de presets
-MyPaint .myb, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
+grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
 
 A CI compila `rebuild-studio`, executa a suíte do adaptador e um teste de

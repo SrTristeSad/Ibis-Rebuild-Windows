@@ -20,7 +20,10 @@ native = (root / "adapter/src/Document.cpp").read_text()
 for token in ("new KisImage(", "new KisPaintLayer(", "KisPainter painter(", "image->projection()", "setCompositeOpId(", "setAlphaLocked("):
     assert token in native, f"Missing native call: {token}"
 assert "PRIVATE kritaimage kritapigment" in (root / "adapter/CMakeLists.txt").read_text()
-assert "kritaui" not in (root / "adapter/CMakeLists.txt").read_text()
+adapter_build = (root / "adapter/CMakeLists.txt").read_text()
+assert "kritaui" not in adapter_build
+assert "KisMaskingBrushRenderer.cpp" in adapter_build
+assert "KisMaskingBrushCompositeOpFactory.cpp" in adapter_build
 assert "rebuild_adapter" in (root / "interface/CMakeLists.txt").read_text()
 assert "rebuild_interface" in (root / "app/CMakeLists.txt").read_text()
 assert "CMAKE_PROJECT_krita_INCLUDE" in (root / "CMakeLists.txt").read_text()

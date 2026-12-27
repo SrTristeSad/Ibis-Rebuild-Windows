@@ -12,6 +12,8 @@ target_link_libraries(rebuild-studio PRIVATE rebuild_interface Qt6::Widgets)
 install(TARGETS rebuild-studio RUNTIME DESTINATION bin)
 add_executable(rebuild-engine-smoke ../tests/engine_smoke.cpp)
 target_link_libraries(rebuild-engine-smoke PRIVATE rebuild_adapter Qt6::Widgets)
+target_compile_definitions(rebuild-engine-smoke PRIVATE
+    REBUILD_MYPAINT_FIXTURE="${CMAKE_SOURCE_DIR}/plugins/paintops/mypaint/tests/data/basic.myb")
 install(TARGETS rebuild-engine-smoke RUNTIME DESTINATION bin)
 add_executable(rebuild-ui-smoke ../tests/interface_smoke.cpp)
 target_link_libraries(rebuild-ui-smoke PRIVATE rebuild_interface Qt6::Widgets)

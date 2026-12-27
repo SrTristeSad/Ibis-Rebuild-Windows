@@ -42,6 +42,7 @@ public:
     int stabilization=0;
     int threshold=0;
     bool sampleMerged=true;
+    bool cloneSampleMerged=false;
     rebuild::SelectionOptions selectionSettings;
     int selectionTolerance=0;
     bool selectionSampleMerged=true;
