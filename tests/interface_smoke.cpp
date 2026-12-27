@@ -349,14 +349,20 @@ int main(int argc,char **argv){
         dialog->reject();
     });
     presetButton->click();CHECK(recentChecked);
-    bool editorChecked=false,editorSeen=false,variantSelected=false;
+    bool editorChecked=false,editorSeen=false,variantSelected=false,catalogSeen=false;
     QString variantId;
+    QTimer editCatalogTimer;editCatalogTimer.setInterval(25);
     QTimer editorTimer;editorTimer.setInterval(25);
     QTimer previewTimer;previewTimer.setInterval(25);
-    int editorTicks=0,previewTicks=0;
+    int catalogTicks=0,editorTicks=0,previewTicks=0;
+    // Offscreen Qt platforms need not update the application's active modal
+    // widget synchronously. Find the actual, visible dialog in its QObject
+    // hierarchy instead of assuming native-window activation.
+    auto currentCatalog=[&]{return window.findChild<QDialog*>("brushCatalog");};
+    auto currentEditor=[&]{return window.findChild<QDialog*>("brushEditor");};
     QObject::connect(&previewTimer,&QTimer::timeout,&window,[&]{
-        auto *editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!editor||editor->objectName()!="brushEditor")return;
+        auto *editor=currentEditor();
+        if(!editor||!editor->isVisible())return;
         auto *buttons=editor->findChild<QDialogButtonBox*>("brushVariantButtons");
         auto *preview=editor->findChild<QLabel*>("brushVariantPreview");
         if(buttons&&preview&&buttons->button(QDialogButtonBox::Save)->isEnabled()&&!preview->pixmap().isNull()){
@@ -367,9 +373,9 @@ int main(int argc,char **argv){
         }
     });
     QObject::connect(&editorTimer,&QTimer::timeout,&window,[&]{
-        auto *editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!editor||editor->objectName()!="brushEditor"){
-            if(++editorTicks>200){editorTimer.stop();if(editor)editor->reject();}
+        auto *editor=currentEditor();
+        if(!editor||!editor->isVisible()){
+            if(++editorTicks>200){editorTimer.stop();std::fprintf(stderr,"Brush editor never became visible\n");if(editor)editor->reject();else if(auto *catalog=currentCatalog())catalog->reject();}
             return;
         }
         editorTimer.stop();editorSeen=true;
@@ -384,24 +390,34 @@ int main(int argc,char **argv){
         automatic->setChecked(false);spacing->setValue(0.5);flow->setValue(0.75);name->setText("UI custom brush");
         previewTimer.start();
     });
-    QTimer::singleShot(0,&window,[&]{
-        auto *catalog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!catalog||catalog->objectName()!="brushCatalog")return;
+    QObject::connect(&editCatalogTimer,&QTimer::timeout,&window,[&]{
+        auto *catalog=currentCatalog();
+        if(!catalog||!catalog->isVisible()){
+            if(++catalogTicks>200){editCatalogTimer.stop();std::fprintf(stderr,"Brush catalog never became visible\n");if(catalog)catalog->reject();}
+            return;
+        }
+        editCatalogTimer.stop();catalogSeen=true;
         auto *customize=catalog->findChild<QPushButton*>("customizeBrush");
         auto *engine=catalog->findChild<QComboBox*>("brushEngine");
         auto *list=catalog->findChild<QListWidget*>("brushList");
-        if(!customize||!engine||!list){catalog->reject();return;}
+        if(!customize||!engine||!list){
+            std::fprintf(stderr,"Missing brush catalog controls: customize=%d engine=%d list=%d\n",bool(customize),bool(engine),bool(list));
+            catalog->reject();return;
+        }
+        bool found=false;
         for(int i=0;i<list->count();++i)
-            if(list->item(i)->data(Qt::UserRole).toString()==selectedPreset){list->setCurrentRow(i);break;}
-        if(!customize->isEnabled()){std::fprintf(stderr,"Customize is disabled\n");catalog->reject();return;}
+            if(list->item(i)->data(Qt::UserRole).toString()==selectedPreset){list->setCurrentRow(i);found=true;break;}
+        if(!found||!customize->isEnabled()){std::fprintf(stderr,"Selected brush not available for customization\n");catalog->reject();return;}
         editorTimer.start();customize->click();editorTimer.stop();previewTimer.stop();
+        if(!editorSeen)std::fprintf(stderr,"Customize returned without a visible brush editor\n");
         if(editorChecked&&list->currentItem()){
             variantId=list->currentItem()->data(Qt::UserRole).toString();
             variantSelected=!variantId.isEmpty()&&variantId!=selectedPreset&&list->currentItem()->data(Qt::UserRole+2).toString()=="UI custom brush";
         }
         if(variantSelected)catalog->accept();else catalog->reject();
     });
-    presetButton->click();
+    editCatalogTimer.start();presetButton->click();editCatalogTimer.stop();
+    CHECK(catalogSeen);
     CHECK(editorSeen);
     CHECK(editorChecked);
     CHECK(variantSelected);
