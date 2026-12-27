@@ -211,3 +211,31 @@ the future interface will schedule recovery snapshots and decide when to
 offer/discard them.
 
 See [project format](PROJECT_FORMAT.md) for the binary specification.
+
+
+## External image formats
+
+`openImage` creates a new standalone document, `importImageLayer` places
+a flat image (or an explicitly merged PSD composite) at a canvas coordinate
+as a single undoable layer. `exportImage` renders the native projection
+for PNG, JPEG or WebP; JPEG requires an opaque matte and supports quality,
+WebP supports lossy and lossless encoding. Save uses QSaveFile atomically.
+PNG and JPEG use Qt's image codecs, WebP uses the same libwebp as Krita.
+Native KisPaintDevice handles conversion into the document and compositing.
+Metadata, animated images and original color profiles are not retained;
+PNG/JPEG profiles are converted to sRGB when present.
+
+The independent PSD path uses the native kritapsdutils blend mapping and
+PackBits decoder, without linking the full Krita import/export plugins
+(which require kritaui). It supports PSD v1 RGB8, flat raster layers,
+layer names including Unicode, visibility, opacity, alpha lock, supported
+blend modes and transparency. PSD layers can use raw, RLE or ZIP
+compression (including 8-bit prediction); merged composite import supports
+raw/RLE. Export writes planar raw PSD layer and merged composite data.
+Layer masks, groups, adjustments, advanced effects, PSB and other color
+depths are not supported. The explicit merged PSD option can import
+compatible composites instead; clipping is approximated by native alpha
+inheritance. PSD text is rasterized; use .rebuild to retain editable text.
+The API can return warnings for lossy structural conversions. All formats
+are limited to 8192 pixels per axis, PSD to 256 layers and bounded pixel
+and file sizes. No UI is wired in yet.

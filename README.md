@@ -33,7 +33,8 @@ batch stroke stabilization, straight/infinite/parallel rulers, one- to
 three-point perspective snapping, native two-axis stroke mirroring, and
 editable SVG text layers with native layout, typography and transformations,
 document undo/redo with native tile transactions and navigable history, and
-versioned `.rebuild` project save/open with recovery snapshots. Those commands
+versioned `.rebuild` project save/open with recovery snapshots, plus PNG,
+JPEG, WebP and basic layered PSD image interoperability. Those commands
 are covered by adapter smoke tests;
 their UI integration is intentionally deferred. The original engine retains
 all its capabilities.

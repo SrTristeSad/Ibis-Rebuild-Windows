@@ -78,6 +78,17 @@ struct SymmetrySettings {
     bool visible = true;
 };
 
+enum class ImageFormat { Png, Jpeg, WebP, Psd };
+struct ImageImportOptions {
+    bool mergedPsd = false; // Explicitly import the flattened PSD composite.
+};
+struct ImageExportOptions {
+    ImageFormat format = ImageFormat::Png;
+    int quality = 90; // JPEG and lossy WebP, 0–100.
+    bool losslessWebP = true;
+    QColor jpegBackground = Qt::white;
+};
+
 struct HistoryEntry {
     QString label;
     bool applied; // False for entries available for redo.
@@ -187,6 +198,13 @@ public:
     bool applyFilter(const FilterRequest &request);
     QImage projection() const;
     bool exportPng(const QString &path) const;
+    static std::unique_ptr<Document> openImage(const QString &path,
+        const ImageImportOptions &options = {}, QString *error = nullptr,
+        QStringList *warnings = nullptr);
+    bool importImageLayer(const QString &path, QPoint position = {},
+        QString *error = nullptr, QStringList *warnings = nullptr);
+    bool exportImage(const QString &path, const ImageExportOptions &options,
+        QString *error = nullptr, QStringList *warnings = nullptr) const;
     // Versioned, independent project format; atomic replacement on save.
     // Opening constructs a new document; failure never alters an existing one.
     bool saveProject(const QString &path, QString *error = nullptr) const;

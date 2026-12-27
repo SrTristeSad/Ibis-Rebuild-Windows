@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QDataStream>
 #include <QStandardPaths>
 #include <QDebug>
 #include <cstdlib>
@@ -560,6 +561,81 @@ int main(int argc,char **argv) {
     CHECK(emptyMaskProject.saveProject(emptyMaskPath));
     emptyMaskLoaded=rebuild::Document::openProject(emptyMaskPath);
     CHECK(emptyMaskLoaded && !emptyMaskLoaded->hasSelection());
+    // External image codecs: lossless flat export, JPEG matte, layered PSD.
+    QTemporaryDir imageDir;
+    CHECK(imageDir.isValid());
+    rebuild::Document formats(96,64);
+    rebuild::Brush formatBrush;
+    formatBrush.color=Qt::red;
+    formatBrush.size=14;
+    CHECK(formats.stroke({{12,12},{50,12}},formatBrush));
+    const auto flat=formats.projection();
+    QString ioError; QStringList ioWarnings;
+    const auto pngPath=imageDir.filePath("test.png");
+    CHECK(formats.exportImage(pngPath,{rebuild::ImageFormat::Png},&ioError));
+    auto png=rebuild::Document::openImage(pngPath,{},&ioError);
+    CHECK(png && png->projection()==flat && !png->canUndo());
+    const auto webpPath=imageDir.filePath("test.webp");
+    CHECK(formats.exportImage(webpPath,{rebuild::ImageFormat::WebP},&ioError));
+    auto webp=rebuild::Document::openImage(webpPath,{},&ioError);
+    CHECK(webp && webp->projection().size()==flat.size());
+    CHECK(webp->sampleColor(QPoint(24,12)).red()>240);
+    CHECK(webp->sampleColor(QPoint(90,60)).alpha()==0);
+    rebuild::ImageExportOptions jpgOptions;
+    jpgOptions.format=rebuild::ImageFormat::Jpeg;
+    jpgOptions.quality=100;
+    jpgOptions.jpegBackground=Qt::green;
+    const auto jpgPath=imageDir.filePath("test.jpg");
+    CHECK(formats.exportImage(jpgPath,jpgOptions,&ioError));
+    auto jpg=rebuild::Document::openImage(jpgPath,{},&ioError);
+    CHECK(jpg && jpg->sampleColor(QPoint(90,60)).green()>220);
+    CHECK(jpg->sampleColor(QPoint(90,60)).alpha()==255);
+    CHECK(formats.importImageLayer(pngPath,QPoint(8,20),&ioError));
+    CHECK(formats.layers().size()==2 && formats.sampleColor(QPoint(32,32),false).red()>240);
+    CHECK(formats.undo() && formats.projection()==flat);
+    CHECK(formats.redo() && formats.layers().size()==2);
+    CHECK(formats.renameLayer(1,QStringLiteral("Camada azul ç")));
+    CHECK(formats.setLayerOpacity(1,40));
+    CHECK(formats.setLayerVisible(1,false));
+    CHECK(formats.setLayerAlphaLocked(1,true));
+    CHECK(formats.addLayer("Empty"));
+    const auto psdPath=imageDir.filePath("test.psd");
+    CHECK(formats.exportImage(psdPath,{rebuild::ImageFormat::Psd},&ioError,&ioWarnings));
+    auto psd=rebuild::Document::openImage(psdPath,{},&ioError,&ioWarnings);
+    CHECK(psd && psd->layers().size()==3 && psd->projection()==formats.projection());
+    CHECK(psd->layers()[1].name==QStringLiteral("Camada azul ç"));
+    CHECK(psd->layers()[1].opacity==40 && !psd->layers()[1].visible && psd->layers()[1].alphaLocked);
+    CHECK(psd->selectLayer(1) && psd->sampleColor(QPoint(32,32),false).red()>240);
+    auto mergedPsd=rebuild::Document::openImage(psdPath,{true},&ioError,&ioWarnings);
+    CHECK(mergedPsd && mergedPsd->layers().size()==1 && mergedPsd->projection()==formats.projection());
+    CHECK(!ioWarnings.isEmpty());
+    // Independent tiny RLE PSD composite fixture.
+    const auto fixturePath=imageDir.filePath("fixture.psd");
+    {
+        QFile fixture(fixturePath);
+        CHECK(fixture.open(QIODevice::WriteOnly));
+        QDataStream stream(&fixture);
+        stream.writeRawData("8BPS",4);
+        stream<<quint16(1);
+        stream.writeRawData(QByteArray(6,'\0').constData(),6);
+        stream<<quint16(3)<<quint32(1)<<quint32(2)<<quint16(8)<<quint16(3);
+        stream<<quint32(0)<<quint32(0)<<quint32(0)<<quint16(1);
+        // PackBits rows of red, green, blue planes: red and green pixels.
+        stream<<quint16(3)<<quint16(3)<<quint16(3);
+        stream<<quint8(1)<<quint8(255)<<quint8(0);
+        stream<<quint8(1)<<quint8(0)<<quint8(255);
+        stream<<quint8(1)<<quint8(0)<<quint8(0);
+        CHECK(stream.status()==QDataStream::Ok);
+    }
+    auto fixture=rebuild::Document::openImage(fixturePath,{},&ioError);
+    CHECK(fixture && fixture->size()==QSize(2,1));
+    CHECK(fixture->sampleColor(QPoint(0,0)).red()>240 && fixture->sampleColor(QPoint(1,0)).green()>240);
+    const auto badImage=imageDir.filePath("broken.psd");
+    {
+        QFile file(badImage); CHECK(file.open(QIODevice::WriteOnly));
+        CHECK(file.write("8BPS",4)==4);
+    }
+    CHECK(!rebuild::Document::openImage(badImage,{},&ioError) && !ioError.isEmpty());
     // Native preset discovery, pressure and persistent favorites.
     rebuild::Document nativeLight(64,64), nativeHeavy(64,64);
     CHECK(nativeLight.initializeBrushPresets());

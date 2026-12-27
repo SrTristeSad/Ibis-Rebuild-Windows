@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
 #include "ProjectFormat.h"
+#include "ImageFormat.h"
 #include <QSaveFile>
 #include <QFile>
 #include <QFileInfo>
@@ -1235,7 +1236,109 @@ QImage Document::projection() const {
     d->image->waitForDone();
     return d->image->projection()->convertToQImage(nullptr, d->image->bounds());
 }
-bool Document::exportPng(const QString &path) const { return projection().save(path, "PNG"); }
+bool Document::exportPng(const QString &path) const {
+    return exportImage(path,{ImageFormat::Png});
+}
+std::unique_ptr<Document> Document::openImage(const QString &path,const ImageImportOptions &options,
+                                               QString *error,QStringList *warnings) {
+    if (error) error->clear();
+    if (warnings) warnings->clear();
+    imageio::RasterDocument source;
+    const auto reject=[error](const QString &message)->std::unique_ptr<Document> {
+        project::fail(error,message); return {};
+    };
+    try {
+        if (!imageio::read(path,options,source,error,warnings)) return {};
+        auto result=std::make_unique<Document>(source.size.width(),source.size.height());
+        auto *impl=result->d.get();
+        const auto modes=result->blendModes();
+        for (int i=0;i<source.layers.size();++i) {
+            const auto &entry=source.layers[i];
+            if (!modes.contains(entry.blend)) return reject("Unsupported layer blend mode; try merged PSD import.");
+            if (i>0 && !impl->appendLayer(entry.name)) return reject("Could not create imported layer.");
+            impl->image->waitForDone();
+            auto node=impl->layers[i];
+            if (!entry.pixels.isNull()) {
+                const QRect clipped=entry.area.intersected(impl->image->bounds());
+                if (!clipped.isEmpty()) {
+                    const QImage pixels=entry.pixels.copy(clipped.translated(-entry.area.topLeft()));
+                    node->paintDevice()->convertFromQImage(pixels,nullptr,clipped.x(),clipped.y());
+                    node->setDirty(clipped);
+                }
+            }
+            node->setName(entry.name);
+            node->setOpacity(entry.opacity);
+            node->setCompositeOpId(entry.blend);
+            node->setAlphaLocked(entry.alphaLocked);
+            node->disableAlphaChannel(entry.clipping);
+            node->setVisible(entry.visible);
+        }
+        impl->active=impl->layers.size()-1;
+        impl->refresh();
+        return result;
+    } catch (const std::exception &exception) {
+        return reject(QString::fromUtf8(exception.what()));
+    }
+}
+bool Document::importImageLayer(const QString &path,QPoint position,QString *error,QStringList *warnings) {
+    // As a layer, an external PSD contributes its explicitly merged composite.
+    auto source=openImage(path,{true},error,warnings);
+    if (!source) return false;
+    if (qAbs(qint64(position.x()))>65536 || qAbs(qint64(position.y()))>65536)
+        return project::fail(error,"Invalid image placement.");
+    const QImage pixels=source->projection();
+    const QRect target(position,pixels.size());
+    const QRect clipped=target.intersected(d->image->bounds());
+    if (clipped.isEmpty()) return project::fail(error,"Image does not intersect the canvas.");
+    const auto before=d->structure();
+    const QString name=QFileInfo(path).completeBaseName();
+    if (!d->appendLayer(name.isEmpty()?QStringLiteral("Imported image"):name))
+        return project::fail(error,"Could not add imported layer.");
+    auto layer=d->layers[d->active];
+    layer->paintDevice()->convertFromQImage(pixels.copy(clipped.translated(-position)),nullptr,clipped.x(),clipped.y());
+    layer->setDirty(clipped);
+    d->refresh();
+    d->recordStructure("Import image layer",before);
+    return true;
+}
+bool Document::exportImage(const QString &path,const ImageExportOptions &options,
+                           QString *error,QStringList *warnings) const {
+    if (error) error->clear();
+    if (warnings) warnings->clear();
+    d->image->waitForDone();
+    QVector<imageio::RasterLayer> source;
+    if (options.format==ImageFormat::Psd) {
+        if (d->layers.size()>256) return project::fail(error,"Too many layers for PSD export.");
+        qint64 total=0;
+        for (int i=0;i<d->layers.size();++i) {
+            const auto node=d->layers[i];
+            const auto device=node->paintDevice();
+            imageio::RasterLayer layer;
+            layer.name=node->name();
+            layer.opacity=node->opacity();
+            layer.blend=node->compositeOpId();
+            layer.visible=node->visible();
+            layer.alphaLocked=node->alphaLocked();
+            layer.clipping=node->alphaChannelDisabled();
+            layer.area=device->extent().united(device->exactBounds()).intersected(d->image->bounds());
+            if (layer.area.isEmpty()) layer.area=QRect();
+            total+=project::byteCount(layer.area,4);
+            if (total>project::MaxDecodedBytes) return project::fail(error,"PSD pixels exceed the format limit.");
+            if (!layer.area.isEmpty()) {
+                layer.pixels=device->convertToQImage(nullptr,layer.area).convertToFormat(QImage::Format_ARGB32);
+                if (layer.pixels.isNull()) return project::fail(error,"Could not project PSD layer.");
+            }
+            if (warnings && isTextLayer(i) && !warnings->contains("PSD export rasterizes text; use .rebuild to retain editability."))
+                warnings->append("PSD export rasterizes text; use .rebuild to retain editability.");
+            if (warnings && layer.clipping && !warnings->contains("PSD clipping differs from Krita alpha inheritance."))
+                warnings->append("PSD clipping differs from Krita alpha inheritance.");
+            source.append(layer);
+        }
+    } else if (warnings && (d->layers.size()>1 || !d->texts.isEmpty())) {
+        warnings->append("Flat image export merges layers and rasterizes text.");
+    }
+    return imageio::write(path,options,projection(),source,error);
+}
 bool Document::saveProject(const QString &path,QString *error) const {
     if (error) error->clear();
     if (path.trimmed().isEmpty()) return project::fail(error,"Project path is empty.");
