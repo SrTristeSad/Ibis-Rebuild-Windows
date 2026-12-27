@@ -37,6 +37,7 @@ public:
     int activeLayer() const;
     bool selectLayer(int index);
     bool addLayer(const QString &name);
+    bool renameLayer(int index, const QString &name);
     bool setLayerVisible(int index, bool visible);
     bool setLayerOpacity(int index, int percent);
     bool setLayerBlend(int index, const QString &id);

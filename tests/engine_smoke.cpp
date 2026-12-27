@@ -17,6 +17,10 @@ int main(int argc,char **argv) {
     CHECK(doc.projection().pixelColor(32,32).red()>200);
     CHECK(doc.projection().pixelColor(32,32).alpha()>200);
     CHECK(doc.addLayer("Blue"));
+    CHECK(doc.renameLayer(1, "Renamed"));
+    CHECK(doc.layers()[1].name == "Renamed");
+    CHECK(!doc.renameLayer(1, "  "));
+    CHECK(!doc.renameLayer(-1, "Invalid"));
     brush.color=Qt::blue;
     CHECK(doc.stroke({QPointF(32,32)},brush));
     CHECK(doc.projection().pixelColor(32,32).blue()>200);

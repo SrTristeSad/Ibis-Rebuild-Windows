@@ -65,6 +65,12 @@ bool Document::addLayer(const QString &name) {
     d->refresh();
     return true;
 }
+bool Document::renameLayer(int index, const QString &name) {
+    if (!d->valid(index) || name.trimmed().isEmpty()) return false;
+    d->image->waitForDone();
+    d->layers[index]->setName(name);
+    return true;
+}
 bool Document::setLayerVisible(int index, bool visible) {
     if (!d->valid(index)) return false;
     d->image->waitForDone();
