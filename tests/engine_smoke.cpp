@@ -9,15 +9,13 @@
 #include <cstdlib>
 #include <cstdio>
 #include <exception>
+#include <cstring>
+#include <QDir>
+#include <QByteArray>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::fflush(stderr); return EXIT_FAILURE; } } while (0)
-int main(int argc,char **argv) {
-    std::fprintf(stderr, "REBUILD_SMOKE_ENTERED_MAIN\n");
-    std::fflush(stderr);
-    QApplication app(argc,argv);
-    std::fprintf(stderr, "Qt application initialized\n");
-    std::fflush(stderr);
-    app.setApplicationName(QStringLiteral("RebuildStudioTest"));
-    QStandardPaths::setTestModeEnabled(true);
+
+using rebuild::GuideType;
+static int test_layers() {
     rebuild::Document doc(64,64);
     CHECK(doc.layers().size()==1);
     CHECK(doc.projection().size()==QSize(64,64));
@@ -76,6 +74,14 @@ int main(int argc,char **argv) {
     CHECK(!layers.moveLayer(0,2));
     CHECK(!layers.sampleColor(QPoint(-1,0)).isValid());
 
+    QTemporaryDir temp;
+    CHECK(temp.isValid() && doc.exportPng(temp.filePath("result.png")));
+    CHECK(QImage(temp.filePath("result.png")).size()==QSize(64,64));
+    return EXIT_SUCCESS;
+}
+
+static int test_selection() {
+    rebuild::Brush solid; solid.size=12;
     // Painting is constrained by the native selection mask.
     rebuild::Document selected(64,64);
     CHECK(!selected.hasSelection());
@@ -89,6 +95,7 @@ int main(int argc,char **argv) {
     CHECK(selected.sampleColor(QPoint(16,32)).red()>200);
     CHECK(selected.sampleColor(QPoint(48,32)).alpha()==0);
     CHECK(selected.invertSelection());
+    CHECK(selected.selectionBounds()==QRect(32,0,32,64));
     CHECK(selected.selectionCoverage(QPoint(16,32))==0);
     CHECK(selected.selectionCoverage(QPoint(48,32))==255);
     solid.color=Qt::blue;
@@ -99,12 +106,21 @@ int main(int argc,char **argv) {
     CHECK(selected.selectionBounds()==QRect(0,0,64,64));
     CHECK(selected.invertSelection());
     CHECK(selected.hasSelection() && selected.selectionBounds().isEmpty());
+    CHECK(selected.selectionCoverage(QPoint(0,0))==0);
+    CHECK(selected.invertSelection() && selected.selectionBounds()==QRect(0,0,64,64));
+    CHECK(selected.undo() && selected.selectionBounds().isEmpty());
+    CHECK(selected.redo() && selected.selectionBounds()==QRect(0,0,64,64));
+    CHECK(selected.invertSelection() && selected.selectionBounds().isEmpty());
     CHECK(selected.stroke({QPointF(16,16)},solid));
     CHECK(selected.sampleColor(QPoint(16,16)).alpha()==0);
     selected.clearSelection();
     CHECK(!selected.hasSelection() && !selected.invertSelection());
     CHECK(selected.stroke({QPointF(16,16)},solid));
     CHECK(selected.sampleColor(QPoint(16,16)).blue()>200);
+    return EXIT_SUCCESS;
+}
+
+static int test_fill() {
     // Contiguous fill stops at a painted barrier. Merged sampling can
     // read the barrier on a different layer, while writing only the active one.
     rebuild::Document fills(64,64);
@@ -123,6 +139,11 @@ int main(int argc,char **argv) {
     CHECK(!fills.floodFill(QPoint(-1,0),Qt::green));
     fills.clearSelection();
 
+    return EXIT_SUCCESS;
+}
+
+static int test_clipping() {
+    rebuild::Brush solid; solid.size=12;
     // Native inheritance clips the upper layer against lower composite alpha.
     rebuild::Document clip(64,64);
     solid.color=Qt::red;
@@ -139,6 +160,10 @@ int main(int argc,char **argv) {
     CHECK(clip.sampleColor(QPoint(45,45)).blue()>200);
     CHECK(!clip.setLayerClipping(0,true));
 
+    return EXIT_SUCCESS;
+}
+
+static int test_transform() {
     // Selected pixels move with their mask; unselected pixels remain.
     rebuild::Document transformed(64,64);
     CHECK(transformed.selectRectangle(QRect(8,8,8,12)));
@@ -163,6 +188,10 @@ int main(int argc,char **argv) {
     CHECK(!transformed.transformSelection(QPointF(1,1)));
     transformed.clearSelection();
     CHECK(!transformed.transformSelection(QPointF(1,1)));
+    return EXIT_SUCCESS;
+}
+
+static int test_filters() {
     // The filter registry must expose installed, native plugins.
     rebuild::Document effects(64,64);
     const auto catalog = effects.filters();
@@ -204,6 +233,10 @@ int main(int argc,char **argv) {
     CHECK(effects.applyFilter(invert));
     CHECK(effects.projection()==composited);
     CHECK(!effects.previewFilter({"gaussian blur",100,{{"horizRadius",3},{"vertRadius",3}}}).isNull());
+    return EXIT_SUCCESS;
+}
+
+static int test_history() {
     // The native command stack groups each public edit and restores pixels,
     // layer identity, selections and tool state without replaying a brush.
     rebuild::Document history(64,64);
@@ -299,6 +332,10 @@ int main(int argc,char **argv) {
     CHECK(history.goToHistory(0) && history.projection()==cappedBaseline);
     CHECK(history.layers()[1].name=="Layer 2");
     CHECK(!history.goToHistory(history.historyLimit()+1));
+    return EXIT_SUCCESS;
+}
+
+static int test_text() {
     // Editable native SVG text: changing properties regenerates only its layer.
     rebuild::Document typography(256,160);
     CHECK(!typography.fontFamilies().isEmpty());
@@ -397,6 +434,10 @@ int main(int argc,char **argv) {
     CHECK(typography.undo() && typography.isTextLayer(2));
     CHECK(typography.textLayer(2)->content==text.content);
     CHECK(typography.redo() && !typography.isTextLayer(2));
+    return EXIT_SUCCESS;
+}
+
+static int test_guides() {
     // Rulers, perspective and native symmetry are document-local.
     rebuild::Document guides(64,64);
     using rebuild::GuideType;
@@ -457,6 +498,10 @@ int main(int argc,char **argv) {
     CHECK(guides.setSymmetry({{30,35},false,false}));
     CHECK(guides.stroke({{20,25}},guideBrush));
     CHECK(guides.sampleColor(QPoint(40,45),false).alpha()==0);
+    return EXIT_SUCCESS;
+}
+
+static int test_project() {
     // Versioned project round-trip, editable text and independent recovery.
     QTemporaryDir projectDir;
     CHECK(projectDir.isValid());
@@ -528,9 +573,13 @@ int main(int argc,char **argv) {
     CHECK(recovered->textLayer(2)->content==projectText.content);
     auto originalProject=rebuild::Document::openProject(projectPath,&projectError);
     CHECK(originalProject && originalProject->projection()==savedProjection);
-    // Failed replacement must preserve the last complete project.
-    CHECK(reopened->renameLayer(0,QString(1025,'x')));
-    CHECK(!reopened->saveProject(projectPath,&projectError) && !projectError.isEmpty());
+    // Invalid edits are rejected before changing the document. An actual I/O
+    // failure must also leave the last successfully saved project intact.
+    CHECK(!reopened->renameLayer(0,QString(1025,'x')));
+    CHECK(reopened->layers()[0].name==QStringLiteral("Pintura à mão"));
+    const auto blockedPath=projectDir.filePath("Blocked.rebuild");
+    CHECK(QDir().mkdir(blockedPath));
+    CHECK(!reopened->saveProject(blockedPath,&projectError) && !projectError.isEmpty());
     originalProject=rebuild::Document::openProject(projectPath,&projectError);
     CHECK(originalProject && originalProject->projection()==savedProjection);
     QFile savedFile(projectPath);
@@ -570,6 +619,10 @@ int main(int argc,char **argv) {
     CHECK(emptyMaskProject.saveProject(emptyMaskPath));
     emptyMaskLoaded=rebuild::Document::openProject(emptyMaskPath);
     CHECK(emptyMaskLoaded && !emptyMaskLoaded->hasSelection());
+    return EXIT_SUCCESS;
+}
+
+static int test_formats() {
     // External image codecs: lossless flat export, JPEG matte, layered PSD.
     QTemporaryDir imageDir;
     CHECK(imageDir.isValid());
@@ -645,6 +698,10 @@ int main(int argc,char **argv) {
         CHECK(file.write("8BPS",4)==4);
     }
     CHECK(!rebuild::Document::openImage(badImage,{},&ioError) && !ioError.isEmpty());
+    return EXIT_SUCCESS;
+}
+
+static int test_presets() {
     // Native preset discovery, pressure and persistent favorites.
     rebuild::Document nativeLight(64,64), nativeHeavy(64,64);
     CHECK(nativeLight.initializeBrushPresets());
@@ -701,9 +758,55 @@ int main(int argc,char **argv) {
     CHECK(nativeHeavy.undo());
     CHECK(nativeHeavy.sampleColor(QPoint(24,16),false).alpha()==0);
     CHECK(nativeHeavy.redo() && nativeHeavy.projection()==guidedPreset);
-    QTemporaryDir temp;
-    CHECK(temp.isValid() && doc.exportPng(temp.filePath("result.png")));
-    CHECK(QImage(temp.filePath("result.png")).size()==QSize(64,64));
-    qInfo() << "Native engine smoke test passed";
     return EXIT_SUCCESS;
+}
+
+struct TestCase { const char *name; int (*run)(); };
+static const TestCase cases[] = {
+    {"layers",test_layers},
+    {"selection",test_selection},
+    {"fill",test_fill},
+    {"clipping",test_clipping},
+    {"transform",test_transform},
+    {"filters",test_filters},
+    {"history",test_history},
+    {"text",test_text},
+    {"guides",test_guides},
+    {"project",test_project},
+    {"formats",test_formats},
+    {"presets",test_presets},
+};
+
+int main(int argc,char **argv) {
+    std::fprintf(stderr, "REBUILD_SMOKE_ENTERED_MAIN\n");
+    std::fflush(stderr);
+    if (argc==2 && std::strcmp(argv[1],"--list")==0) {
+        for (const auto &test:cases) std::puts(test.name);
+        return EXIT_SUCCESS;
+    }
+    const QByteArray requested=argc==2 ? QByteArray(argv[1]) : QByteArray();
+    if (argc>2) return EXIT_FAILURE;
+    QApplication app(argc,argv);
+    app.setApplicationName(QStringLiteral("RebuildStudioTest"));
+    QStandardPaths::setTestModeEnabled(true);
+    bool found=false, passed=true;
+    for (const auto &test:cases) {
+        if (!requested.isEmpty() && requested!=test.name) continue;
+        found=true;
+        std::fprintf(stderr,"RUN %s\n",test.name);
+        std::fflush(stderr);
+        try {
+            const bool ok=test.run()==EXIT_SUCCESS;
+            std::fprintf(stderr,"%s %s\n",ok?"PASS":"FAIL",test.name);
+            passed=ok && passed;
+        } catch (const std::exception &error) {
+            std::fprintf(stderr,"FAIL %s: %s\n",test.name,error.what());
+            passed=false;
+        } catch (...) {
+            std::fprintf(stderr,"FAIL %s: unknown exception\n",test.name);
+            passed=false;
+        }
+        std::fflush(stderr);
+    }
+    return found && passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }

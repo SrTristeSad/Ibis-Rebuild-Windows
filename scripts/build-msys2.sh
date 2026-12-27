@@ -42,5 +42,5 @@ packages=(mingw-w64-clang-x86_64-rebuild-studio-dev-*.pkg.tar.zst)
 pacman -U --noconfirm "${packages[0]}"
 test -s "$MINGW_PREFIX/bin/rebuild-studio.exe"
 test -s "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe"
-QT_QPA_PLATFORM=offscreen timeout 90s "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe" 2>&1 | tee "$root/artifacts/engine-smoke.txt"
+"$MINGW_PREFIX/bin/python.exe" "$(cygpath -m "$root/scripts/run-windows-smoke.py")" "$(cygpath -m "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe")" "$(cygpath -m "$root/artifacts/engine-smoke.txt")"
 cp "${packages[0]}" "$root/artifacts/"

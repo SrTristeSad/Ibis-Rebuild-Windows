@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash scripts/prepare-source.sh
       - run: python3 tests/test_architecture.py
+      - run: python3 tests/test_smoke_runner.py
       - run: bash scripts/check-msys2-recipe.sh
       - run: bash scripts/prepare-windows-source.sh /tmp/rebuild-windows-source
       - run: cmake -S . -B /tmp/rebuild-configure

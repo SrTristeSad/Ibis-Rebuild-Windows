@@ -727,9 +727,26 @@ bool Document::invertSelection() {
     if (!d->selection) return false;
     d->image->waitForDone();
     const auto before=d->selection;
-    d->selection=new KisSelection(*before);
-    d->selection->pixelSelection()->invert();
-    d->selection->updateProjection();
+    // Krita's inversion also inverts the infinite default pixel. The adapter
+    // exposes canvas-bounded masks: materialize the native result on a fresh
+    // zero-default selection so exact bounds, painting and project I/O agree.
+    KisSelectionSP inverted=new KisSelection(*before);
+    inverted->pixelSelection()->invert();
+    inverted->updateProjection();
+    KisSelectionSP bounded=d->newSelection();
+    const QRect canvas=d->image->bounds();
+    const auto source=inverted->projection();
+    const auto target=bounded->pixelSelection();
+    for (int y=canvas.top(); y<=canvas.bottom(); y+=64) {
+        const QRect strip(canvas.left(),y,canvas.width(),qMin(64,canvas.bottom()-y+1));
+        QByteArray coverage(qsizetype(strip.width())*strip.height(),Qt::Uninitialized);
+        source->readBytes(reinterpret_cast<quint8*>(coverage.data()),strip);
+        if (std::any_of(coverage.cbegin(),coverage.cend(),[](char value){return value!=0;}))
+            target->writeBytes(reinterpret_cast<const quint8*>(coverage.constData()),strip);
+    }
+    target->invalidateOutlineCache();
+    bounded->updateProjection();
+    d->selection=bounded;
     d->recordSelection("Invert selection",before);
     return true;
 }
