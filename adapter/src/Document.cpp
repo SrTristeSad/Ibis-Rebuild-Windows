@@ -308,7 +308,11 @@ BrushPresetOptions readBrushOptions(const KisPaintOpPresetSP &preset) {
     options.tipAvailable=!tip.isNull();
     options.automaticTip=options.tipAvailable&&!generator.isNull();
     options.flow=settings->paintOpFlow();
-    options.angle=options.tipAvailable?settings->paintOpAngle():0;
+    // Native presets persist angles in radians with decimal rounding (e.g.
+    // 6.28319), so a complete revolution can be slightly above 360 degrees.
+    // Normalize the displayed value before validation; do not reject a valid
+    // installed preset because of serialization precision.
+    options.angle=options.tipAvailable?std::fmod(settings->paintOpAngle(),360.0):0;
     options.spacing=tip.attribute("spacing","0.25").toDouble();
     options.autoSpacing=tip.attribute("useAutoSpacing","0").toInt()!=0;
     options.autoSpacingCoeff=tip.attribute("autoSpacingCoeff","1").toDouble();
@@ -356,7 +360,7 @@ KisPaintOpPresetSP editedPreset(const KisPaintOpPresetSP &base,const BrushPreset
             tip.setAttribute("density",QString::number(options.density));
         }
         settings->setProperty("brush_definition",doc.toString());
-        settings->setPaintOpAngle(options.angle);
+        if(options.angle!=previous.angle)settings->setPaintOpAngle(options.angle);
     }
     if (previous.pixelDynamics) {
         if(options.sizeDynamics!=previous.sizeDynamics) {

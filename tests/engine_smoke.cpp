@@ -1088,7 +1088,9 @@ static int test_presets() {
     nativeBrush.size=24;nativeBrush.opacity=100;
     const auto sampleBefore=live.previewBrushVariant(nativeId,*originalOptions,nativeBrush);
     const auto sampleEdited=live.previewBrushVariant(nativeId,options,nativeBrush);
-    CHECK(!sampleBefore.isNull()&&!sampleEdited.isNull()&&sampleBefore!=sampleEdited);
+    CHECK(!sampleBefore.isNull());
+    CHECK(!sampleEdited.isNull());
+    CHECK(sampleBefore!=sampleEdited);
     const auto textures=live.brushTextures();
     CHECK(!textures.isEmpty());
     options.textureEnabled=true;options.textureId=textures.first().id;
@@ -1119,6 +1121,8 @@ static int test_presets() {
     for(const auto &entry:brushes) {
         if(entry.engine=="paintbrush"||testedEngines.contains(entry.engine))continue;
         testedEngines.insert(entry.engine);
+        std::fprintf(stderr,"Testing native engine: %s\n",qPrintable(entry.engine));
+        std::fflush(stderr);
         rebuild::Document extra(128,128);
         CHECK(extra.initializeBrushPresets());
         CHECK(extra.selectRectangle(QRect(0,0,60,128))&&extra.fill(Qt::red));
