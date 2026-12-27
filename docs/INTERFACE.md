@@ -1,10 +1,16 @@
-# Interface própria — primeira etapa
+# Interface própria — implementação em andamento
 
 A interface é um aplicativo Qt Widgets em C++17. Ela consome exclusivamente a
 API pública de `rebuild::Document`; o código original do Krita permanece
 imutável. O visual é independente, com barra de ferramentas à esquerda,
 controles contextuais no topo, área de desenho central e painel de camadas/
 histórico à direita.
+
+O objetivo de produto e os critérios de aceitação estão em
+[PRODUCT_SCOPE.md](PRODUCT_SCOPE.md). Esta descrição registra o estado atual,
+não um desenho definitivo nem uma declaração de paridade. A interface deve
+evoluir para o fluxo familiar de ilustração do ibisPaint, com identidade
+visual própria; não deve se consolidar como um editor desktop genérico.
 
 ## Fluxo implementado
 

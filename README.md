@@ -4,6 +4,27 @@ An independent C++/Qt 6 drawing application using the original Krita image
 libraries. Rebuild Studio has its own window, tools and controls. It does not
 launch Krita or customize its menus, toolbars or dockers.
 
+## Objetivo principal do projeto (PT-BR)
+
+**Este projeto não é um editor de desenho genérico.** A referência de
+experiência é o ibisPaint: queremos um fluxo de ilustração reconhecível para
+quem já utiliza esse aplicativo, com máxima paridade funcional e uma
+organização visual igualmente simples, familiar e orientada à tela de desenho.
+
+A interface própria deve preservar a facilidade de encontrar e usar cada
+ferramenta, a hierarquia dos controles e a edição no contexto da ferramenta.
+Não basta expor operações do Krita em uma coleção de botões ou diálogos.
+A identidade visual, os ícones e os componentes devem ser originais, sem
+reproduzir exatamente uma interface proprietária.
+
+O Krita é exclusivamente o núcleo original; a camada de simplificação e a
+interface pertencem ao projeto, em C++. A referência de uso é o ibisPaint,
+não a interface desktop do Krita.
+
+**Critérios obrigatórios:** [escopo e paridade de experiência](docs/PRODUCT_SCOPE.md).
+Os testes de compilação e do motor não comprovam, por si sós, a paridade de
+uso ou a conclusão da interface.
+
 ## Architecture
 
 - `upstream/krita/`: full, unmodified source of Krita at the revision in
@@ -18,7 +39,7 @@ launch Krita or customize its menus, toolbars or dockers.
 
 The first independent interface now connects the validated adapter to the
 drawing workspace: contextual tools, canvas navigation, tablet pressure for
-native presets, color history, layer thumbnails and properties, editable
+native presets, color history, layer thumbnails and properties,
 multi-object editable vector text, selection transforms, guides, live filter previews, undo/redo and
 project/image workflows. See [interface scope and limitations](docs/INTERFACE.md).
 The original engine retains all its capabilities.
