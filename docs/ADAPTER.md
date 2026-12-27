@@ -2,7 +2,7 @@
 
 The application dependency direction is:
 
-`app → interface → adapter → kritaimage / kritapigment / kritalibbrush / kritaflake`.
+`app → interface → adapter → kritaimage / kritapigment / kritalibbrush / kritaflake / kritacommand`.
 
 The public API is `adapter/include/rebuild/Document.h`. The PIMPL owns the
 native KisImage, paint-layer pointers and selected layer; the Qt interface
@@ -49,7 +49,7 @@ coverage before and after inversion.
   and rotation use the selection center; the destination is clipped to the
   canvas. The initial interpolation uses nearest neighbor; no perspective
   or warp is implemented here. Alpha-locked layers reject transforms.
-  Undo is not wired into this adapter yet.
+  Pixel and selection changes are recorded as one undo operation.
 
 ## Native filters
 
@@ -67,7 +67,7 @@ locks, and composites a native copy of the document. It never modifies
 the active document. `applyFilter(request)` uses the same pixel pipeline and
 commits only the affected canvas region. Zero intensity is a no-op and
 100 uses the full native effect. No GUI, cancellation/background processing,
-undo or persistent non-destructive filter masks are implemented here.
+persistent non-destructive filter masks are implemented here.
 
 
 ## Native brush presets
@@ -88,7 +88,7 @@ the result is committed, honoring the active pixel selection and alpha lock.
 This first native preset path supports the pixel (paintbrush) engine,
 without masking presets or required canvas resources, in incremental mode.
 Other paint engines, airbrush timing, tilt, sensor calibration, import,
-live tablet capture and undo remain future work. Stabilization is an
+live tablet capture remain future work. Stabilization is an
 adapter-side weighted smoothing of a completed sample batch (0–100,
 zero passes input through); it preserves endpoints, pressure, and timing.
 It is not Krita's interactive stabilization timer. No interface changes are
@@ -149,5 +149,37 @@ prevent accidental source/projection divergence. Explicit
 
 The initial API supports one uniform style per text object. Editable source
 is retained in memory; KRA or project serialization, per-range formatting,
-text-on-path, automatic wrapping and undo are not implemented yet.
+text-on-path and automatic wrapping are not implemented yet.
 There is no interface dependency or change to the upstream tree.
+
+## Native undo, redo and history
+
+The standalone adapter owns one native `KUndo2Stack` per document. Native
+`KisTransaction` tile mementos record paint-device mutations for both brush
+paths, eraser, fill, bucket, filter application, selection transformation
+and text projection updates. Redo restores saved pixels rather than
+replaying random brushes or rerunning filters. A lightweight KUndo2Command
+wrapper associates the same transaction with adapter-only metadata when
+needed (text source or transformed selection).
+
+Layer structure commands retain shared references to the original native
+nodes, not flattened images, so restoring a removed layer preserves the
+identity of its device and earlier transactions. Layer name, visibility,
+opacity, blend, alpha lock and clipping, text creation/edit/rasterization,
+selection changes, guides and symmetry are recorded as document edits.
+Creation of the initial blank layer, active-layer navigation, brush favorites,
+sampling, filter previews and exports are not history entries. Invalid
+requests and known no-op property/zero-intensity edits do not create entries.
+Pixel operations that touch tiles but produce identical pixels may still
+record an entry; no full-canvas image comparisons are performed.
+
+`history()` exposes ordered labels and applied status, `historyIndex()`
+is the number of applied entries, and `goToHistory(index)` navigates through
+the retained history. The native stack invalidates the redo branch after
+a new edit. There is a fixed 64-command limit, not a byte limit; old commands
+are discarded according to the native stack policy. `clearHistory()` retains
+the current document as the new baseline. History is in memory only.
+The image's internal dumb store remains isolated from this explicit
+synchronous stack to avoid double-recording adapter mutations. No interface
+or upstream changes are required. Future work includes a configurable
+memory budget, persistence, and coalescing continuous slider gestures.

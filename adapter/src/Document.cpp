@@ -19,6 +19,9 @@
 #include <QBitArray>
 #include <QTransform>
 #include <kis_undo_stores.h>
+#include <kis_transaction.h>
+#include <kundo2stack.h>
+#include <functional>
 #include <kis_selection.h>
 #include <kis_pixel_selection.h>
 #include <kis_default_bounds.h>
@@ -328,6 +331,31 @@ KisPaintDeviceSP filteredPixels(const KisPaintDeviceSP &source,
     return result;
 }
 }
+namespace {
+// All edits are executed before being recorded. KUndo2 invokes redo on
+// push, so the first call primes the native transaction without replaying
+// the already-applied metadata operation.
+class RecordedEdit final : public KUndo2Command {
+public:
+    RecordedEdit(const QString &label, std::function<void()> undoState,
+                 std::function<void()> redoState, KUndo2Command *pixels)
+        : KUndo2Command(kundo2_noi18n(label)), m_undo(std::move(undoState)),
+          m_redo(std::move(redoState)), m_pixels(pixels) {}
+    void undo() override {
+        if (m_pixels) m_pixels->undo();
+        if (m_undo) m_undo();
+    }
+    void redo() override {
+        if (m_pixels) m_pixels->redo();
+        if (m_first) { m_first=false; return; }
+        if (m_redo) m_redo();
+    }
+private:
+    std::function<void()> m_undo, m_redo;
+    std::unique_ptr<KUndo2Command> m_pixels;
+    bool m_first=true;
+};
+}
 struct Document::Impl {
     KisImageSP image;
     QVector<KisPaintLayerSP> layers;
@@ -335,6 +363,66 @@ struct Document::Impl {
     KisSelectionSP selection;
     QMap<QString, KisPaintOpPresetSP> presets;
     QMap<const KisPaintLayer*,TextEntry> texts;
+    KUndo2Stack history;
+    struct Structure {
+        QVector<KisPaintLayerSP> layers;
+        int active;
+        QMap<const KisPaintLayer*,TextEntry> texts;
+    };
+    Structure structure() const { return {layers,active,texts}; }
+    void restoreStructure(const Structure &state) {
+        image->waitForDone();
+        // Preserve native node/device identity: pixel mementos in older
+        // commands must still refer to the exact same paint device.
+        for (int i=layers.size()-1;i>=0;--i) {
+            if (!state.layers.contains(layers[i])) {
+                if (!image->removeNode(layers[i])) throw std::logic_error("Undo layer removal failed");
+                layers.removeAt(i);
+            }
+        }
+        for (int i=0;i<state.layers.size();++i) {
+            const auto node=state.layers[i];
+            const int old=layers.indexOf(node);
+            KisNodeSP below;
+            if (i>0) below=layers[i-1];
+            if (old<0) {
+                if (!image->addNode(node,image->rootLayer(),below))
+                    throw std::logic_error("Undo layer insertion failed");
+                layers.insert(i,node);
+            } else if (old!=i) {
+                if (!image->moveNode(node,image->rootLayer(),below))
+                    throw std::logic_error("Undo layer reordering failed");
+                layers.move(old,i);
+            }
+        }
+        active=state.active;
+        texts=state.texts;
+    }
+    void record(const QString &label, std::function<void()> before={},
+                std::function<void()> after={}, KUndo2Command *pixels=nullptr) {
+        history.push(new RecordedEdit(label,std::move(before),std::move(after),pixels));
+    }
+    void recordStructure(const QString &label,const Structure &before) {
+        const auto after=structure();
+        record(label,[this,before]{restoreStructure(before);},
+                     [this,after]{restoreStructure(after);});
+    }
+    void recordSelection(const QString &label,const KisSelectionSP &before,
+                         KUndo2Command *pixels=nullptr) {
+        const auto after=selection;
+        record(label,[this,before]{selection=before;},
+                     [this,after]{selection=after;},pixels);
+    }
+    bool appendLayer(const QString &name) {
+        image->waitForDone();
+        KisPaintLayerSP layer = new KisPaintLayer(image,name,OPACITY_OPAQUE_U8);
+        bool ok=layers.isEmpty() ? image->addNode(layer,image->rootLayer())
+            : image->addNode(layer,image->rootLayer(),layers.last());
+        if (!ok) return false;
+        layers.append(layer);
+        active=layers.size()-1;
+        return true;
+    }
     bool paintable(int index) const { return valid(index) && !texts.contains(layers[index].data()); }
     void commitText(int index, const PreparedText &prepared) {
         image->waitForDone();
@@ -361,8 +449,9 @@ struct Document::Impl {
         if (!cs) throw std::runtime_error("Krita RGB color space unavailable");
         image = new KisImage(new KisDumbUndoStore(), width, height, cs, QStringLiteral("Drawing"));
         symmetry.center = QPointF(width/2.0,height/2.0);
+        history.setUndoLimit(64);
     }
-    ~Impl() { image->waitForDone(); texts.clear(); layers.clear(); }
+    ~Impl() { image->waitForDone(); history.clear(); texts.clear(); layers.clear(); }
     bool valid(int index) const { return index >= 0 && index < layers.size(); }
     void refresh() {
         image->refreshGraphAsync();
@@ -371,10 +460,47 @@ struct Document::Impl {
 };
 
 Document::Document(int width, int height) : d(std::make_unique<Impl>(width, height)) {
-    if (!addLayer(QStringLiteral("Paint layer 1"))) throw std::runtime_error("Cannot create paint layer");
+    if (!d->appendLayer(QStringLiteral("Paint layer 1"))) throw std::runtime_error("Cannot create paint layer");
+    d->refresh();
 }
 Document::~Document() = default;
 QSize Document::size() const { return d->image->bounds().size(); }
+bool Document::canUndo() const { return d->history.canUndo(); }
+bool Document::canRedo() const { return d->history.canRedo(); }
+bool Document::undo() {
+    if (!canUndo()) return false;
+    d->image->waitForDone();
+    d->history.undo();
+    d->refresh();
+    return true;
+}
+bool Document::redo() {
+    if (!canRedo()) return false;
+    d->image->waitForDone();
+    d->history.redo();
+    d->refresh();
+    return true;
+}
+QVector<HistoryEntry> Document::history() const {
+    QVector<HistoryEntry> result;
+    for (int i=0;i<d->history.count();++i)
+        result.append({d->history.text(i),i<d->history.index()});
+    return result;
+}
+int Document::historyIndex() const { return d->history.index(); }
+int Document::historyLimit() const { return d->history.undoLimit(); }
+bool Document::goToHistory(int index) {
+    if (index<0 || index>d->history.count()) return false;
+    // Wait for the native graph between each command, particularly when a
+    // pixel transaction is followed by the removal of its layer.
+    while (historyIndex()>index) if (!undo()) return false;
+    while (historyIndex()<index) if (!redo()) return false;
+    return true;
+}
+void Document::clearHistory() {
+    d->image->waitForDone();
+    d->history.clear();
+}
 QVector<Layer> Document::layers() const {
     QVector<Layer> result;
     for (const auto &node : d->layers) {
@@ -392,14 +518,10 @@ bool Document::selectLayer(int index) {
 }
 bool Document::addLayer(const QString &name) {
     if (name.trimmed().isEmpty()) return false;
-    d->image->waitForDone();
-    KisPaintLayerSP layer = new KisPaintLayer(d->image, name, OPACITY_OPAQUE_U8);
-    bool ok = d->layers.isEmpty() ? d->image->addNode(layer, d->image->rootLayer())
-        : d->image->addNode(layer, d->image->rootLayer(), d->layers.last());
-    if (!ok) return false;
-    d->layers.append(layer);
-    d->active = d->layers.size() - 1;
+    const auto before=d->structure();
+    if (!d->appendLayer(name)) return false;
     d->refresh();
+    d->recordStructure("Add layer",before);
     return true;
 }
 QStringList Document::fontFamilies() const {
@@ -413,8 +535,11 @@ QStringList Document::fontFamilies() const {
 bool Document::addTextLayer(const QString &name, const TextSettings &text) {
     if (name.trimmed().isEmpty()) return false;
     const auto prepared=prepareText(text,d->image->bounds());
-    if (!prepared || !addLayer(name)) return false;
+    if (!prepared) return false;
+    const auto before=d->structure();
+    if (!d->appendLayer(name)) return false;
     d->commitText(d->active,*prepared);
+    d->recordStructure("Add text layer",before);
     return true;
 }
 bool Document::isTextLayer(int index) const {
@@ -432,29 +557,44 @@ bool Document::setTextLayer(int index, const TextSettings &text) {
     if (!isTextLayer(index) || !d->layers[index]->isEditable(true)) return false;
     const auto prepared=prepareText(text,d->image->bounds());
     if (!prepared) return false;
+    d->image->waitForDone();
+    auto node=d->layers[index];
+    const auto before=d->texts.value(node.data());
+    KisTransaction transaction(node->paintDevice());
     d->commitText(index,*prepared);
+    const auto after=d->texts.value(node.data());
+    auto *impl=d.get();
+    d->record("Edit text",[impl,node,before]{impl->texts.insert(node.data(),before);},
+                          [impl,node,after]{impl->texts.insert(node.data(),after);},
+                          transaction.endAndTake());
     return true;
 }
 bool Document::rasterizeTextLayer(int index) {
     if (!isTextLayer(index) || !d->layers[index]->isEditable(true)) return false;
     d->image->waitForDone();
-    return d->texts.remove(d->layers[index].data())>0;
+    const auto before=d->structure();
+    if (!d->texts.remove(d->layers[index].data())) return false;
+    d->recordStructure("Rasterize text",before);
+    return true;
 }
 bool Document::removeLayer(int index) {
     if (!d->valid(index) || d->layers.size() <= 1) return false;
     d->image->waitForDone();
+    const auto before=d->structure();
     if (!d->image->removeNode(d->layers[index])) return false;
     d->texts.remove(d->layers[index].data());
     d->layers.removeAt(index);
     if (d->active > index) --d->active;
     else if (d->active == index) d->active = qMin(index, int(d->layers.size()) - 1);
     d->refresh();
+    d->recordStructure("Remove layer",before);
     return true;
 }
 bool Document::moveLayer(int from, int to) {
     if (!d->valid(from) || !d->valid(to)) return false;
     if (from == to) return true;
     d->image->waitForDone();
+    const auto before=d->structure();
     const auto activeNode = d->layers[d->active];
     KisNodeSP below;
     if (to > 0) below = d->layers[to > from ? to : to - 1];
@@ -462,6 +602,7 @@ bool Document::moveLayer(int from, int to) {
     d->layers.move(from, to);
     d->active = int(d->layers.indexOf(activeNode));
     d->refresh();
+    d->recordStructure("Move layer",before);
     return true;
 }
 QImage Document::layerThumbnail(int index, QSize maximum) const {
@@ -473,20 +614,38 @@ QImage Document::layerThumbnail(int index, QSize maximum) const {
 bool Document::renameLayer(int index, const QString &name) {
     if (!d->valid(index) || name.trimmed().isEmpty()) return false;
     d->image->waitForDone();
-    d->layers[index]->setName(name);
+    auto node=d->layers[index];
+    const auto before=node->name();
+    const auto after=name;
+    if (before==after) return true;
+    node->setName(after);
+    d->record("Rename layer",[node,before]() mutable {node->setName(before);},
+                         [node,after]() mutable {node->setName(after);});
     return true;
 }
 bool Document::setLayerVisible(int index, bool visible) {
     if (!d->valid(index)) return false;
     d->image->waitForDone();
-    d->layers[index]->setVisible(visible);
+    auto node=d->layers[index];
+    const auto before=node->visible();
+    const auto after=visible;
+    if (before==after) return true;
+    node->setVisible(after);
+    d->record("Layer visibility",[node,before]() mutable {node->setVisible(before);},
+                         [node,after]() mutable {node->setVisible(after);});
     d->refresh();
     return true;
 }
 bool Document::setLayerOpacity(int index, int percent) {
     if (!d->valid(index) || percent < 0 || percent > 100) return false;
     d->image->waitForDone();
-    d->layers[index]->setOpacity(qRound(percent * 255.0 / 100));
+    auto node=d->layers[index];
+    const auto before=node->opacity();
+    const auto after=qRound(percent * 255.0 / 100);
+    if (before==after) return true;
+    node->setOpacity(after);
+    d->record("Layer opacity",[node,before]() mutable {node->setOpacity(before);},
+                         [node,after]() mutable {node->setOpacity(after);});
     d->refresh();
     return true;
 }
@@ -499,20 +658,38 @@ QStringList Document::blendModes() const {
 bool Document::setLayerBlend(int index, const QString &id) {
     if (!d->valid(index) || !blendModes().contains(id)) return false;
     d->image->waitForDone();
-    d->layers[index]->setCompositeOpId(id);
+    auto node=d->layers[index];
+    const auto before=node->compositeOpId();
+    const auto after=id;
+    if (before==after) return true;
+    node->setCompositeOpId(after);
+    d->record("Layer blend mode",[node,before]() mutable {node->setCompositeOpId(before);},
+                         [node,after]() mutable {node->setCompositeOpId(after);});
     d->refresh();
     return true;
 }
 bool Document::setLayerAlphaLocked(int index, bool locked) {
     if (!d->paintable(index)) return false;
     d->image->waitForDone();
-    d->layers[index]->setAlphaLocked(locked);
+    auto node=d->layers[index];
+    const auto before=node->alphaLocked();
+    const auto after=locked;
+    if (before==after) return true;
+    node->setAlphaLocked(after);
+    d->record("Alpha lock",[node,before]() mutable {node->setAlphaLocked(before);},
+                         [node,after]() mutable {node->setAlphaLocked(after);});
     return true;
 }
 bool Document::setLayerClipping(int index, bool enabled) {
     if (!d->valid(index) || (index == 0 && enabled)) return false;
     d->image->waitForDone();
-    d->layers[index]->disableAlphaChannel(enabled);
+    auto node=d->layers[index];
+    const auto before=node->alphaChannelDisabled();
+    const auto after=enabled;
+    if (before==after) return true;
+    node->disableAlphaChannel(after);
+    d->record("Layer clipping",[node,before]() mutable {node->disableAlphaChannel(before);},
+                         [node,after]() mutable {node->disableAlphaChannel(after);});
     d->refresh();
     return true;
 }
@@ -522,18 +699,28 @@ bool Document::selectRectangle(const QRect &rect) {
     const QRect bounded = rect.intersected(d->image->bounds());
     if (bounded.isEmpty()) return false;
     d->image->waitForDone();
+    const auto before=d->selection;
     d->selection = d->newSelection();
     d->selection->pixelSelection()->select(bounded);
     d->selection->updateProjection();
+    d->recordSelection("Select rectangle",before);
     return true;
 }
 void Document::selectAll() { selectRectangle(d->image->bounds()); }
-void Document::clearSelection() { d->selection = KisSelectionSP(); }
+void Document::clearSelection() {
+    if (!d->selection) return;
+    const auto before=d->selection;
+    d->selection=KisSelectionSP();
+    d->recordSelection("Deselect",before);
+}
 bool Document::invertSelection() {
     if (!d->selection) return false;
     d->image->waitForDone();
+    const auto before=d->selection;
+    d->selection=new KisSelection(*before);
     d->selection->pixelSelection()->invert();
     d->selection->updateProjection();
+    d->recordSelection("Invert selection",before);
     return true;
 }
 QRect Document::selectionBounds() const {
@@ -557,6 +744,7 @@ bool Document::fill(const QColor &color, int opacity) {
     QRect area = d->selection ? selectionBounds() : d->image->bounds();
     if (area.isEmpty() || opacity == 0 || color.alpha() == 0) return true;
     d->image->waitForDone();
+    KisTransaction transaction(node->paintDevice());
     KisFillPainter painter(node->paintDevice(), d->selection);
     QColor opaque = color; opaque.setAlpha(255);
     painter.setOpacityF(opacity / 100.0 * color.alphaF());
@@ -564,6 +752,7 @@ bool Document::fill(const QColor &color, int opacity) {
     painter.setChannelFlags(node->channelLockFlags());
     painter.fillSelection(area, KoColor(opaque, node->paintDevice()->colorSpace()));
     painter.end();
+    d->record("Fill",{},{},transaction.endAndTake());
     node->setDirty(area);
     d->image->waitForDone();
     return true;
@@ -577,6 +766,7 @@ bool Document::floodFill(const QPoint &seed, const QColor &color, int threshold,
     if (opacity == 0 || color.alpha() == 0 || selectionCoverage(seed) == 0) return true;
     d->image->waitForDone();
     auto device = node->paintDevice();
+    KisTransaction transaction(device);
     KisFillPainter painter(device, d->selection);
     QColor opaque = color; opaque.setAlpha(255);
     painter.setPaintColor(KoColor(opaque, device->colorSpace()));
@@ -591,6 +781,7 @@ bool Document::floodFill(const QPoint &seed, const QColor &color, int threshold,
     painter.setUseSelectionAsBoundary(hasSelection());
     painter.fillColor(seed.x(), seed.y(), sampleMerged ? d->image->projection() : device);
     painter.end();
+    d->record("Bucket fill",{},{},transaction.endAndTake());
     node->setDirty(d->image->bounds());
     d->image->waitForDone();
     return true;
@@ -648,6 +839,8 @@ bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scale
     bounded->pixelSelection()->invalidateOutlineCache();
     bounded->updateProjection();
 
+    const auto before=d->selection;
+    KisTransaction transaction(device);
     device->clearSelection(cutMask);
     if (!target.isEmpty()) {
         KisPainter painter(device);
@@ -656,6 +849,7 @@ bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scale
         painter.end();
     }
     d->selection = bounded;
+    d->recordSelection("Transform selection",before,transaction.endAndTake());
     node->setDirty(source.united(target));
     d->image->waitForDone();
     return true;
@@ -736,7 +930,13 @@ bool Document::setGuide(const GuideSettings &guide) {
         for (int j=0; j<i; ++j)
             if (!distinct(p,guide.handles[j])) return false;
     }
+    const auto before=d->guide;
+    if (before.type==guide.type && before.handles==guide.handles &&
+        before.visible==guide.visible && before.snap==guide.snap) return true;
     d->guide=guide;
+    auto *impl=d.get();
+    d->record("Drawing guide",[impl,before]{impl->guide=before;},
+                               [impl,guide]{impl->guide=guide;});
     return true;
 }
 GuideSettings Document::guide() const { return d->guide; }
@@ -744,7 +944,13 @@ bool Document::setSymmetry(const SymmetrySettings &symmetry) {
     const auto &p=symmetry.center;
     if (!finitePoint(p) || p.x()<0 || p.y()<0 || p.x()>size().width() || p.y()>size().height())
         return false;
+    const auto before=d->symmetry;
+    if (before.center==symmetry.center && before.mirrorX==symmetry.mirrorX &&
+        before.mirrorY==symmetry.mirrorY && before.visible==symmetry.visible) return true;
     d->symmetry=symmetry;
+    auto *impl=d.get();
+    d->record("Symmetry",[impl,before]{impl->symmetry=before;},
+                          [impl,symmetry]{impl->symmetry=symmetry;});
     return true;
 }
 SymmetrySettings Document::symmetry() const { return d->symmetry; }
@@ -907,7 +1113,9 @@ bool Document::strokePreset(const QString &id, const QVector<StrokeSample> &samp
     painter.end();
     dirty = dirty.intersected(d->image->bounds());
     if (dirty.isEmpty()) return true;
+    KisTransaction transaction(device);
     KisPainter::copyAreaOptimized(dirty.topLeft(), work, device, dirty);
+    d->record(brush.eraser ? "Erase preset" : "Preset stroke",{},{},transaction.endAndTake());
     node->setDirty(dirty);
     d->image->waitForDone();
     return true;
@@ -921,6 +1129,7 @@ bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
     for (const auto &p : points)
         if (!qIsFinite(p.x()) || !qIsFinite(p.y()) || !QRectF(d->image->bounds()).contains(p)) return false;
     // Geometry only: rasterization, antialiasing, opacity and compositing use KisPainter.
+    if (brush.opacity==0 || (d->selection && selectionBounds().isEmpty())) return true;
     const auto snapped=snapStroke(points);
     if (snapped.isEmpty()) return false;
     QPainterPath center;
@@ -938,6 +1147,7 @@ bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
     // Mirrored paths may extend beyond the canvas. Keep those pixels in a
     // temporary device and copy back only the visible dirty region.
     KisPaintDeviceSP work=mirrored ? KisPaintDeviceSP(new KisPaintDevice(*device)) : device;
+    KisTransaction transaction(device);
     KisPainter painter(work, d->selection);
     painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
     painter.setPaintColor(KoColor(brush.color, device->colorSpace()));
@@ -957,7 +1167,10 @@ bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
     } else if (dirty.isValid()) painter.fillPainterPath(area,dirty);
     painter.end();
     if (mirrored && dirty.isValid()) KisPainter::copyAreaOptimized(dirty.topLeft(),work,device,dirty);
-    if (dirty.isValid()) node->setDirty(dirty);
+    if (dirty.isValid()) {
+        d->record(brush.eraser ? "Erase" : "Brush stroke",{},{},transaction.endAndTake());
+        node->setDirty(dirty);
+    } else transaction.end();
     d->image->waitForDone();
     return true;
 }
@@ -1007,7 +1220,9 @@ bool Document::applyFilter(const FilterRequest &request) {
                                  node->channelLockFlags(), request);
     if (!result) return false;
     if (request.intensity == 0 || area.isEmpty()) return true;
+    KisTransaction transaction(node->paintDevice());
     KisPainter::copyAreaOptimized(area.topLeft(), result, node->paintDevice(), area);
+    d->record("Apply filter",{},{},transaction.endAndTake());
     node->setDirty(area);
     d->image->waitForDone();
     return true;

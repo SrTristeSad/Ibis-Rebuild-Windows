@@ -78,6 +78,11 @@ struct SymmetrySettings {
     bool visible = true;
 };
 
+struct HistoryEntry {
+    QString label;
+    bool applied; // False for entries available for redo.
+};
+
 struct FilterParameter {
     QString key;
     double minimum;
@@ -106,6 +111,16 @@ public:
     Document &operator=(const Document &) = delete;
 
     QSize size() const;
+    // Document-local native undo stack; index 0 is the retained baseline.
+    bool canUndo() const;
+    bool canRedo() const;
+    bool undo();
+    bool redo();
+    QVector<HistoryEntry> history() const;
+    int historyIndex() const;
+    int historyLimit() const;
+    bool goToHistory(int index);
+    void clearHistory(); // Keeps the current document as the new baseline.
     QVector<Layer> layers() const; // bottom to top
     int activeLayer() const;
     bool selectLayer(int index);

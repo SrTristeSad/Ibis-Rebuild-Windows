@@ -14,4 +14,4 @@ target_include_directories(rebuild_adapter PRIVATE
 foreach(lib image pigment global command resources metadata widgets widgetutils psdutils koplugin store multiarch brush flake)
     target_include_directories(rebuild_adapter PRIVATE "${CMAKE_SOURCE_DIR}/libs/${lib}" "${CMAKE_BINARY_DIR}/libs/${lib}")
 endforeach()
-target_link_libraries(rebuild_adapter PUBLIC Qt6::Core Qt6::Gui PRIVATE kritaimage kritapigment kritalibbrush kritaflake)
+target_link_libraries(rebuild_adapter PUBLIC Qt6::Core Qt6::Gui PRIVATE kritaimage kritapigment kritalibbrush kritaflake kritacommand)
