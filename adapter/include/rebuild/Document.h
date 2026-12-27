@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QImage>
 #include <QPointF>
+#include <QRect>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -37,12 +38,24 @@ public:
     int activeLayer() const;
     bool selectLayer(int index);
     bool addLayer(const QString &name);
+    bool removeLayer(int index); // Keep at least one paint layer.
+    bool moveLayer(int from, int to); // Final index, bottom to top.
+    QImage layerThumbnail(int index, QSize maximum = QSize(64, 64)) const;
     bool renameLayer(int index, const QString &name);
     bool setLayerVisible(int index, bool visible);
     bool setLayerOpacity(int index, int percent);
     bool setLayerBlend(int index, const QString &id);
     bool setLayerAlphaLocked(int index, bool locked);
     QStringList blendModes() const;
+    // No selection means unrestricted painting; an empty mask means no pixels.
+    bool hasSelection() const;
+    bool selectRectangle(const QRect &rect);
+    void selectAll();
+    void clearSelection();
+    bool invertSelection();
+    QRect selectionBounds() const;
+    int selectionCoverage(const QPoint &point) const; // 0-255, outside canvas = 0.
+    QColor sampleColor(const QPoint &point, bool merged = true) const;
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
     QImage projection() const;
     bool exportPng(const QString &path) const;

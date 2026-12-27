@@ -19,3 +19,18 @@ next integration milestone. No modifications to upstream sources are needed.
 Future tools must be implemented behind the public adapter boundary, with
 specific native integration tests. The previous Studio patches and checks
 are retained in legacy and Git history as reference, not as build steps.
+
+## Layer and selection operations
+
+The adapter supports native add, rename, remove and reorder, with the
+active layer tracked by identity across reordering and a minimum of one
+paint layer. Thumbnails are returned by KisPaintDevice. Color sampling
+reads either the merged projection or the active paint device.
+
+A pixel-only KisSelection belongs to the document. Select rectangle
+(clipped to the canvas), select all, invert and deselect use native masks.
+All basic brush and eraser operations receive that mask via KisPainter.
+No-selection and an active but empty mask are distinct states.
+These APIs do not yet implement freehand, vector or transformed selections.
+Engine smoke tests cover composition ordering, layer removal and pixel
+coverage before and after inversion.

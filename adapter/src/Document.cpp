@@ -10,6 +10,11 @@
 #include <kis_paint_device.h>
 #include <kis_painter.h>
 #include <kis_undo_stores.h>
+#include <kis_selection.h>
+#include <kis_pixel_selection.h>
+#include <kis_default_bounds.h>
+#include <KisImageResolutionProxy.h>
+#include <kis_pointer_utils.h>
 #include <QPainterPath>
 #include <QPainterPathStroker>
 #include <QtMath>
@@ -20,6 +25,10 @@ struct Document::Impl {
     KisImageSP image;
     QVector<KisPaintLayerSP> layers;
     int active = -1;
+    KisSelectionSP selection;
+    KisSelectionSP newSelection() const {
+        return new KisSelection(new KisDefaultBounds(image), toQShared(new KisImageResolutionProxy(image)));
+    }
     explicit Impl(int width, int height) {
         if (width < 1 || height < 1 || width > 8192 || height > 8192)
             throw std::invalid_argument("Invalid canvas dimensions");
@@ -55,6 +64,7 @@ bool Document::selectLayer(int index) {
     return true;
 }
 bool Document::addLayer(const QString &name) {
+    if (name.trimmed().isEmpty()) return false;
     d->image->waitForDone();
     KisPaintLayerSP layer = new KisPaintLayer(d->image, name, OPACITY_OPAQUE_U8);
     bool ok = d->layers.isEmpty() ? d->image->addNode(layer, d->image->rootLayer())
@@ -64,6 +74,35 @@ bool Document::addLayer(const QString &name) {
     d->active = d->layers.size() - 1;
     d->refresh();
     return true;
+}
+bool Document::removeLayer(int index) {
+    if (!d->valid(index) || d->layers.size() <= 1) return false;
+    d->image->waitForDone();
+    if (!d->image->removeNode(d->layers[index])) return false;
+    d->layers.removeAt(index);
+    if (d->active > index) --d->active;
+    else if (d->active == index) d->active = qMin(index, int(d->layers.size()) - 1);
+    d->refresh();
+    return true;
+}
+bool Document::moveLayer(int from, int to) {
+    if (!d->valid(from) || !d->valid(to)) return false;
+    if (from == to) return true;
+    d->image->waitForDone();
+    const auto activeNode = d->layers[d->active];
+    KisNodeSP below;
+    if (to > 0) below = d->layers[to > from ? to : to - 1];
+    if (!d->image->moveNode(d->layers[from], d->image->rootLayer(), below)) return false;
+    d->layers.move(from, to);
+    d->active = int(d->layers.indexOf(activeNode));
+    d->refresh();
+    return true;
+}
+QImage Document::layerThumbnail(int index, QSize maximum) const {
+    if (!d->valid(index) || maximum.width() < 1 || maximum.height() < 1
+        || maximum.width() > 1024 || maximum.height() > 1024) return {};
+    d->image->waitForDone();
+    return d->layers[index]->paintDevice()->createThumbnail(maximum.width(), maximum.height(), Qt::KeepAspectRatio);
 }
 bool Document::renameLayer(int index, const QString &name) {
     if (!d->valid(index) || name.trimmed().isEmpty()) return false;
@@ -104,6 +143,40 @@ bool Document::setLayerAlphaLocked(int index, bool locked) {
     d->layers[index]->setAlphaLocked(locked);
     return true;
 }
+bool Document::hasSelection() const { return bool(d->selection); }
+bool Document::selectRectangle(const QRect &rect) {
+    if (!rect.isValid()) return false;
+    const QRect bounded = rect.intersected(d->image->bounds());
+    if (bounded.isEmpty()) return false;
+    d->image->waitForDone();
+    d->selection = d->newSelection();
+    d->selection->pixelSelection()->select(bounded);
+    d->selection->updateProjection();
+    return true;
+}
+void Document::selectAll() { selectRectangle(d->image->bounds()); }
+void Document::clearSelection() { d->selection = KisSelectionSP(); }
+bool Document::invertSelection() {
+    if (!d->selection) return false;
+    d->image->waitForDone();
+    d->selection->pixelSelection()->invert();
+    d->selection->updateProjection();
+    return true;
+}
+QRect Document::selectionBounds() const {
+    return d->selection ? d->selection->selectedExactRect().intersected(d->image->bounds()) : QRect();
+}
+int Document::selectionCoverage(const QPoint &point) const {
+    if (!d->image->bounds().contains(point)) return 0;
+    return d->selection ? int(d->selection->selected(point.x(), point.y())) : 255;
+}
+QColor Document::sampleColor(const QPoint &point, bool merged) const {
+    if (!d->image->bounds().contains(point)) return {};
+    d->image->waitForDone();
+    QColor color;
+    const auto device = merged ? d->image->projection() : d->layers[d->active]->paintDevice();
+    return device->pixel(point.x(), point.y(), &color) ? color : QColor();
+}
 bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
     if (!d->valid(d->active) || points.isEmpty() || !brush.color.isValid()
         || !qIsFinite(brush.size) || brush.size < 1 || brush.size > 512
@@ -123,7 +196,7 @@ bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
     QPainterPath area = stroker.createStroke(center);
     if (area.isEmpty()) area.addEllipse(points.first(), brush.size / 2, brush.size / 2);
     d->image->waitForDone();
-    KisPainter painter(node->paintDevice());
+    KisPainter painter(node->paintDevice(), d->selection);
     painter.setPaintColor(KoColor(brush.color, node->paintDevice()->colorSpace()));
     painter.setCompositeOpId(brush.eraser ? COMPOSITE_ERASE : COMPOSITE_OVER);
     painter.setOpacityF(brush.opacity / 100.0);

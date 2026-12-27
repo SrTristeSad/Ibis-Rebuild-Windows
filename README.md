@@ -22,8 +22,12 @@ stroke through KisPainter, erasing, color, brush size/opacity, paint layers,
 visibility, layer opacity, selected blend modes, alpha lock and PNG export.
 The native projection is rendered in our window. The gesture preview is only
 temporary; the committed pixels are native. No preset engine, pressure,
-undo, KRA persistence, selection, text, filters or guide integration is wired
-into the new interface yet. The original engine retains these capabilities.
+undo, KRA persistence, text, filters or guide integration is wired into the
+new interface yet. The independent C++ adapter additionally supports layer
+removal/reordering, thumbnails, sampling colors, rectangular selection,
+select all, invert and deselect. Those commands are tested via the adapter;
+their UI integration is intentionally deferred. The original engine retains
+all its capabilities.
 
 ## Build and verification
 
