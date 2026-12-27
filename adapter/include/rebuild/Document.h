@@ -5,6 +5,7 @@
 #include <QLineF>
 #include <QMap>
 #include <QPointF>
+#include <QPainterPath>
 #include <QRect>
 #include <QString>
 #include <QStringList>
@@ -158,6 +159,9 @@ public:
     // No selection means unrestricted painting; an empty mask means no pixels.
     bool hasSelection() const;
     bool selectRectangle(const QRect &rect);
+    bool selectEllipse(const QRectF &rect);
+    bool selectPolygon(const QVector<QPointF> &points);
+    QPainterPath selectionOutline() const;
     void selectAll();
     void clearSelection();
     bool invertSelection();
@@ -172,6 +176,9 @@ public:
     // Positive rotation is clockwise in canvas coordinates.
     bool transformSelection(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
                             qreal clockwiseDegrees = 0);
+    // Native merged preview, without changing layer pixels, mask or history.
+    QImage previewSelectionTransform(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
+                                     qreal clockwiseDegrees = 0);
     // Load installed brush resources into the independent application's
     // native resource catalog; no UI or Krita window is required.
     bool initializeBrushPresets();
@@ -217,6 +224,9 @@ public:
     static bool hasRecovery(const QString &projectPath);
     static bool discardRecovery(const QString &projectPath, QString *error = nullptr);
 private:
+    bool selectPath(const QPainterPath &path, const QString &label);
+    bool transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
+                                    qreal clockwiseDegrees, QImage *preview);
     struct Impl;
     std::unique_ptr<Impl> d;
 };

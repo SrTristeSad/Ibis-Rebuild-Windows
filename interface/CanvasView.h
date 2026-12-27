@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QElapsedTimer>
 #include <QTransform>
+#include <QTimer>
 #include <rebuild/Document.h>
 #include <functional>
 
@@ -12,6 +13,9 @@ class QPainter;
 class CanvasView final : public QWidget {
 public:
     enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan };
+    enum class SelectionShape { Rectangle, Ellipse, Lasso };
+    void setSelectionShape(SelectionShape shape);
+    bool hasTransformPreview() const { return !transformPreview.isNull(); }
     explicit CanvasView(QWidget *parent=nullptr);
     void setDocument(rebuild::Document *document);
     void reload(const QImage &preview={});
@@ -60,7 +64,11 @@ private:
     void drawTransform(QPainter &painter);
     void updateCursor(QPointF pos);
     rebuild::Document *doc=nullptr;
-    QImage rendered;
+    QImage rendered, transformPreview;
+    QPainterPath selectionOutline;
+    QTimer previewTimer;
+    SelectionShape selectionShape=SelectionShape::Rectangle, gestureShape=SelectionShape::Rectangle;
+    QVector<QPointF> lasso;
     Tool tool=Tool::Brush, gestureTool=Tool::Brush;
     rebuild::Brush gestureBrush;
     QString gesturePreset;

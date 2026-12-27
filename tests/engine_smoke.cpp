@@ -117,6 +117,29 @@ static int test_selection() {
     CHECK(!selected.hasSelection() && !selected.invertSelection());
     CHECK(selected.stroke({QPointF(16,16)},solid));
     CHECK(selected.sampleColor(QPoint(16,16)).blue()>200);
+    rebuild::Document shapes(64,64);
+    CHECK(shapes.selectEllipse(QRectF(8,8,40,32)));
+    CHECK(shapes.selectionCoverage(QPoint(28,24))==255);
+    CHECK(shapes.selectionCoverage(QPoint(8,8))==0);
+    CHECK(shapes.selectionOutline().contains(QPointF(28,24)));
+    CHECK(!shapes.selectionOutline().contains(QPointF(9,9)));
+    CHECK(shapes.selectPolygon({{4,4},{56,4},{4,56}}));
+    CHECK(shapes.selectionCoverage(QPoint(12,12))==255);
+    CHECK(shapes.selectionCoverage(QPoint(48,48))==0);
+    CHECK(shapes.selectionOutline().contains(QPointF(12,12)));
+    CHECK(!shapes.selectionOutline().contains(QPointF(48,48)));
+    CHECK(shapes.undo() && shapes.selectionCoverage(QPoint(28,24))==255);
+    CHECK(shapes.redo() && shapes.selectionCoverage(QPoint(12,12))==255);
+    const int shapeHistory=shapes.historyIndex();
+    CHECK(!shapes.selectPolygon({{1,1},{2,2}}));
+    CHECK(!shapes.selectEllipse(QRectF(100,100,10,10)));
+    CHECK(shapes.historyIndex()==shapeHistory);
+    CHECK(shapes.selectEllipse(QRectF(-12,-12,32,32)));
+    CHECK(shapes.selectionCoverage(QPoint(4,4))==255);
+    CHECK(shapes.selectionBounds().left()==0);
+    CHECK(shapes.invertSelection());
+    CHECK(shapes.selectionCoverage(QPoint(4,4))==0);
+    CHECK(shapes.selectionCoverage(QPoint(48,48))==255);
     return EXIT_SUCCESS;
 }
 
@@ -171,7 +194,17 @@ static int test_transform() {
     CHECK(transformed.selectRectangle(QRect(48,48,4,4)));
     CHECK(transformed.fill(Qt::blue));
     CHECK(transformed.selectRectangle(QRect(8,8,8,12)));
+    const auto original=transformed.projection();
+    const auto originalMask=transformed.selectionBounds();
+    const int originalHistory=transformed.historyIndex();
+    const auto preview=transformed.previewSelectionTransform(QPointF(16,16));
+    CHECK(!preview.isNull() && preview!=original);
+    CHECK(transformed.projection()==original);
+    CHECK(transformed.selectionBounds()==originalMask);
+    CHECK(transformed.historyIndex()==originalHistory);
+    CHECK(transformed.previewSelectionTransform({},0,1).isNull());
     CHECK(transformed.transformSelection(QPointF(16,16)));
+    CHECK(transformed.projection()==preview);
     CHECK(transformed.selectionBounds()==QRect(24,24,8,12));
     CHECK(transformed.sampleColor(QPoint(10,10),false).alpha()==0);
     CHECK(transformed.sampleColor(QPoint(27,29),false).red()>200);

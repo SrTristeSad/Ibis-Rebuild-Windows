@@ -168,6 +168,12 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *fill=button("Preencher");bucketLayout->addWidget(fill);
     connect(fill,&QPushButton::clicked,this,[this]{if(ui->document->fill(ui->canvas->brush.color,ui->canvas->brush.opacity))changed();else warn("Camada não pode ser preenchida.");});
     ui->selectionOptions=new QWidget;auto *selectLayout=new QHBoxLayout(ui->selectionOptions);selectLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->selectionOptions);
+    auto *shape=new QComboBox;shape->setObjectName("selectionShape");
+    shape->addItems({"Retângulo","Elipse","Laço"});shape->setToolTip("Forma da seleção");
+    selectLayout->addWidget(shape);
+    connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int i){
+        ui->canvas->setSelectionShape(static_cast<CanvasView::SelectionShape>(i));
+    });
     auto *all=button("Tudo","selectAll"),*invert=button("Inverter","invertSelection"),*clear=button("Limpar","clearSelection"),*transform=button("Transformar");
     for(auto *b:{all,invert,clear,transform})selectLayout->addWidget(b);
     connect(all,&QPushButton::clicked,this,[this]{ui->document->selectAll();changed();});
@@ -211,11 +217,12 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->canvas=new CanvasView;body->addWidget(ui->canvas,1);ui->canvas->changed=[this]{changed();};
     ui->canvas->picked=[this](QColor c){if(c.isValid())setColor(c);};
     ui->canvas->textRequested=[this](QPointF p){editTextAt(p);};ui->canvas->rejected=[this](QString m){warn(m);};
-    connect(ui->tools,&QButtonGroup::idClicked,this,[this](int id){
+    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape](int id){
         ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);
         ui->brushOptions->setVisible(ui->tool==Tool::Brush||ui->tool==Tool::Eraser);
         ui->bucketOptions->setVisible(ui->tool==Tool::Bucket||ui->tool==Tool::Picker);
         ui->selectionOptions->setVisible(ui->tool==Tool::Select||ui->tool==Tool::Move);
+        shape->setVisible(ui->tool==Tool::Select);
         ui->textOptions->setVisible(ui->tool==Tool::Text);
         if(ui->tool==Tool::Move) statusBar()->showMessage("Arraste o centro para mover, os cantos para escalar e o círculo para girar.",5000);
         else statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);

@@ -34,6 +34,7 @@
 #include <KisImageResolutionProxy.h>
 #include <kis_pointer_utils.h>
 #include <QPainterPath>
+#include <QPolygonF>
 #include <QPainterPathStroker>
 #include <QtMath>
 #include <stdexcept>
@@ -728,6 +729,54 @@ bool Document::selectRectangle(const QRect &rect) {
     d->recordSelection("Select rectangle",before);
     return true;
 }
+bool Document::selectPath(const QPainterPath &path, const QString &label) {
+    QPainterPath canvas; canvas.addRect(QRectF(d->image->bounds()));
+    const QPainterPath clipped=path.intersected(canvas);
+    if (clipped.isEmpty()) return false;
+    d->image->waitForDone();
+    KisSelectionSP selected=d->newSelection();
+    auto pixels=selected->pixelSelection();
+    KisPainter painter(pixels);
+    painter.setPaintColor(KoColor(Qt::black,pixels->colorSpace()));
+    painter.setAntiAliasPolygonFill(true);
+    painter.setFillStyle(KisPainter::FillStyleForegroundColor);
+    painter.setStrokeStyle(KisPainter::StrokeStyleNone);
+    painter.fillPainterPath(clipped);
+    painter.end();
+    pixels->invalidateOutlineCache();
+    selected->updateProjection();
+    if (selected->selectedExactRect().intersected(d->image->bounds()).isEmpty()) return false;
+    const auto before=d->selection;
+    d->selection=selected;
+    d->recordSelection(label,before);
+    return true;
+}
+bool Document::selectEllipse(const QRectF &rect) {
+    if (!rect.isValid() || !qIsFinite(rect.x()) || !qIsFinite(rect.y()) ||
+        !qIsFinite(rect.width()) || !qIsFinite(rect.height()) ||
+        qAbs(rect.x())>32768 || qAbs(rect.y())>32768 ||
+        rect.width()>65536 || rect.height()>65536) return false;
+    QPainterPath path; path.addEllipse(rect);
+    return selectPath(path,"Select ellipse");
+}
+bool Document::selectPolygon(const QVector<QPointF> &points) {
+    if (points.size()<3 || points.size()>8192) return false;
+    for (const auto &point:points)
+        if (!qIsFinite(point.x()) || !qIsFinite(point.y()) ||
+            qAbs(point.x())>32768 || qAbs(point.y())>32768) return false;
+    QPainterPath path; path.setFillRule(Qt::OddEvenFill);
+    path.addPolygon(QPolygonF(points)); path.closeSubpath();
+    return selectPath(path,"Select lasso");
+}
+QPainterPath Document::selectionOutline() const {
+    QPainterPath path;
+    if (!d->selection || selectionBounds().isEmpty()) return path;
+    path.setFillRule(Qt::OddEvenFill);
+    for (const auto &polygon:d->selection->pixelSelection()->outline()) {
+        path.addPolygon(QPolygonF(polygon)); path.closeSubpath();
+    }
+    return path;
+}
 void Document::selectAll() { selectRectangle(d->image->bounds()); }
 void Document::clearSelection() {
     if (!d->selection) return;
@@ -827,6 +876,16 @@ bool Document::floodFill(const QPoint &seed, const QColor &color, int threshold,
 }
 bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scaleY,
                                   qreal clockwiseDegrees) {
+    return transformSelectionInternal(translation,scaleX,scaleY,clockwiseDegrees,nullptr);
+}
+QImage Document::previewSelectionTransform(QPointF translation, qreal scaleX, qreal scaleY,
+                                            qreal clockwiseDegrees) {
+    QImage preview;
+    if (!transformSelectionInternal(translation,scaleX,scaleY,clockwiseDegrees,&preview)) return {};
+    return preview;
+}
+bool Document::transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
+                                          qreal clockwiseDegrees, QImage *preview) {
     if (!d->paintable(d->active) || !d->selection || !qIsFinite(translation.x())
         || !qIsFinite(translation.y()) || !qIsFinite(scaleX) || !qIsFinite(scaleY)
         || !qIsFinite(clockwiseDegrees) || scaleX < 0.05 || scaleX > 4
@@ -836,7 +895,10 @@ bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scale
     auto node = d->layers[d->active];
     if (source.isEmpty() || !node->isEditable(true) || node->alphaLocked()) return false;
     const qreal angle = qDegreesToRadians(std::fmod(clockwiseDegrees, 360.0));
-    if (scaleX == 1 && scaleY == 1 && angle == 0 && translation.isNull()) return true;
+    if (scaleX == 1 && scaleY == 1 && angle == 0 && translation.isNull()) {
+        if (preview) *preview=projection();
+        return true;
+    }
     const QPointF pivot = QRectF(source).center();
     QTransform linear = QTransform::fromScale(scaleX, scaleY);
     QTransform rotation; rotation.rotateRadians(angle);
@@ -878,15 +940,30 @@ bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scale
     bounded->pixelSelection()->invalidateOutlineCache();
     bounded->updateProjection();
 
+    auto apply=[&](const KisPaintDeviceSP &destination) {
+        destination->clearSelection(cutMask);
+        if (!target.isEmpty()) {
+            KisPainter painter(destination);
+            painter.setCompositeOpId(COMPOSITE_OVER);
+            painter.bitBlt(target.topLeft(), pixels, target);
+            painter.end();
+        }
+    };
+    if (preview) {
+        KisImageSP clone=d->image->clone();
+        clone->waitForDone();
+        auto previewNode=clone->rootLayer()->at(d->active);
+        if (!previewNode || !previewNode->paintDevice()) return false;
+        apply(previewNode->paintDevice());
+        previewNode->setDirty(source.united(target));
+        clone->refreshGraphAsync();
+        clone->waitForDone();
+        *preview=clone->projection()->convertToQImage(nullptr,clone->bounds());
+        return !preview->isNull();
+    }
     const auto before=d->selection;
     KisTransaction transaction(device);
-    device->clearSelection(cutMask);
-    if (!target.isEmpty()) {
-        KisPainter painter(device);
-        painter.setCompositeOpId(COMPOSITE_OVER);
-        painter.bitBlt(target.topLeft(), pixels, target);
-        painter.end();
-    }
+    apply(device);
     d->selection = bounded;
     d->recordSelection("Transform selection",before,transaction.endAndTake());
     node->setDirty(source.united(target));

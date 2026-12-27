@@ -3,6 +3,8 @@
 #include "CanvasView.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QEventLoop>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QListWidget>
@@ -112,9 +114,13 @@ int main(int argc,char **argv){
     const auto screen=canvas->canvasRect().topLeft()+bounds.center()*canvas->zoom();
     mouse(canvas,QEvent::MouseButtonPress,screen,Qt::LeftButton,Qt::LeftButton);
     mouse(canvas,QEvent::MouseMove,screen+QPointF(30,30),Qt::NoButton,Qt::LeftButton);
+    // Wait for a native preview while the pointer is still held.
+    QEventLoop wait;QTimer::singleShot(160,&wait,&QEventLoop::quit);wait.exec();
+    CHECK(canvas->hasTransformPreview());
+    CHECK(history->currentRow()==rasterHistory+2);
     QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(canvas,&escape);
     mouse(canvas,QEvent::MouseButtonRelease,screen+QPointF(30,30),Qt::LeftButton,Qt::NoButton);
-    CHECK(history->currentRow()==rasterHistory+2&&canvas->transformBounds()==bounds);
+    CHECK(history->currentRow()==rasterHistory+2&&canvas->transformBounds()==bounds&&!canvas->hasTransformPreview());
     focus->click();QApplication::processEvents();CHECK(!layers->isVisible()&&!brush->isVisible());
     CHECK(canvas->isVisible());focus->click();QApplication::processEvents();CHECK(layers->isVisible()&&brush->isVisible());
     // Holding Space pans instead of applying the active tool.
@@ -127,5 +133,17 @@ int main(int argc,char **argv){
     QKeyEvent spaceUp(QEvent::KeyRelease,Qt::Key_Space,Qt::NoModifier);QApplication::sendEvent(canvas,&spaceUp);
     CHECK(QLineF(canvas->canvasRect().topLeft(),beforePan+QPointF(36,24)).length()<1);
     CHECK(history->currentRow()==rasterHistory+2);
+    select->click();
+    auto *shape=window.findChild<QComboBox*>("selectionShape");CHECK(shape&&shape->isVisible());
+    shape->setCurrentIndex(1);
+    stroke(canvas,{220,220},{320,300});
+    CHECK(history->currentRow()==rasterHistory+3);
+    shape->setCurrentIndex(2);
+    auto map=[canvas](QPointF point){return canvas->canvasRect().topLeft()+point*canvas->zoom();};
+    mouse(canvas,QEvent::MouseButtonPress,map({200,200}),Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,map({300,200}),Qt::NoButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,map({220,290}),Qt::NoButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseButtonRelease,map({200,200}),Qt::LeftButton,Qt::NoButton);
+    CHECK(history->currentRow()==rasterHistory+4);
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }

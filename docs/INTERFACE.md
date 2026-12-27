@@ -25,9 +25,12 @@ histórico à direita.
   rotação. Mover abre alças de escala uniforme e rotação diretamente na
   tela, além de arrastar o centro. Texto continua editável e cada gesto
   confirmado produz uma operação de histórico.
-- Seleção retangular, inversão, seleção total, cancelamento, movimento e
-  diálogo de escala/rotação e alças diretas; contorno exibido como caixa
-  delimitadora. Esc cancela o gesto antes da confirmação.
+- Seleção retangular, elíptica e laço livre com máscaras nativas e contorno
+  real, inversão, seleção total e cancelamento. Alças de movimento, escala e
+  rotação têm prévia nativa dos pixels sobre a composição (até 4 megapixels).
+  A prévia usa uma cópia temporária, sem gravar histórico; Esc cancela o
+  gesto antes da confirmação. Texto e telas maiores usam apenas a caixa
+  durante o arraste.
 - Réguas, perspectiva e simetria configuráveis; guias visíveis no canvas.
 - Filtros com parâmetros e prévia temporária no canvas; confirmar aplica
   a operação, cancelar restaura a projeção anterior.
@@ -38,10 +41,9 @@ histórico à direita.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam escala não uniforme por alças, prévia dos pixels durante a
-transformação (a caixa acompanha o gesto), laço e outras seleções,
-visualização exata de máscaras não retangulares,
-gerenciamento mais avançado de pincéis, pintura incremental nativa durante
+Ainda faltam escala não uniforme por alças, prévia renderizada de texto,
+prévia econômica em telas grandes, seleção por cores e operações de
+adição/subtração de máscaras, gerenciamento mais avançado de pincéis, pintura incremental nativa durante
 o gesto, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
 
@@ -49,7 +51,7 @@ A CI compila `rebuild-studio`, executa a suíte do adaptador e um teste de
 interação gráfica offscreen (`rebuild-ui-smoke`). O teste abre a janela,
 faz um traço por eventos de ponteiro, desfaz/refaz, cria e recorta camadas,
 seleciona/inverte e cria texto por meio do diálogo. Também movimenta,
-redimensiona e gira texto, transforma a seleção raster, verifica histórico,
-cancelamento, modo desenho e navegação temporária. O relatório também inclui
+redimensiona e gira texto, transforma a seleção raster com prévia,
+testa elipse e laço, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
 uma captura PNG da janela após as transformações de texto. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.

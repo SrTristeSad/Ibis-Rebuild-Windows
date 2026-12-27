@@ -19,6 +19,16 @@ CanvasView::CanvasView(QWidget *parent):QWidget(parent) {
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::CrossCursor);
+    previewTimer.setSingleShot(true);
+    previewTimer.setInterval(80);
+    connect(&previewTimer,&QTimer::timeout,this,[this]{
+        if(!doc || !dragging || gestureTool!=Tool::Move || layer!=doc->activeLayer()
+           || doc->isTextLayer(layer)) return;
+        // Keep large projects responsive: use the transform frame alone there.
+        if(qint64(doc->size().width())*doc->size().height()>4194304) return;
+        transformPreview=doc->previewSelectionTransform(delta,factor,factor,angle);
+        update();
+    });
 }
 void CanvasView::setDocument(rebuild::Document *document) {
     cancelGesture(); doc=document; fitCanvas(); reload();
@@ -33,7 +43,14 @@ QPointF CanvasView::bounded(QPointF pos) const {
     const auto p=toDocument(pos);
     return {qBound(0.0,p.x(),doc->size().width()-1.0),qBound(0.0,p.y(),doc->size().height()-1.0)};
 }
-void CanvasView::reload(const QImage &preview) { rendered=doc?(preview.isNull()?doc->projection():preview):QImage{}; update(); }
+void CanvasView::reload(const QImage &preview) {
+    rendered=doc?(preview.isNull()?doc->projection():preview):QImage{};
+    selectionOutline=doc?doc->selectionOutline():QPainterPath{};
+    update();
+}
+void CanvasView::setSelectionShape(SelectionShape shape) {
+    cancelGesture(); selectionShape=shape;
+}
 void CanvasView::setTool(Tool value) {
     cancelGesture(); tool=value;
     setCursor(tool==Tool::Pan?Qt::OpenHandCursor:tool==Tool::Move?Qt::SizeAllCursor:Qt::CrossCursor); update();
@@ -63,7 +80,7 @@ void CanvasView::paintEvent(QPaintEvent *) {
         for(int x=x0;x<qCeil((visible.right()-area.left())/tile);++x)
             if((x+y)%2) p.fillRect(QRectF(area.left()+x*tile,area.top()+y*tile,tile,tile),QColor("#d8dce0"));
     p.setRenderHint(QPainter::SmoothPixmapTransform,scale<1);
-    p.drawImage(area,rendered);
+    p.drawImage(area,transformPreview.isNull()?rendered:transformPreview);
     p.translate(area.topLeft()); p.scale(scale,scale);
     p.setRenderHint(QPainter::Antialiasing);
     QPen guide(QColor(0,164,210,180)); guide.setCosmetic(true);
@@ -71,9 +88,10 @@ void CanvasView::paintEvent(QPaintEvent *) {
     for(const auto &line:doc->guideLines()) p.drawLine(line);
     guide.setColor(QColor(240,150,55,220)); guide.setStyle(Qt::DashLine); p.setPen(guide);
     for(const auto &line:doc->symmetryAxes()) p.drawLine(line);
-    if(doc->hasSelection()&&!doc->selectionBounds().isEmpty()) {
+    if(!selectionOutline.isEmpty()) {
+        const auto outline=transformPreview.isNull()?selectionOutline:pendingTransform().map(selectionOutline);
         QPen border(Qt::black); border.setCosmetic(true); p.setPen(border); p.setBrush(Qt::NoBrush);
-        p.drawRect(doc->selectionBounds()); border.setColor(Qt::white); border.setStyle(Qt::DashLine); p.setPen(border); p.drawRect(doc->selectionBounds());
+        p.drawPath(outline); border.setColor(Qt::white); border.setStyle(Qt::DashLine); p.setPen(border); p.drawPath(outline);
     }
     if(tool==Tool::Text && doc->isTextLayer(doc->activeLayer())) {
         QPen outline(QColor("#00a8df")); outline.setCosmetic(true); p.setPen(outline); p.setBrush(Qt::NoBrush);
@@ -81,7 +99,11 @@ void CanvasView::paintEvent(QPaintEvent *) {
     }
     if(dragging && gestureTool==Tool::Select) {
         QPen pen(QColor("#008bc5")); pen.setCosmetic(true); pen.setStyle(Qt::DashLine); p.setPen(pen);
-        p.setBrush(QColor(0,150,220,35)); p.drawRect(QRectF(start,last).normalized());
+        p.setBrush(QColor(0,150,220,35));
+        const auto rect=QRectF(start,last).normalized();
+        if(gestureShape==SelectionShape::Ellipse) p.drawEllipse(rect);
+        else if(gestureShape==SelectionShape::Lasso) p.drawPolygon(QPolygonF(lasso),Qt::OddEvenFill);
+        else p.drawRect(rect);
     } else if(!samples.isEmpty() && (gestureTool==Tool::Brush||gestureTool==Tool::Eraser)) {
         QColor c=gestureBrush.eraser?QColor("#777777"):gestureBrush.color;
         c.setAlphaF(0.60*gestureBrush.opacity/100.0);
@@ -164,7 +186,8 @@ void CanvasView::updateCursor(QPointF pos) {
     }
 }
 void CanvasView::cancelGesture() {
-    dragging=panning=spacePan=false;samples.clear();transform=Transform::None;
+    dragging=panning=spacePan=false;samples.clear();lasso.clear();transform=Transform::None;
+    previewTimer.stop();transformPreview={};
     delta={};factor=1;angle=0;updateCursor(QPointF(-100,-100));update();
 }
 void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
@@ -193,6 +216,8 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     }
     dragging=true; gestureTool=tool; gestureBrush=brush; gestureBrush.eraser=tool==Tool::Eraser;
     gesturePreset=preset; gestureStabilization=stabilization; samples.clear(); clock.start();
+    gestureShape=selectionShape; lasso.clear();
+    if(tool==Tool::Select && gestureShape==SelectionShape::Lasso) lasso.append(start);
     if(tool==Tool::Brush||tool==Tool::Eraser) addSample(pos,pressure);
     update();
 }
@@ -209,18 +234,23 @@ void CanvasView::move(QPointF pos,qreal pressure) {
         }
         if(transform==Transform::Rotate && std::hypot(current.x(),current.y())>0.001)
             angle=std::remainder(qRadiansToDegrees(std::atan2(current.y(),current.x())-std::atan2(initial.y(),initial.x())),360.0);
+        if(!previewTimer.isActive()) previewTimer.start();
     }
+    if(gestureTool==Tool::Select && gestureShape==SelectionShape::Lasso &&
+       lasso.size()<8192 && (lasso.isEmpty() || lasso.last()!=last)) lasso.append(last);
     if(gestureTool==Tool::Brush||gestureTool==Tool::Eraser) addSample(pos,pressure);
     update();
 }
 void CanvasView::end(QPointF pos,qreal pressure) {
     if(panning) {move(pos,pressure); panning=false; updateCursor(pos);return;}
     if(!dragging) return;
-    move(pos,pressure); dragging=false;
+    move(pos,pressure); dragging=false; previewTimer.stop(); transformPreview={};
     bool ok=false;
     if(layer==doc->activeLayer()) {
         if(gestureTool==Tool::Select) {
-            ok=doc->selectRectangle(QRect(start.toPoint(),last.toPoint()).normalized());
+            if(gestureShape==SelectionShape::Ellipse) ok=doc->selectEllipse(QRectF(start,last).normalized());
+            else if(gestureShape==SelectionShape::Lasso) ok=doc->selectPolygon(lasso);
+            else ok=doc->selectRectangle(QRect(start.toPoint(),last.toPoint()).normalized());
         } else if(gestureTool==Tool::Move) {
             if(delta.isNull()&&qFuzzyCompare(factor,1.0)&&qFuzzyIsNull(angle)) {update();return;}
             if(auto text=doc->textLayer(layer)) {
@@ -238,7 +268,7 @@ void CanvasView::end(QPointF pos,qreal pressure) {
             }
         }
     }
-    samples.clear(); reload();
+    samples.clear(); lasso.clear(); reload();
     if(ok) {if(changed) changed();} else if(rejected) rejected(tr("A ferramenta não pode ser usada nesta camada ou seleção."));
 }
 void CanvasView::mousePressEvent(QMouseEvent *e) {
