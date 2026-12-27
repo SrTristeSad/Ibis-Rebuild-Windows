@@ -50,3 +50,12 @@ array. Each entry has one property, `text` (the existing text schema) or
 and six affine matrix coefficients in Qt order). The same native raster
 projection cache remains in the pixel block. Text-only projects continue
 using versions 1–3 as appropriate. Older readers reject version 4 explicitly.
+
+## Version 5: custom polygon vertices
+
+A geometry object with shape enum 7 is a polygon. Its `vertices` array
+contains 3–128 ordered local points (finite, nondegenerate, non-self-crossing).
+The existing affine transformation maps them into document coordinates.
+The saved geometry and projection cache preserve split comic panels and
+vertex edits. Version 5 is only required when a custom polygon exists;
+versions 1–4 remain readable.

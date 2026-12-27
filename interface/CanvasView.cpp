@@ -32,6 +32,13 @@ CanvasView::CanvasView(QWidget *parent):QWidget(parent) {
                 transformPreview=doc->previewGradient(start,last,gestureGradient);
             update();return;
         }
+        if(gestureTool==Tool::VectorNodes) {
+            if(qint64(doc->size().width())*doc->size().height()<=4194304)
+                if(const auto geometry=pendingGeometry())
+                    transformPreview=doc->previewGeometryObject(layer,gestureObject,*geometry);
+                else transformPreview={};
+            update();return;
+        }
         if(gestureTool!=Tool::Move)return;
         // Keep large projects responsive: use the transform frame alone there.
         if(qint64(doc->size().width())*doc->size().height()>4194304) return;
@@ -143,10 +150,29 @@ void CanvasView::paintEvent(QPaintEvent *) {
     }
     if(dragging && (gestureTool==Tool::Shape||gestureTool==Tool::ComicPanel)) {
         for(const auto &geometry:gestureGeometry()) {
-            p.setPen(geometry.stroke.alpha()&&geometry.strokeWidth>0?
-                QPen(geometry.stroke,geometry.strokeWidth,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin):QPen(Qt::NoPen));
-            p.setBrush(geometry.fill.alpha()?QBrush(geometry.fill):QBrush(Qt::NoBrush));
-            p.drawPath(rebuild::Document::geometryPath(geometry.shape,geometry.start,geometry.end));
+            if(gestureTool==Tool::ComicPanel&&panelSplit) {
+                QPen previewPen(QColor("#00a8df"));previewPen.setCosmetic(true);
+                p.setPen(previewPen);p.setBrush(QColor(0,168,223,45));
+            } else {
+                p.setPen(geometry.stroke.alpha()&&geometry.strokeWidth>0?
+                    QPen(geometry.stroke,geometry.strokeWidth,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin):QPen(Qt::NoPen));
+                p.setBrush(geometry.fill.alpha()?QBrush(geometry.fill):QBrush(Qt::NoBrush));
+            }
+            p.drawPath(geometry.transform.map(rebuild::Document::geometryPath(geometry)));
+        }
+        if(gestureTool==Tool::ComicPanel&&panelSplit) {
+            QPen cut(QColor("#00a8df"),2,Qt::DashLine);cut.setCosmetic(true);p.setPen(cut);p.setBrush(Qt::NoBrush);
+            p.drawLine(start,last);
+        }
+    }
+    if(tool==Tool::VectorNodes) {
+        const auto geometry=dragging?pendingGeometry():doc->geometryObject(doc->activeLayer(),doc->selectedTextObject(doc->activeLayer()));
+        if(geometry) {
+            QPen nodes(QColor("#00a8df"),1);nodes.setCosmetic(true);p.setPen(nodes);p.setBrush(Qt::NoBrush);
+            p.drawPath(geometry->transform.map(rebuild::Document::geometryPath(*geometry)));
+            p.setBrush(Qt::white);
+            for(const auto &vertex:rebuild::Document::geometryVertices(*geometry))
+                p.drawRect(QRectF(vertex-QPointF(4/scale,4/scale),QSizeF(8/scale,8/scale)));
         }
     }
     if(dragging && gestureTool==Tool::Select) {
@@ -329,6 +355,7 @@ void CanvasView::cancelGesture() {
     dragging=panning=spacePan=false;lasso.clear();polygonPoints.clear();polygonLayer=-1;transform=Transform::None;
     previewTimer.stop();transformPreview={};
     deformationTargets.clear();deformationLayer=deformationHandle=-1;deformationSource={};
+    geometryVertex=gestureObject=-1;
     delta={};factorX=factorY=1;angle=0;updateCursor(QPointF(-100,-100));update();
 }
 void CanvasView::addPolygonPoint(QPointF screen) {
@@ -354,6 +381,11 @@ void CanvasView::finishPolygon() {
 }
 QVector<rebuild::GeometrySettings> CanvasView::gestureGeometry() const {
     QColor c=gestureBrush.color;
+    if(gestureTool==Tool::ComicPanel&&panelSplit) {
+        if(const auto geometry=doc->geometryObject(layer,gestureObject))
+            return rebuild::Document::splitGeometry(*geometry,start,last,panelGutter);
+        return {};
+    }
     if(gestureTool==Tool::ComicPanel)
         return rebuild::Document::comicPanels(QRectF(start,last),panelRows,panelColumns,panelGutter,
             panelWhiteFill?QColor(Qt::white):QColor(Qt::transparent),c,panelWidth);
@@ -364,10 +396,44 @@ QVector<rebuild::GeometrySettings> CanvasView::gestureGeometry() const {
     if(filledShape&&drawingShape!=rebuild::DrawingShape::Line)g.stroke=Qt::transparent;
     return {g};
 }
+std::optional<rebuild::GeometrySettings> CanvasView::pendingGeometry() const {
+    if(!doc||geometryVertex<0)return std::nullopt;
+    const auto original=doc->geometryObject(layer,gestureObject);
+    if(!original)return std::nullopt;
+    return rebuild::Document::moveGeometryVertex(*original,geometryVertex,geometryVertexOrigin+last-start);
+}
 void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     if(!doc || dragging || panning) return;
     if(pan || spacePan || tool==Tool::Pan) {setFocus(); panning=true; lastScreen=pos; setCursor(Qt::ClosedHandCursor); return;}
     if(tool==Tool::Select && selectionShape==SelectionShape::Polygon) {addPolygonPoint(pos);return;}
+    if(tool==Tool::VectorNodes) {
+        const int current=doc->activeLayer(),object=doc->selectedTextObject(current);
+        const auto geometry=doc->geometryObject(current,object);
+        if(geometry) {
+            const auto points=rebuild::Document::geometryVertices(*geometry);
+            for(int i=0;i<points.size();++i) {
+                if(QLineF(pos,canvasRect().topLeft()+points[i]*scale).length()>10)continue;
+                setFocus();layer=current;gestureObject=object;geometryVertex=i;geometryVertexOrigin=points[i];
+                start=last=toDocument(pos);gestureTool=tool;dragging=true;update();return;
+            }
+        }
+        const int hit=doc->textObjectAt(current,toDocument(pos));
+        if(doc->geometryObject(current,hit)) {
+            doc->selectTextObject(current,hit);if(textSelectionChanged)textSelectionChanged();
+        } else if(rejected)rejected(tr("Selecione uma forma com vértices e arraste uma alça."));
+        return;
+    }
+    if(tool==Tool::ComicPanel&&panelSplit) {
+        const int current=doc->activeLayer();
+        const int hit=doc->textObjectAt(current,toDocument(pos));
+        if(doc->geometryObject(current,hit)) {
+            doc->selectTextObject(current,hit);if(textSelectionChanged)textSelectionChanged();
+        }
+        gestureObject=doc->selectedTextObject(current);
+        if(!doc->geometryObject(current,gestureObject)) {
+            if(rejected)rejected(tr("Selecione um quadro vetorial antes de dividir."));return;
+        }
+    }
     if(tool==Tool::Move && moveMode!=MoveMode::Free) {
         const int handle=hitDeformationPoint(pos);
         if(handle<0) {
@@ -450,7 +516,7 @@ void CanvasView::move(QPointF pos,qreal pressure) {
         }
         update();return;
     }
-    last=gestureTool==Tool::Move?toDocument(pos):bounded(pos);
+    last=(gestureTool==Tool::Move||gestureTool==Tool::VectorNodes)?toDocument(pos):bounded(pos);
     if(gestureTool==Tool::Move) {
         const QPointF initial=start-frame.center(),current=last-frame.center();
         if(transform==Transform::Translate) delta=last-start;
@@ -467,7 +533,7 @@ void CanvasView::move(QPointF pos,qreal pressure) {
             angle=std::remainder(qRadiansToDegrees(std::atan2(current.y(),current.x())-std::atan2(initial.y(),initial.x())),360.0);
         if(!previewTimer.isActive()) previewTimer.start();
     }
-    if(gestureTool==Tool::Gradient&&!previewTimer.isActive())previewTimer.start();
+    if((gestureTool==Tool::Gradient||gestureTool==Tool::VectorNodes)&&!previewTimer.isActive())previewTimer.start();
     if(gestureTool==Tool::Select && gestureShape==SelectionShape::Lasso &&
        lasso.size()<8192 && (lasso.isEmpty() || lasso.last()!=last)) lasso.append(last);
     if(usesBrush(gestureTool)) addSample(pos,pressure);
@@ -505,7 +571,11 @@ void CanvasView::end(QPointF pos,qreal pressure) {
             ok=vectorShape?doc->addGeometryObjects(layer,gestureGeometry(),"Formas vetoriais"):
                 doc->drawShape(drawingShape,start,last,gestureBrush,filledShape);
         } else if(gestureTool==Tool::ComicPanel) {
-            ok=doc->addGeometryObjects(layer,gestureGeometry(),"Quadros");
+            ok=panelSplit?doc->splitGeometryObject(layer,gestureObject,start,last,panelGutter):
+                doc->addGeometryObjects(layer,gestureGeometry(),"Quadros");
+        } else if(gestureTool==Tool::VectorNodes) {
+            if(QLineF(start,last).length()<0.01){update();return;}
+            if(const auto geometry=pendingGeometry())ok=doc->setGeometryObject(layer,gestureObject,*geometry);
         } else if(gestureTool==Tool::Move) {
             if(delta.isNull()&&qFuzzyCompare(factorX,1.0)&&qFuzzyCompare(factorY,1.0)&&qFuzzyIsNull(angle)) {update();return;}
             if(doc->isTextLayer(layer)) ok=doc->transformTextLayer(layer,delta,factorX,factorY,angle);

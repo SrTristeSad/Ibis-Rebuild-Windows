@@ -65,7 +65,7 @@ struct Brush {
     bool eraser = false;
 };
 
-enum class DrawingShape { Line, Rectangle, Ellipse, Triangle, Diamond, Star, RoundedRectangle };
+enum class DrawingShape { Line, Rectangle, Ellipse, Triangle, Diamond, Star, RoundedRectangle, Polygon };
 // Vector paths share a native layer with editable text. Original endpoints and
 // an affine matrix are retained; the pixel projection is only a cache.
 struct GeometrySettings {
@@ -74,6 +74,7 @@ struct GeometrySettings {
     QColor fill=Qt::transparent, stroke=Qt::black;
     qreal strokeWidth=2;
     QTransform transform;
+    QVector<QPointF> vertices; // Local vertices for custom polygons.
 };
 using VectorObjectSettings=std::variant<TextSettings,GeometrySettings>;
 enum class GradientShape { Linear, Radial, Square, Conical, Bilinear };
@@ -218,6 +219,13 @@ public:
     // active layer is raster. Existing vector objects are not replaced.
     bool addGeometryObjects(int layer,const QVector<GeometrySettings> &objects,const QString &name);
     static QPainterPath geometryPath(DrawingShape shape,QPointF start,QPointF end);
+    static QPainterPath geometryPath(const GeometrySettings &geometry);
+    static QVector<QPointF> geometryVertices(const GeometrySettings &geometry);
+    static std::optional<GeometrySettings> moveGeometryVertex(const GeometrySettings &geometry,int vertex,QPointF documentPosition);
+    static QVector<GeometrySettings> splitGeometry(const GeometrySettings &geometry,QPointF start,QPointF end,qreal gap);
+    bool splitGeometryObject(int layer,int object,QPointF start,QPointF end,qreal gap);
+    QImage previewGeometryObject(int layer,int object,const GeometrySettings &geometry) const;
+    bool selectGeometryInterior(int layer,int object,const SelectionOptions &options={});
     static QVector<GeometrySettings> comicPanels(QRectF area,int rows,int columns,qreal gutter,
                                                  const QColor &fill,const QColor &stroke,qreal width);
     QImage previewTextObject(int layer,int object,const TextSettings &text) const;

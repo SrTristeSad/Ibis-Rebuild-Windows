@@ -858,6 +858,44 @@ static int test_vector_geometry() {
     return EXIT_SUCCESS;
 }
 
+static int test_vector_panels() {
+    rebuild::Document doc(200,160);
+    const auto panel=rebuild::Document::comicPanels(QRectF(20,20,160,120),1,1,0,Qt::white,Qt::black,2);
+    CHECK(panel.size()==1&&doc.addGeometryObjects(0,panel,"Quadros"));
+    const auto base=doc.projection();
+    CHECK(!doc.splitGeometryObject(1,0,{10,5},{190,5},10));
+    const int baseline=doc.historyIndex();
+    CHECK(doc.splitGeometryObject(1,0,{100,10},{100,150},10));
+    CHECK(doc.textObjectCount(1)==2&&doc.historyIndex()==baseline+1);
+    CHECK(doc.geometryObject(1,0)->shape==rebuild::DrawingShape::Polygon);
+    CHECK(doc.sampleColor({50,80},false)==QColor(Qt::white));
+    CHECK(doc.sampleColor({100,80},false).alpha()==0);
+    const auto split=doc.projection();
+    CHECK(doc.undo()&&doc.projection()==base&&doc.textObjectCount(1)==1);
+    CHECK(doc.redo()&&doc.projection()==split&&doc.textObjectCount(1)==2);
+    const auto shape=*doc.geometryObject(1,1);
+    const auto vertices=rebuild::Document::geometryVertices(shape);
+    CHECK(vertices.size()==4);
+    const auto moved=rebuild::Document::moveGeometryVertex(shape,0,vertices.first()+QPointF(4,5));
+    CHECK(moved&&moved->vertices!=shape.vertices);
+    const auto preview=doc.previewGeometryObject(1,1,*moved);
+    CHECK(!preview.isNull()&&doc.projection()==split);
+    CHECK(doc.setGeometryObject(1,1,*moved)&&doc.projection()==preview);
+    CHECK(doc.undo()&&doc.projection()==split);
+    // Restrict existing native raster painting to the selected frame.
+    CHECK(doc.selectGeometryInterior(1,0)&&doc.hasSelection());
+    CHECK(doc.selectLayer(0)&&doc.fill(Qt::red));
+    CHECK(doc.sampleColor({50,80},false).red()>200&&doc.sampleColor({150,80},false).alpha()==0);
+    CHECK(doc.undo()&&doc.undo()&&!doc.hasSelection());
+    const auto pixels=doc.projection();
+    QTemporaryDir dir;CHECK(dir.isValid());QString error;
+    const auto file=dir.filePath("custom-panels.rebuild");CHECK(doc.saveProject(file,&error));
+    auto loaded=rebuild::Document::openProject(file,&error);
+    CHECK(loaded&&loaded->textObjectCount(1)==2&&loaded->projection()==pixels);
+    CHECK(loaded->geometryObject(1,1)->vertices==shape.vertices);
+    return EXIT_SUCCESS;
+}
+
 static int test_guides() {
     // Rulers, perspective and native symmetry are document-local.
     rebuild::Document guides(64,64);
@@ -1020,7 +1058,7 @@ static int test_project() {
     corrupted[corrupted.size()-1]=char(corrupted.at(corrupted.size()-1)^1);
     CHECK(rejectFile(corrupted));
     QByteArray unknownVersion=savedBytes;
-    unknownVersion[11]=5; // 4 supports mixed editable text and path objects.
+    unknownVersion[11]=6; // 5 supports editable custom polygons.
     CHECK(rejectFile(unknownVersion));
     CHECK(rejectFile(savedBytes+QByteArray("extra")));
     CHECK(rebuild::Document::discardRecovery(projectPath,&projectError));
@@ -1506,6 +1544,7 @@ static const TestCase cases[] = {
     {"text",test_text},
     {"vector_objects",test_vector_objects},
     {"vector_geometry",test_vector_geometry},
+    {"vector_panels",test_vector_panels},
     {"guides",test_guides},
     {"project",test_project},
     {"formats",test_formats},

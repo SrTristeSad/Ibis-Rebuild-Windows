@@ -136,7 +136,7 @@ aprovação dos fluxos de uso pelo criador.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam divisão livre de quadrinhos com cortes e máscaras por quadro, edição de nós e curvas vetoriais, galeria completa com gerenciamento de arquivos, alças de tangente e malha de densidade configurável, prévia econômica em telas
+Ainda faltam máscaras permanentes por quadro, edição de curvas vetoriais e seus controles Bézier, galeria completa com gerenciamento de arquivos, alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 
@@ -186,6 +186,16 @@ branco ou transparente. A grade inteira é uma mudança de histórico.
 Cada quadro pode ser selecionado, movido, redimensionado, girado, excluído
 ou editado pelo seletor de objetos. Textos e formas coexistem na mesma camada.
 O formato .rebuild v4 preserva a ordem e as propriedades de ambos.
-Por enquanto, quadros não recortam automaticamente as camadas de arte e
-não oferecem divisão livre ou edição individual de vértices. Formas
-vetoriais não são limitadas pela seleção raster ou simetria.
+Em **Quadros**, escolha **Dividir quadro** e arraste uma linha sobre o
+quadro convexo selecionado. A distância entre as duas partes é controlada
+pelo ajuste Espaço; cada parte conserva a transformação e o estilo.
+A ferramenta **Vértices** oferece alças reais na tela para editar linhas e
+polígonos (retângulos, losangos, triângulos e estrelas passam a ser polígonos
+livres ao alterar um vértice). Esc descarta o gesto; a prévia nativa está
+disponível até 4 megapixels. A ação **Selecionar interior** gera uma seleção
+nativa da forma fechada; selecione uma camada raster para desenhar dentro
+dos limites. É uma seleção editável, não uma máscara permanente vinculada
+ao quadro. Não há ainda divisão de formas côncavas, edição de nós Bézier
+ou recorte automático vinculado. Formas vetoriais não são limitadas pela
+seleção raster ou simetria. Polígonos personalizados são persistidos no
+formato .rebuild v5.

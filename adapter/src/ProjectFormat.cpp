@@ -115,14 +115,19 @@ bool decodeText(const QJsonValue &value,TextSettings &t) {
 }
 QJsonObject encodeGeometry(const GeometrySettings &g) {
     const auto &t=g.transform;
-    return {{"shape",int(g.shape)},{"start",point(g.start)},{"end",point(g.end)},
+    QJsonObject result{{"shape",int(g.shape)},{"start",point(g.start)},{"end",point(g.end)},
             {"fill",g.fill.name(QColor::HexArgb)},{"stroke",g.stroke.name(QColor::HexArgb)},
             {"strokeWidth",g.strokeWidth},{"transform",QJsonArray{t.m11(),t.m12(),t.m21(),t.m22(),t.dx(),t.dy()}}};
+    if(g.shape==DrawingShape::Polygon) {
+        QJsonArray vertices;for(const auto &vertex:g.vertices)vertices.append(point(vertex));
+        result["vertices"]=vertices;
+    }
+    return result;
 }
 bool decodeGeometry(const QJsonValue &value,GeometrySettings &g) {
     if(!value.isObject())return false;
     const auto o=value.toObject();int shape;
-    if(!integer(o["shape"],0,int(DrawingShape::RoundedRectangle),shape)
+    if(!integer(o["shape"],0,int(DrawingShape::Polygon),shape)
        ||!readPoint(o["start"],g.start)||!readPoint(o["end"],g.end)
        ||!color(o["fill"],g.fill)||!color(o["stroke"],g.stroke)
        ||!real(o["strokeWidth"],g.strokeWidth)||g.strokeWidth<0||g.strokeWidth>512
@@ -134,10 +139,21 @@ bool decodeGeometry(const QJsonValue &value,GeometrySettings &g) {
     for(const auto &p:{g.start,g.end})if(qAbs(p.x())>65536||qAbs(p.y())>65536)return false;
     g.transform=QTransform(values[0],values[1],values[2],values[3],values[4],values[5]);
     g.shape=DrawingShape(shape);
-    return g.transform.isInvertible()&&!Document::geometryPath(g.shape,g.start,g.end).isEmpty();
+    if(g.shape==DrawingShape::Polygon) {
+        if(!o["vertices"].isArray())return false;
+        const auto vertices=o["vertices"].toArray();
+        if(vertices.size()<3||vertices.size()>128)return false;
+        for(const auto &v:vertices){QPointF vertex;if(!readPoint(v,vertex))return false;g.vertices.append(vertex);}
+    } else if(o.contains("vertices"))return false;
+    return g.transform.isInvertible()&&!Document::geometryPath(g).isEmpty();
 }
 bool hasGeometry(const LayerRecord &layer) {
     for(const auto &object:layer.vectorObjects)if(std::holds_alternative<GeometrySettings>(object))return true;
+    return false;
+}
+bool hasCustomPolygon(const LayerRecord &layer) {
+    for(const auto &object:layer.vectorObjects)
+        if(const auto *g=std::get_if<GeometrySettings>(&object);g&&g->shape==DrawingShape::Polygon)return true;
     return false;
 }
 QByteArray encodeManifest(const Manifest &m) {
@@ -267,7 +283,8 @@ bool writeManifest(QIODevice &file,const Manifest &m,QString *error) {
     // silently flatten the editable objects.
     quint32 version=LegacyVersion;
     for(const auto &layer:m.layers) {
-        if(hasGeometry(layer)){version=4;break;}
+        if(hasCustomPolygon(layer)){version=5;break;}
+        if(hasGeometry(layer))version=qMax(version,quint32(4));
         if(layer.layer.text&&layer.vectorObjects.size()!=1)version=qMax(version,quint32(3));
         for(const auto &object:layer.vectorObjects)
             if(const auto *t=std::get_if<TextSettings>(&object);t&&(t->shearX!=0||t->mirrorX||t->mirrorY))
@@ -281,10 +298,13 @@ bool readManifest(QIODevice &file,Manifest &m,QString *error) {
     quint32 version=0; QByteArray data;
     if (file.read(Magic.size())!=Magic || !readU32(file,version))
         return fail(error,"Invalid Rebuild project header.");
-    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4)
+    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4 && version!=5)
         return fail(error,"Unsupported Rebuild project version.");
     if (!readChunk(file,MaxManifest,data) || !decodeManifest(data,m))
         return fail(error,"Damaged or invalid project manifest.");
+    if(version<5)
+        for(const auto &layer:m.layers)if(hasCustomPolygon(layer))
+            return fail(error,"Editable polygons require project version 5.");
     if(version<4)
         for(const auto &layer:m.layers)if(hasGeometry(layer))
             return fail(error,"Vector paths require project version 4.");

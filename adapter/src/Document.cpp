@@ -236,7 +236,7 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
 bool validGeometry(const GeometrySettings &g) {
     const auto &t=g.transform;
     const auto bounded=[](qreal value){return qIsFinite(value)&&qAbs(value)<=65536;};
-    return int(g.shape)>=0&&int(g.shape)<=int(DrawingShape::RoundedRectangle)
+    return int(g.shape)>=0&&int(g.shape)<=int(DrawingShape::Polygon)
         && bounded(g.start.x())&&bounded(g.start.y())&&bounded(g.end.x())&&bounded(g.end.y())
         && g.fill.isValid()&&g.stroke.isValid()&&qIsFinite(g.strokeWidth)&&g.strokeWidth>=0&&g.strokeWidth<=512
         && t.isAffine()&&t.isInvertible()&&bounded(t.m11())&&bounded(t.m12())&&bounded(t.m21())
@@ -244,7 +244,7 @@ bool validGeometry(const GeometrySettings &g) {
 }
 std::optional<PreparedText> prepareGeometry(const GeometrySettings &g) {
     if (!validGeometry(g)) return std::nullopt;
-    const auto path=Document::geometryPath(g.shape,g.start,g.end);
+    const auto path=Document::geometryPath(g);
     if(path.isEmpty() || ((g.shape==DrawingShape::Line||!g.fill.alpha())&&(!g.stroke.alpha()||g.strokeWidth<=0)))return std::nullopt;
     PreparedText result;
     result.entry.settings=g;
@@ -1048,6 +1048,28 @@ bool Document::setGeometryObject(int index,int object,const GeometrySettings &ge
     auto vector=d->texts.value(d->layers[index].data());
     vector.objects[object]=prepared->entry;
     return d->editVector(index,vector,"Edit vector shape");
+}
+QImage Document::previewGeometryObject(int index,int object,const GeometrySettings &geometry) const {
+    if(!geometryObject(index,object))return {};
+    return previewVectorObject(index,object,geometry);
+}
+bool Document::splitGeometryObject(int index,int object,QPointF start,QPointF end,qreal gap) {
+    const auto geometry=geometryObject(index,object);
+    if(!geometry||!d->layers[index]->isEditable(true)||textObjectCount(index)>=project::MaxVectorTexts)return false;
+    const auto pieces=splitGeometry(*geometry,start,end,gap);
+    if(pieces.size()!=2)return false;
+    const auto first=prepareGeometry(pieces[0]),second=prepareGeometry(pieces[1]);
+    if(!first||!second)return false;
+    auto vector=d->texts.value(d->layers[index].data());
+    vector.objects[object]=first->entry;
+    vector.objects.insert(object+1,second->entry);
+    vector.selected=object+1;
+    return d->editVector(index,vector,"Split comic panel");
+}
+bool Document::selectGeometryInterior(int index,int object,const SelectionOptions &options) {
+    const auto geometry=geometryObject(index,object);
+    if(!geometry||geometry->shape==DrawingShape::Line)return false;
+    return selectPath(geometry->transform.map(geometryPath(*geometry)),"Select shape interior",options);
 }
 bool Document::addGeometryObjects(int index,const QVector<GeometrySettings> &objects,const QString &name) {
     if(!d->valid(index)||objects.isEmpty()||objects.size()+textObjectCount(index)>project::MaxVectorTexts
@@ -2443,6 +2465,103 @@ QPainterPath Document::geometryPath(DrawingShape shape,QPointF start,QPointF end
     default:break;
     }
     return path;
+}
+namespace {
+qreal cross(QPointF a,QPointF b) {return a.x()*b.y()-a.y()*b.x();}
+bool validPolygon(const QVector<QPointF> &points) {
+    if(points.size()<3||points.size()>128)return false;
+    qreal area=0;
+    for(int i=0;i<points.size();++i) {
+        const auto p=points[i],next=points[(i+1)%points.size()];
+        if(!finitePoint(p)||qAbs(p.x())>65536||qAbs(p.y())>65536||QLineF(p,next).length()<0.01)return false;
+        area+=cross(p,next);
+        for(int j=i+2;j<points.size();++j) {
+            if(i==0&&j==points.size()-1)continue;
+            if(QLineF(p,next).intersects(QLineF(points[j],points[(j+1)%points.size()]),nullptr)==QLineF::BoundedIntersection)return false;
+        }
+    }
+    return qAbs(area)>0.02;
+}
+QVector<QPointF> localVertices(const GeometrySettings &g) {
+    if(g.shape==DrawingShape::Polygon)return g.vertices;
+    if(g.shape==DrawingShape::Ellipse||g.shape==DrawingShape::RoundedRectangle)return {};
+    const auto path=Document::geometryPath(g.shape,g.start,g.end);
+    QVector<QPointF> result;
+    for(int i=0;i<path.elementCount();++i) {
+        const auto e=path.elementAt(i);
+        if(e.isCurveTo())return {};
+        const QPointF point(e.x,e.y);
+        if(i==path.elementCount()-1&&!result.isEmpty()&&point==result.first())continue;
+        result.append(point);
+    }
+    return result;
+}
+bool convexPolygon(const QVector<QPointF> &p) {
+    if(!validPolygon(p))return false;
+    int sign=0;
+    for(int i=0;i<p.size();++i) {
+        const qreal z=cross(p[(i+1)%p.size()]-p[i],p[(i+2)%p.size()]-p[(i+1)%p.size()]);
+        if(qAbs(z)<1e-8)continue;
+        const int current=z>0?1:-1;
+        if(sign&&sign!=current)return false;
+        sign=current;
+    }
+    return sign!=0;
+}
+}
+QPainterPath Document::geometryPath(const GeometrySettings &g) {
+    if(g.shape!=DrawingShape::Polygon)return geometryPath(g.shape,g.start,g.end);
+    QPainterPath path;
+    if(validPolygon(g.vertices)){path.addPolygon(QPolygonF(g.vertices));path.closeSubpath();}
+    return path;
+}
+QVector<QPointF> Document::geometryVertices(const GeometrySettings &g) {
+    auto points=localVertices(g);
+    for(auto &p:points)p=g.transform.map(p);
+    return points;
+}
+std::optional<GeometrySettings> Document::moveGeometryVertex(const GeometrySettings &g,int vertex,QPointF position) {
+    if(!validGeometry(g)||!finitePoint(position))return std::nullopt;
+    auto points=localVertices(g);
+    if(vertex<0||vertex>=points.size())return std::nullopt;
+    bool invertible=false;const auto inverse=g.transform.inverted(&invertible);
+    if(!invertible)return std::nullopt;
+    points[vertex]=inverse.map(position);
+    GeometrySettings result=g;
+    if(g.shape==DrawingShape::Line){result.start=points[0];result.end=points[1];}
+    else {
+        if(!validPolygon(points))return std::nullopt;
+        result.shape=DrawingShape::Polygon;result.vertices=points;
+    }
+    if(!validGeometry(result)||geometryPath(result).isEmpty())return std::nullopt;
+    return result;
+}
+QVector<GeometrySettings> Document::splitGeometry(const GeometrySettings &g,QPointF start,QPointF end,qreal gap) {
+    const auto points=localVertices(g);
+    const QPointF line=end-start;const qreal length=QLineF(start,end).length();
+    if(!validGeometry(g)||!finitePoint(start)||!finitePoint(end)||!qIsFinite(gap)||gap<0||gap>512||
+        !qIsFinite(length)||length<1||!convexPolygon(points))return {};
+    const auto path=g.transform.map(geometryPath(g));
+    bool touches=path.contains(start)||path.contains(end);
+    for(int i=0;!touches&&i<points.size();++i)
+        touches=QLineF(start,end).intersects(QLineF(g.transform.map(points[i]),g.transform.map(points[(i+1)%points.size()])),nullptr)==QLineF::BoundedIntersection;
+    if(!touches)return {};
+    const auto distance=[&](QPointF local){return cross(line,g.transform.map(local)-start)/length;};
+    QVector<GeometrySettings> pieces;
+    for(const qreal sign:{1.0,-1.0}) {
+        QVector<QPointF> clipped;
+        const auto append=[&](QPointF p){if(clipped.isEmpty()||QLineF(clipped.last(),p).length()>0.01)clipped.append(p);};
+        for(int i=0;i<points.size();++i) {
+            const auto a=points[i],b=points[(i+1)%points.size()];
+            const qreal da=sign*distance(a)-gap/2,db=sign*distance(b)-gap/2;
+            if(da>=0)append(a);
+            if((da>=0)!=(db>=0))append(a+(b-a)*(da/(da-db)));
+        }
+        if(clipped.size()>1&&QLineF(clipped.first(),clipped.last()).length()<0.01)clipped.removeLast();
+        if(!validPolygon(clipped))return {};
+        GeometrySettings part=g;part.shape=DrawingShape::Polygon;part.vertices=clipped;pieces.append(part);
+    }
+    return pieces;
 }
 QVector<GeometrySettings> Document::comicPanels(QRectF area,int rows,int columns,qreal gutter,
                                                const QColor &fill,const QColor &stroke,qreal width) {

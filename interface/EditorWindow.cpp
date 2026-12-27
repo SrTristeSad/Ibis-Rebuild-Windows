@@ -184,6 +184,9 @@ QIcon toolIcon(Tool tool) {
         p.drawRoundedRect(QRectF(3,3,13,13),2,2);p.drawRoundedRect(QRectF(9,9,12,12),2,2);break;
     case Tool::Special:
         p.drawEllipse(QRectF(4,4,16,16));p.drawLine(3,13,21,11);p.drawLine(13,3,11,21);break;
+    case Tool::VectorNodes:
+        p.drawLine(4,18,12,4);p.drawLine(12,4,21,18);p.drawLine(4,18,21,18);
+        p.drawRect(QRectF(2,16,4,4));p.drawRect(QRectF(10,2,4,4));p.drawRect(QRectF(19,16,4,4));break;
     case Tool::ComicPanel:
         p.drawRect(QRectF(3,3,18,18));p.drawLine(3,12,21,12);p.drawLine(13,3,13,12);break;
     case Tool::Shape:
@@ -208,11 +211,11 @@ struct EditorWindow::Ui {
     QSpinBox *layerOpacity=nullptr;
     QComboBox *blend=nullptr,*colors=nullptr;
     QPushButton *color=nullptr,*preset=nullptr,*cloneOrigin=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr;
-    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr,*gradientOptions=nullptr,*panelOptions=nullptr;
+    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr,*gradientOptions=nullptr,*panelOptions=nullptr,*nodeOptions=nullptr;
     QLabel *zoomLabel=nullptr,*info=nullptr;
     QWidget *textEditor=nullptr;
     QComboBox *textObjects=nullptr;
-    QPushButton *deleteText=nullptr;
+    QPushButton *deleteText=nullptr,*selectInterior=nullptr;
     QAction *undo=nullptr,*redo=nullptr;
     QStringList recentColors,favoriteColors;
     bool presetsLoaded=false;
@@ -447,6 +450,8 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *panelRows=spin(1,8,2),*panelColumns=spin(1,8,2),*panelGutter=spin(0,512,20," px"),*panelWidth=spin(1,128,3," px");
     panelRows->setObjectName("panelRows");panelColumns->setObjectName("panelColumns");
     panelGutter->setObjectName("panelGutter");panelWidth->setObjectName("panelWidth");
+    auto *panelMode=new QComboBox;panelMode->setObjectName("panelMode");panelMode->addItems({"Grade","Dividir quadro"});
+    panelConfig->addWidget(panelMode);
     auto *whitePanels=new QCheckBox("Fundo branco");whitePanels->setObjectName("panelWhiteFill");
     panelConfig->addWidget(new QLabel("Linhas"));panelConfig->addWidget(panelRows);
     panelConfig->addWidget(new QLabel("Colunas"));panelConfig->addWidget(panelColumns);
@@ -460,6 +465,14 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     for(auto *control:{panelRows,panelColumns,panelGutter,panelWidth})
         connect(control,qOverload<int>(&QSpinBox::valueChanged),this,panelChanged);
     connect(whitePanels,&QCheckBox::toggled,this,panelChanged);
+    connect(panelMode,qOverload<int>(&QComboBox::currentIndexChanged),this,[=](int index){
+        ui->canvas->cancelGesture();ui->canvas->panelSplit=index==1;
+        panelRows->setEnabled(index==0);panelColumns->setEnabled(index==0);panelWidth->setEnabled(index==0);whitePanels->setEnabled(index==0);
+        if(index==1)statusBar()->showMessage("Selecione um quadro e arraste a linha de corte. Esc cancela.",5000);
+    });
+    ui->nodeOptions=new QWidget;auto *nodeLayout=new QHBoxLayout(ui->nodeOptions);nodeLayout->setContentsMargins(0,0,0,0);
+    nodeLayout->addWidget(new QLabel("Selecione uma forma e arraste os vértices."));nodeLayout->addStretch();
+    optionsLayout->addWidget(ui->nodeOptions);
     ui->gradientOptions=new QWidget;
     auto *gradientLayout=new QHBoxLayout(ui->gradientOptions);gradientLayout->setContentsMargins(0,0,0,0);
     auto *gradientType=new QComboBox;gradientType->setObjectName("gradientShape");
@@ -501,7 +514,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         {Tool::Smudge,"Misturar","J","toolSmudge"},{Tool::Blur,"Desfocar","K","toolBlur"},
         {Tool::Bucket,"Preencher","G","toolBucket"},{Tool::Picker,"Pipeta","I","toolPicker"},
         {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
-        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Gradient,"Degradê","L","toolGradient"},{Tool::Clone,"Clonar","C","toolClone"},{Tool::ComicPanel,"Quadros","Q","toolComicPanel"},{Tool::Pan,"Navegar","H","toolPan"}};
+        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Gradient,"Degradê","L","toolGradient"},{Tool::Clone,"Clonar","C","toolClone"},{Tool::ComicPanel,"Quadros","Q","toolComicPanel"},{Tool::VectorNodes,"Vértices","N","toolVectorNodes"},{Tool::Pan,"Navegar","H","toolPan"}};
     int tile=0;
     for(const auto &item:items){
         auto *b=new QToolButton;b->setObjectName(item.name);b->setText(QString::fromUtf8(item.label));b->setCheckable(true);
@@ -563,6 +576,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         ui->shapeOptions->setVisible(ui->tool==Tool::Shape);
         ui->gradientOptions->setVisible(ui->tool==Tool::Gradient);
         ui->panelOptions->setVisible(ui->tool==Tool::ComicPanel);
+        ui->nodeOptions->setVisible(ui->tool==Tool::VectorNodes);
         if(ui->tool==Tool::Shape){ui->canvas->brush.size=shapeSize->value();ui->canvas->brush.opacity=shapeOpacity->value();}
         if(ui->tool==Tool::Move) statusBar()->showMessage(mode->currentIndex()==0?
             "Centro move; lados esticam um eixo; cantos escalam; círculo gira.":
@@ -604,6 +618,12 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *objectRow=new QHBoxLayout;layerLayout->addLayout(objectRow);
     ui->textEdit=button("Editar texto","editText");objectRow->addWidget(ui->textEdit,1);
     ui->deleteText=button("Excluir","deleteTextObject");objectRow->addWidget(ui->deleteText);
+    ui->selectInterior=button("Selecionar interior","selectShapeInterior");layerLayout->addWidget(ui->selectInterior);
+    connect(ui->selectInterior,&QPushButton::clicked,this,[this]{
+        const int layer=ui->document->activeLayer();
+        if(ui->document->selectGeometryInterior(layer,ui->document->selectedTextObject(layer)))changed();
+        else warn("Escolha uma forma fechada.");
+    });
     connect(ui->textObjects,qOverload<int>(&QComboBox::activated),this,[this](int i){
         closeTextEditor();ui->document->selectTextObject(ui->document->activeLayer(),i);refresh();
     });
@@ -705,7 +725,7 @@ void EditorWindow::refresh(){
             QString label;
             if(text)label=text->content.simplified().left(30);
             else if(const auto geometry=ui->document->geometryObject(index,j)) {
-                const QStringList names={"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado"};
+                const QStringList names={"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado","Polígono"};
                 label=names.value(int(geometry->shape),"Forma");
             }
             ui->textObjects->addItem(QString("%1. %2").arg(j+1).arg(label.isEmpty()?"Texto vazio":label));
@@ -714,6 +734,8 @@ void EditorWindow::refresh(){
         const int selected=ui->document->selectedTextObject(index);
         ui->textEdit->setText(ui->document->geometryObject(index,selected)?"Editar forma":selected>=0?"Editar texto":"+ Texto");
         ui->deleteText->setEnabled(ui->textObjects->currentIndex()>=0);
+        const auto geometry=ui->document->geometryObject(index,selected);
+        ui->selectInterior->setVisible(geometry&&geometry->shape!=rebuild::DrawingShape::Line);
     }ui->raise->setEnabled(index<layers.size()-1);ui->lower->setEnabled(index>0);
     ui->remove->setEnabled(layers.size()>1);
     ui->history->clear();ui->history->addItem("Estado inicial");
@@ -750,7 +772,8 @@ void EditorWindow::editVectorObject() {
     closeTextEditor();
     QDialog dialog(this);dialog.setWindowTitle("Propriedades da forma");dialog.setObjectName("geometryEditor");
     QFormLayout form(&dialog);
-    QComboBox type;type.addItems({"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado"});type.setCurrentIndex(int(geometry->shape));
+    QComboBox type;type.addItems({"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado"});if(geometry->shape==rebuild::DrawingShape::Polygon){type.addItem("Polígono");type.setEnabled(false);}
+    type.setCurrentIndex(int(geometry->shape));
     QDoubleSpinBox width;width.setRange(0,512);width.setValue(geometry->strokeWidth);width.setSuffix(" px");
     QPushButton fillColor("Alterar"),strokeColor("Alterar");fillColor.setIcon(swatch(geometry->fill));strokeColor.setIcon(swatch(geometry->stroke));
     const auto choose=[&](QPushButton &button,QColor &color){

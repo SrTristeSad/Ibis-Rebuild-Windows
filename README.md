@@ -95,5 +95,7 @@ In **Formas**, enable **Vetorial** to insert a native editable path.
 The **Quadros** tool creates an adjustable rectangular panel grid in one
 drag. The object selector and Move tool operate on individual shapes and
 text in the same vector layer. Project version 4 preserves mixed objects
-while versions 1–3 remain readable; free-form panel divisions, clipping
-per panel, and arbitrary SVG/node editing are not implemented.
+while versions 1–3 remain readable. Version 5 adds custom polygon vertices:
+split convex panels by dragging a cut, edit vertices in the drawing area,
+and select a closed shape's interior as a native raster selection.
+Permanent panel-linked masks and arbitrary SVG/Bézier editing remain open.
