@@ -975,6 +975,14 @@ static int test_presets() {
     CHECK(nativeHeavy.setBrushFavorite(nativeId,false));
     for (const auto &entry : nativeLight.brushPresets(true)) CHECK(entry.id!=nativeId);
     CHECK(!nativeLight.setBrushFavorite("missing",true));
+    CHECK(!nativeLight.rememberBrushPreset("missing"));
+    CHECK(nativeLight.rememberBrushPreset(nativeId));
+    CHECK(nativeHeavy.recentBrushPresets().first().id==nativeId);
+    CHECK(nativeLight.rememberBrushPreset(brushes.first().id));
+    CHECK(nativeHeavy.recentBrushPresets().first().id==brushes.first().id);
+    CHECK(nativeLight.rememberBrushPreset(nativeId));
+    CHECK(nativeHeavy.recentBrushPresets().first().id==nativeId);
+    for(int i=1;i<brushes.size();++i)CHECK(brushes[i-1].name.compare(brushes[i].name,Qt::CaseInsensitive)<=0);
     const QVector<rebuild::StrokeSample> jitter{
         {QPointF(8,32),0.2,0}, {QPointF(24,45),0.5,10},
         {QPointF(40,19),0.8,20}, {QPointF(56,32),1.0,30}};
@@ -1011,6 +1019,63 @@ static int test_presets() {
     CHECK(nativeHeavy.undo());
     CHECK(nativeHeavy.sampleColor(QPoint(24,16),false).alpha()==0);
     CHECK(nativeHeavy.redo() && nativeHeavy.projection()==guidedPreset);
+
+    // The exact temporary pixels are committed, not a re-rendered stroke.
+    rebuild::Document live(96,96);
+    CHECK(live.initializeBrushPresets());
+    nativeBrush.size=16;nativeBrush.opacity=70;
+    const auto liveBlank=live.projection();
+    CHECK(live.beginStroke(nativeId,nativeBrush));
+    CHECK(live.appendStrokeSample({{20,40},0.4,0}));
+    QRect previewArea;
+    const auto patch=live.previewStroke(&previewArea);
+    CHECK(!patch.isNull() && !previewArea.isEmpty() && patch.size()==previewArea.size());
+    CHECK(live.projection()==liveBlank && live.historyIndex()==0);
+    CHECK(live.appendStrokeSample({{50,40},1.0,25}));
+    const auto livePreview=live.previewStroke();
+    CHECK(!livePreview.isNull() && livePreview!=liveBlank);
+    CHECK(live.projection()==liveBlank && live.historyIndex()==0);
+    CHECK(!live.appendStrokeSample({{60,40},1.3,30}));
+    CHECK(live.finishStroke() && live.projection()==livePreview && live.historyIndex()==1);
+    CHECK(live.sampleColor(QPoint(45,40),false).alpha()>0);
+    CHECK(live.undo() && live.projection()==liveBlank);
+    CHECK(live.redo() && live.projection()==livePreview);
+    nativeBrush.eraser=true;nativeBrush.opacity=100;
+    CHECK(live.beginStroke(nativeId,nativeBrush));
+    CHECK(live.appendStrokeSample({{45,40},1.0,0}));
+    const auto erased=live.previewStroke();
+    CHECK(!erased.isNull() && erased!=livePreview && live.projection()==livePreview);
+    live.cancelStroke();
+    CHECK(live.projection()==livePreview && live.historyIndex()==1 && !live.finishStroke());
+    nativeBrush.eraser=false;
+    CHECK(live.beginStroke(nativeId,nativeBrush,80));
+    CHECK(live.appendStrokeSample({{20,75},1.0,0}));
+    CHECK(!live.previewStroke().isNull());
+    CHECK(live.appendStrokeSample({{70,75},1.0,20}));
+    CHECK(live.finishStroke());
+    CHECK(live.sampleColor(QPoint(67,75),false).alpha()>0);
+    CHECK(live.historyIndex()==2);
+    CHECK(live.beginStroke(nativeId,nativeBrush));
+    CHECK(live.appendStrokeSample({{30,20},1.0,0}));
+    CHECK(live.addLayer("Changed layer"));
+    CHECK(!live.finishStroke()); // other edits invalidate the pending session.
+
+    // Basic brush preview is still native, including a translucent path
+    // union (a frame update must not repeatedly deposit opacity).
+    rebuild::Document basic(96,96), batch(96,96);
+    nativeBrush.opacity=40;
+    const auto basicBlank=basic.projection();
+    CHECK(basic.beginStroke({},nativeBrush));
+    CHECK(basic.appendStrokeSample({{20,25},1,0}));
+    CHECK(!basic.previewStroke().isNull());
+    CHECK(basic.appendStrokeSample({{50,25},1,20}));
+    CHECK(!basic.previewStroke().isNull());
+    CHECK(basic.appendStrokeSample({{20,25},1,40}));
+    const auto basicPreview=basic.previewStroke();
+    CHECK(basic.projection()==basicBlank && basic.historyIndex()==0);
+    CHECK(batch.stroke({{20,25},{50,25},{20,25}},nativeBrush));
+    CHECK(basicPreview==batch.projection());
+    CHECK(basic.finishStroke() && basic.projection()==basicPreview);
     return EXIT_SUCCESS;
 }
 

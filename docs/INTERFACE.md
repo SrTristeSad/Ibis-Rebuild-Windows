@@ -10,14 +10,26 @@ histórico à direita.
 
 - Pincel, borracha, conta-gotas, preenchimento e cor atual; histórico de cores
   da sessão e favoritos persistentes.
-- Catálogo de pincéis nativos aberto sob demanda, favoritos, tamanho,
-  opacidade e estabilização. Eventos de tablet fornecem pressão ao motor
-  de presets nativos; o pincel básico ainda usa o traço geométrico.
+- Catálogo de pincéis nativos aberto sob demanda, busca pelo nome, ordem
+  alfabética, favoritos e até 16 presets recentes persistentes. Pincel e
+  borracha mantêm seus próprios presets, tamanhos, opacidades e estabilização
+  durante a sessão, inclusive ao trocar de documento. Eventos de tablet
+  fornecem pressão ao motor nativo dos presets de pixel compatíveis; o
+  pincel básico mantém sua geometria de largura constante.
+- Sessão nativa de pintura durante o gesto: uma cópia temporária mantém o
+  paint op, a distância e as fontes aleatórias do Krita entre os eventos.
+  A interface atualiza a composição afetada em lotes de aproximadamente
+  40 ms, sem sobrepor um traço genérico. A estabilização centrada aguarda
+  pontos futuros e termina a cauda ao soltar. O pincel básico recompõe a
+  união do caminho a partir dos pixels originais, mantendo a opacidade em
+  sobreposições. Seleção, recorte, mesclagem, simetria e borracha aparecem
+  na prévia; soltar confirma uma operação de histórico, Esc cancela.
+  Não há garantia de 25 FPS em telas ou pincéis pesados.
 - Zoom sob o cursor, ajuste à janela, deslocamento com botão central ou
   ferramenta Navegar ou Espaço pressionado. Modo desenho (F11) oculta
   temporariamente os painéis. Ícones próprios e contorno de tamanho do
-  pincel facilitam o uso. Feedback durante o gesto é temporário; o motor nativo
-  aplica o traço ao soltar o ponteiro.
+  pincel facilitam o uso. O estado definitivo só é alterado ao soltar o
+  ponteiro.
 - Lista de camadas com miniaturas, visibilidade, ordem, nome, opacidade,
   mesclagem, recorte e bloqueio alfa; texto identificado por T e editável
   com duplo clique ou botão dedicado.
@@ -61,8 +73,8 @@ histórico à direita.
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
 Ainda faltam alças de tangente e malha de densidade configurável, prévia econômica em telas
-grandes, gerenciamento mais avançado de pincéis, pintura incremental nativa durante
-o gesto, atalhos configuráveis, ajustes de ergonomia e teste físico com
+grandes, importação e edição de presets avançados (outros motores de pincel),
+atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
 
 A CI compila `rebuild-studio`, executa a suíte do adaptador e um teste de
@@ -72,5 +84,7 @@ seleciona/inverte e cria texto por meio do diálogo. Também movimenta,
 redimensiona e gira texto, transforma a seleção raster com prévia,
 testa elipse, laço, polígono, varinha mágica, cores similares, combinação de máscaras,
 espelhamento, escalas independentes, prévia de texto, suavização, perspectiva e malha com múltiplos pontos, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
-uma captura PNG da janela após as transformações de texto. Isso não substitui
+uma captura PNG da janela após as transformações de texto. Também verifica
+a prévia nativa de traços sem confirmação, cancelamento, perfis independentes,
+busca, favoritos e recentes. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.

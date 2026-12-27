@@ -19,6 +19,9 @@ CanvasView::CanvasView(QWidget *parent):QWidget(parent) {
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::CrossCursor);
+    strokeTimer.setSingleShot(true);
+    strokeTimer.setInterval(40);
+    connect(&strokeTimer,&QTimer::timeout,this,&CanvasView::updateStrokePreview);
     previewTimer.setSingleShot(true);
     previewTimer.setInterval(80);
     connect(&previewTimer,&QTimer::timeout,this,[this]{
@@ -83,7 +86,16 @@ void CanvasView::paintEvent(QPaintEvent *) {
         for(int x=x0;x<qCeil((visible.right()-area.left())/tile);++x)
             if((x+y)%2) p.fillRect(QRectF(area.left()+x*tile,area.top()+y*tile,tile,tile),QColor("#d8dce0"));
     p.setRenderHint(QPainter::SmoothPixmapTransform,scale<1);
-    p.drawImage(area,transformPreview.isNull()?rendered:transformPreview);
+    if (!strokePreview.isNull()) {
+        const QRectF patch(area.topLeft()+QPointF(strokePreviewRegion.topLeft())*scale,
+                           QSizeF(strokePreviewRegion.size())*scale);
+        // A transparent preview pixel must reveal the checkerboard, not
+        // the previously committed pixel (especially while erasing).
+        QPainterPath clip;clip.setFillRule(Qt::OddEvenFill);
+        clip.addRect(area);clip.addRect(patch);
+        p.save();p.setClipPath(clip,Qt::IntersectClip);p.drawImage(area,rendered);p.restore();
+        p.drawImage(patch,strokePreview);
+    } else p.drawImage(area,transformPreview.isNull()?rendered:transformPreview);
     p.translate(area.topLeft()); p.scale(scale,scale);
     p.setRenderHint(QPainter::Antialiasing);
     QPen guide(QColor(0,164,210,180)); guide.setCosmetic(true);
@@ -117,14 +129,6 @@ void CanvasView::paintEvent(QPaintEvent *) {
         if(gestureShape==SelectionShape::Ellipse) p.drawEllipse(rect);
         else if(gestureShape==SelectionShape::Lasso) p.drawPolygon(QPolygonF(lasso),Qt::OddEvenFill);
         else if(gestureShape==SelectionShape::Rectangle) p.drawRect(rect);
-    } else if(!samples.isEmpty() && (gestureTool==Tool::Brush||gestureTool==Tool::Eraser)) {
-        QColor c=gestureBrush.eraser?QColor("#777777"):gestureBrush.color;
-        c.setAlphaF(0.60*gestureBrush.opacity/100.0);
-        for(int i=0;i<samples.size();++i) {
-            const auto &s=samples[i];
-            p.setPen(QPen(c,gestureBrush.size*qMax(0.05,s.pressure),Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-            if(i==0) p.drawPoint(s.position); else p.drawLine(samples[i-1].position,s.position);
-        }
     }
     p.restore();
     if(tool==Tool::Move) {
@@ -139,10 +143,21 @@ void CanvasView::paintEvent(QPaintEvent *) {
     }
 }
 void CanvasView::addSample(QPointF pos,qreal pressure) {
-    if(samples.size()>=8192) return;
-    const auto point=bounded(pos);
-    if(!samples.isEmpty() && samples.last().position==point && samples.last().pressure==pressure) return;
-    samples.append({point,qBound(0.0,pressure,1.0),qreal(clock.elapsed())});
+    if(strokeSampleCount>=8192) return;
+    const rebuild::StrokeSample sample{bounded(pos),qBound(0.0,pressure,1.0),qreal(clock.elapsed())};
+    if(strokeSampleCount>0 && lastStrokeSample.position==sample.position &&
+       lastStrokeSample.pressure==sample.pressure) return;
+    if(!doc->appendStrokeSample(sample)) return;
+    lastStrokeSample=sample;++strokeSampleCount;
+    if(!strokeTimer.isActive())strokeTimer.start();
+}
+void CanvasView::updateStrokePreview() {
+    if(!doc||!dragging||layer!=doc->activeLayer()||
+       (gestureTool!=Tool::Brush&&gestureTool!=Tool::Eraser))return;
+    QRect region;
+    auto patch=doc->previewStroke(&region);
+    if(!patch.isNull()) {strokePreview=std::move(patch);strokePreviewRegion=region;}
+    update();
 }
 QRectF CanvasView::transformBounds() const {
     if(!doc) return {};
@@ -281,7 +296,9 @@ void CanvasView::updateCursor(QPointF pos) {
     }
 }
 void CanvasView::cancelGesture() {
-    dragging=panning=spacePan=false;samples.clear();lasso.clear();polygonPoints.clear();polygonLayer=-1;transform=Transform::None;
+    if(doc)doc->cancelStroke();
+    strokeTimer.stop();strokePreview={};strokePreviewRegion={};strokeSampleCount=0;
+    dragging=panning=spacePan=false;lasso.clear();polygonPoints.clear();polygonLayer=-1;transform=Transform::None;
     previewTimer.stop();transformPreview={};
     deformationTargets.clear();deformationLayer=deformationHandle=-1;deformationSource={};
     delta={};factorX=factorY=1;angle=0;updateCursor(QPointF(-100,-100));update();
@@ -348,13 +365,18 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
         return;
     }
     dragging=true; gestureTool=tool; gestureBrush=brush; gestureBrush.eraser=tool==Tool::Eraser;
-    gesturePreset=preset; gestureStabilization=stabilization; samples.clear(); clock.start();
+    gesturePreset=preset; gestureStabilization=stabilization; strokeSampleCount=0; clock.start();
     gestureShape=selectionShape; lasso.clear();
     gestureSelectionSettings=selectionSettings;
     gestureSelectionTolerance=selectionTolerance;
     gestureSelectionSampleMerged=selectionSampleMerged;
     if(tool==Tool::Select && gestureShape==SelectionShape::Lasso) lasso.append(start);
-    if(tool==Tool::Brush||tool==Tool::Eraser) addSample(pos,pressure);
+    if(tool==Tool::Brush||tool==Tool::Eraser) {
+        if(!doc->beginStroke(gesturePreset,gestureBrush,gestureStabilization)){
+            cancelGesture();if(rejected)rejected(tr("O pincel não pode ser usado nesta camada."));return;
+        }
+        addSample(pos,pressure);
+    }
     update();
 }
 void CanvasView::move(QPointF pos,qreal pressure) {
@@ -398,6 +420,7 @@ void CanvasView::end(QPointF pos,qreal pressure) {
         previewTimer.stop();updateDeformationPreview();updateCursor(pos);return;
     }
     move(pos,pressure); dragging=false; previewTimer.stop(); transformPreview={};
+    strokeTimer.stop();strokePreview={};strokePreviewRegion={};
     bool ok=false;
     if(layer==doc->activeLayer()) {
         if(gestureTool==Tool::Select) {
@@ -419,16 +442,11 @@ void CanvasView::end(QPointF pos,qreal pressure) {
             if(delta.isNull()&&qFuzzyCompare(factorX,1.0)&&qFuzzyCompare(factorY,1.0)&&qFuzzyIsNull(angle)) {update();return;}
             if(doc->isTextLayer(layer)) ok=doc->transformTextLayer(layer,delta,factorX,factorY,angle);
             else ok=doc->transformSelection(delta,factorX,factorY,angle);
-        } else if(!samples.isEmpty()) {
-            if(!gesturePreset.isEmpty()) ok=doc->strokePreset(gesturePreset,samples,gestureBrush,gestureStabilization);
-            else {
-                QVector<QPointF> points;
-                for(const auto &sample:rebuild::Document::stabilizeStroke(samples,gestureStabilization)) points.append(sample.position);
-                ok=doc->stroke(points,gestureBrush);
-            }
+        } else if(strokeSampleCount>0) {
+            ok=doc->finishStroke();
         }
     }
-    samples.clear(); lasso.clear(); reload();
+    doc->cancelStroke();strokeSampleCount=0;lasso.clear();reload();
     if(ok) {if(changed) changed();} else if(rejected) rejected(tr("A ferramenta não pode ser usada nesta camada ou seleção."));
 }
 void CanvasView::mousePressEvent(QMouseEvent *e) {

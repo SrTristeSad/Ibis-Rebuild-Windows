@@ -111,6 +111,13 @@ struct EditorWindow::Ui {
     QAction *undo=nullptr,*redo=nullptr;
     QStringList recentColors,favoriteColors;
     bool presetsLoaded=false;
+    struct BrushProfile {
+        QString id,name=QStringLiteral("Pincel básico");
+        int size=12,opacity=100,stabilization=0;
+    };
+    BrushProfile pen,eraser;
+    BrushProfile &profile() {return tool==Tool::Eraser?eraser:pen;}
+    QSpinBox *brushSize=nullptr,*brushOpacity=nullptr,*brushStabilization=nullptr;
 };
 EditorWindow::EditorWindow():ui(std::make_unique<Ui>()) {
     resize(1280,850);setMinimumSize(800,540);
@@ -154,12 +161,14 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->brushOptions=new QWidget;auto *brushLayout=new QHBoxLayout(ui->brushOptions);brushLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->brushOptions);
     ui->preset=button("Pincel básico","presetButton");brushLayout->addWidget(ui->preset);connect(ui->preset,&QPushButton::clicked,this,&EditorWindow::choosePreset);
     auto *size=spin(1,512,12," px"),*opacity=spin(0,100,100,"%"),*stabilization=spin(0,100,0,"%");
-    size->setObjectName("brushSize");brushLayout->addWidget(new QLabel("Tamanho"));brushLayout->addWidget(size);
+    ui->brushSize=size;ui->brushOpacity=opacity;ui->brushStabilization=stabilization;
+    size->setObjectName("brushSize");opacity->setObjectName("brushOpacity");stabilization->setObjectName("brushStabilization");
+    brushLayout->addWidget(new QLabel("Tamanho"));brushLayout->addWidget(size);
     brushLayout->addWidget(new QLabel("Opacidade"));brushLayout->addWidget(opacity);
     brushLayout->addWidget(new QLabel("Estabilização"));brushLayout->addWidget(stabilization);
-    connect(size,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.size=v;ui->canvas->update();});
-    connect(opacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.opacity=v;});
-    connect(stabilization,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->stabilization=v;});
+    connect(size,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->profile().size=v;ui->canvas->brush.size=v;ui->canvas->update();});
+    connect(opacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->profile().opacity=v;ui->canvas->brush.opacity=v;});
+    connect(stabilization,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->profile().stabilization=v;ui->canvas->stabilization=v;});
     ui->bucketOptions=new QWidget;auto *bucketLayout=new QHBoxLayout(ui->bucketOptions);bucketLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->bucketOptions);
     auto *threshold=spin(0,255,0);auto *merged=new QCheckBox("Todas as camadas");merged->setChecked(true);
     bucketLayout->addWidget(new QLabel("Tolerância"));bucketLayout->addWidget(threshold);bucketLayout->addWidget(merged);
@@ -303,7 +312,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->canvas->picked=[this](QColor c){if(c.isValid())setColor(c);};
     ui->canvas->textRequested=[this](QPointF p){editTextAt(p);};ui->canvas->rejected=[this](QString m){warn(m);};
     connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig,mode,transform](int id){
-        ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);
+        ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);applyBrushProfile();
         ui->brushOptions->setVisible(ui->tool==Tool::Brush||ui->tool==Tool::Eraser);
         ui->bucketOptions->setVisible(ui->tool==Tool::Bucket||ui->tool==Tool::Picker);
         ui->selectionOptions->setVisible(ui->tool==Tool::Select||ui->tool==Tool::Move);
@@ -444,34 +453,82 @@ void EditorWindow::choosePreset(){
         QApplication::restoreOverrideCursor();
         if(!ui->presetsLoaded){warn("Pincéis nativos indisponíveis; o pincel básico continua disponível.");return;}
     }
-    QDialog dialog(this);dialog.setWindowTitle("Pincéis");dialog.resize(400,520);auto *layout=new QVBoxLayout(&dialog);
-    auto *onlyFavorites=new QCheckBox("Somente favoritos");layout->addWidget(onlyFavorites);
-    auto *list=new QListWidget;list->setIconSize(QSize(52,52));layout->addWidget(list,1);
-    auto *favorite=button("Alternar favorito");layout->addWidget(favorite);
+    QDialog dialog(this);dialog.setObjectName("brushCatalog");dialog.setWindowTitle("Pincéis");dialog.resize(480,560);auto *layout=new QVBoxLayout(&dialog);
+    auto *search=new QLineEdit;search->setObjectName("brushSearch");search->setPlaceholderText("Buscar pelo nome…");search->setClearButtonEnabled(true);layout->addWidget(search);
+    auto *scope=new QComboBox;scope->setObjectName("brushScope");scope->addItems({"Todos","Favoritos","Recentes"});layout->addWidget(scope);
+    auto *list=new QListWidget;list->setObjectName("brushList");list->setIconSize(QSize(52,52));layout->addWidget(list,1);
+    auto *summary=new QLabel;layout->addWidget(summary);
+    auto *favorite=button("Adicionar aos favoritos","brushFavorite");layout->addWidget(favorite);
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    auto updateActions=[&]{
+        auto *item=list->currentItem();
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(item!=nullptr);
+        favorite->setEnabled(item&&!item->data(Qt::UserRole).toString().isEmpty());
+        favorite->setText(item&&item->data(Qt::UserRole+1).toBool()?"Remover dos favoritos":"Adicionar aos favoritos");
+    };
     auto populate=[&](const QString &selected){
-        list->clear();auto *basic=new QListWidgetItem("Pincel básico",list);basic->setData(Qt::UserRole,QString());
-        list->setCurrentItem(basic);
-        for(const auto &preset:ui->document->brushPresets(onlyFavorites->isChecked())){
+        list->clear();
+        const auto query=search->text().trimmed();
+        if(scope->currentIndex()==0 && QStringLiteral("Pincel básico").contains(query,Qt::CaseInsensitive)) {
+            auto *basic=new QListWidgetItem("Pincel básico",list);
+            basic->setData(Qt::UserRole,QString());basic->setData(Qt::UserRole+2,basic->text());
+            if(selected.isEmpty())list->setCurrentItem(basic);
+        }
+        const auto entries=scope->currentIndex()==2?ui->document->recentBrushPresets():
+            ui->document->brushPresets(scope->currentIndex()==1);
+        for(const auto &preset:entries){
+            if(!preset.name.contains(query,Qt::CaseInsensitive))continue;
             auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(preset.thumbnail)),(preset.favorite?"★ ":"")+preset.name,list);
             item->setData(Qt::UserRole,preset.id);item->setData(Qt::UserRole+1,preset.favorite);
+            item->setData(Qt::UserRole+2,preset.name);
             if(preset.id==selected)list->setCurrentItem(item);
         }
+        if(!list->currentItem()&&list->count())list->setCurrentRow(0);
+        summary->setText(list->count()?QString("%1 pincéis").arg(list->count()):QStringLiteral("Nenhum pincel encontrado."));
+        updateActions();
     };
+    const auto selectedId=[&]{return list->currentItem()?list->currentItem()->data(Qt::UserRole).toString():ui->canvas->preset;};
+    connect(list,&QListWidget::currentItemChanged,&dialog,[&]{updateActions();});
     populate(ui->canvas->preset);
-    connect(onlyFavorites,&QCheckBox::toggled,&dialog,[&]{const auto id=list->currentItem()?list->currentItem()->data(Qt::UserRole).toString():QString();populate(id);});
+    connect(search,&QLineEdit::textChanged,&dialog,[&]{populate(selectedId());});
+    connect(scope,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[&]{populate(selectedId());});
     connect(favorite,&QPushButton::clicked,&dialog,[&]{auto *item=list->currentItem();if(!item)return;const auto id=item->data(Qt::UserRole).toString();
         if(!id.isEmpty()){if(ui->document->setBrushFavorite(id,!item->data(Qt::UserRole+1).toBool()))populate(id);else warn("Não foi possível salvar o favorito.");}});
     connect(list,&QListWidget::itemDoubleClicked,&dialog,[&](QListWidgetItem*){dialog.accept();});
     if(dialog.exec()==QDialog::Accepted&&list->currentItem()){
-        ui->canvas->preset=list->currentItem()->data(Qt::UserRole).toString();
-        ui->preset->setText(list->currentItem()->text());ui->preset->setToolTip(list->currentItem()->text());
+        auto &profile=ui->profile();
+        profile.id=list->currentItem()->data(Qt::UserRole).toString();
+        profile.name=list->currentItem()->data(Qt::UserRole+2).toString();
+        if(!profile.id.isEmpty()&&!ui->document->rememberBrushPreset(profile.id))warn("Não foi possível salvar os pincéis recentes.");
+        applyBrushProfile();
     }
+}
+void EditorWindow::applyBrushProfile(){
+    const auto &profile=ui->profile();
+    const QSignalBlocker size(ui->brushSize),opacity(ui->brushOpacity),stabilization(ui->brushStabilization);
+    ui->brushSize->setValue(profile.size);ui->brushOpacity->setValue(profile.opacity);
+    ui->brushStabilization->setValue(profile.stabilization);
+    ui->canvas->brush.size=profile.size;ui->canvas->brush.opacity=profile.opacity;
+    ui->canvas->stabilization=profile.stabilization;ui->canvas->preset=profile.id;
+    ui->preset->setText(profile.name);ui->preset->setToolTip(profile.name);
+    ui->canvas->update();
 }
 void EditorWindow::replaceDocument(std::unique_ptr<rebuild::Document> document,const QString &path,bool dirty){
     ui->canvas->setDocument(nullptr);ui->document=std::move(document);ui->path=path;ui->dirty=dirty;
-    ui->presetsLoaded=false;ui->canvas->preset.clear();ui->preset->setText("Pincel básico");
+    // Retain the two tool profiles across document changes. The catalog is
+    // per document; rediscover known ids before allowing native painting.
+    if(ui->presetsLoaded) {
+        try {ui->presetsLoaded=ui->document->initializeBrushPresets();}
+        catch(...) {ui->presetsLoaded=false;}
+    }
+    const auto catalog=ui->document->brushPresets();
+    for(auto *profile:{&ui->pen,&ui->eraser}) {
+        if(profile->id.isEmpty())continue;
+        bool found=false;for(const auto &preset:catalog)if(preset.id==profile->id){found=true;profile->name=preset.name;break;}
+        if(!found){profile->id.clear();profile->name="Pincel básico";}
+    }
+    applyBrushProfile();
     ui->canvas->setDocument(ui->document.get());refresh();
 }
 bool EditorWindow::confirmDiscard(){

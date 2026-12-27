@@ -9,6 +9,7 @@
 #include <QDialogButtonBox>
 #include <QInputDialog>
 #include <QListWidget>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QLineF>
@@ -49,6 +50,27 @@ int main(int argc,char **argv){
     CHECK(canvas&&layers&&history&&add&&undo&&redo&&select&&brush&&text&&size&&clip);
     CHECK(layers->count()==1&&history->count()==1&&!undo->isEnabled());
     CHECK(canvas->canvasRect().isValid());
+    // A real native preview must exist before release, and escape must
+    // discard it without recording a stroke.
+    const auto livePoint=canvas->canvasRect().topLeft()+QPointF(150,150)*canvas->zoom();
+    mouse(canvas,QEvent::MouseButtonPress,livePoint,Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,livePoint+QPointF(30,0),Qt::NoButton,Qt::LeftButton);
+    QEventLoop previewLoop;QTimer::singleShot(150,&previewLoop,&QEventLoop::quit);previewLoop.exec();
+    CHECK(canvas->hasStrokePreview() && history->currentRow()==0);
+    QKeyEvent liveEscape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+    QApplication::sendEvent(canvas,&liveEscape);
+    mouse(canvas,QEvent::MouseButtonRelease,livePoint,Qt::LeftButton,Qt::NoButton);
+    CHECK(!canvas->hasStrokePreview() && history->currentRow()==0);
+    auto *eraser=window.findChild<QPushButton*>("toolEraser");
+    auto *opacity=window.findChild<QSpinBox*>("brushOpacity");
+    auto *stabilization=window.findChild<QSpinBox*>("brushStabilization");
+    CHECK(eraser&&opacity&&stabilization);
+    size->setValue(20);opacity->setValue(85);stabilization->setValue(30);
+    eraser->click();CHECK(size->value()==12&&opacity->value()==100&&stabilization->value()==0);
+    size->setValue(32);opacity->setValue(50);stabilization->setValue(10);
+    brush->click();CHECK(size->value()==20&&opacity->value()==85&&stabilization->value()==30);
+    eraser->click();CHECK(size->value()==32&&opacity->value()==50&&stabilization->value()==10);
+    brush->click();size->setValue(12);opacity->setValue(100);stabilization->setValue(0);
     stroke(canvas,{100,100},{180,100});
     CHECK(history->count()==2&&undo->isEnabled()&&window.windowTitle().contains("*"));
     undo->click();CHECK(history->currentRow()==0&&redo->isEnabled());
@@ -287,5 +309,56 @@ int main(int argc,char **argv){
     CHECK(history->currentRow()==deformationHistory+2&&!canvas->hasTransformPreview());
     mode->setCurrentIndex(0);CHECK(flipH->isVisible()&&!applyDeform->isVisible());
     brush->click();CHECK(!combine->isVisible()&&!tolerance->isVisible()&&!flipH->isVisible());
+    auto *presetButton=window.findChild<QPushButton*>("presetButton");CHECK(presetButton);
+    bool catalogChecked=false;
+    QTimer catalogTimer;catalogTimer.setInterval(30);
+    QObject::connect(&catalogTimer,&QTimer::timeout,&window,[&]{
+        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog||dialog->objectName()!="brushCatalog")return;
+        catalogTimer.stop();
+        auto *search=dialog->findChild<QLineEdit*>("brushSearch");
+        auto *scope=dialog->findChild<QComboBox*>("brushScope");
+        auto *list=dialog->findChild<QListWidget*>("brushList");
+        auto *favorite=dialog->findChild<QPushButton*>("brushFavorite");
+        auto *buttons=dialog->findChild<QDialogButtonBox*>();
+        if(!search||!scope||!list||!favorite||!buttons){dialog->reject();return;}
+        search->setText("zzzz_no_brush_in_catalog");
+        if(list->count()!=0||buttons->button(QDialogButtonBox::Ok)->isEnabled()){dialog->reject();return;}
+        search->setText("Basic-5 Size");
+        if(!list->currentItem()){dialog->reject();return;}
+        const QString id=list->currentItem()->data(Qt::UserRole).toString();
+        if(id.isEmpty()){dialog->reject();return;}
+        if(!list->currentItem()->data(Qt::UserRole+1).toBool())favorite->click();
+        scope->setCurrentIndex(1);
+        if(!list->currentItem()||list->currentItem()->data(Qt::UserRole).toString()!=id){dialog->reject();return;}
+        catalogChecked=true;buttons->button(QDialogButtonBox::Ok)->click();
+    });
+    catalogTimer.start();presetButton->click();catalogTimer.stop();
+    CHECK(catalogChecked&&!canvas->preset.isEmpty());
+    const auto selectedPreset=canvas->preset;
+    eraser->click();CHECK(canvas->preset.isEmpty());
+    brush->click();CHECK(canvas->preset==selectedPreset);
+    bool recentChecked=false;
+    QTimer::singleShot(0,&window,[&]{
+        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        auto *scope=dialog->findChild<QComboBox*>("brushScope");
+        auto *list=dialog->findChild<QListWidget*>("brushList");
+        if(scope&&list){scope->setCurrentIndex(2);recentChecked=list->count()>0&&list->item(0)->data(Qt::UserRole).toString()==selectedPreset;}
+        dialog->reject();
+    });
+    presetButton->click();CHECK(recentChecked);
+    select->click();
+    auto *clearSelection=window.findChild<QPushButton*>("clearSelection");CHECK(clearSelection);
+    clearSelection->click();brush->click();
+    const int nativeHistory=history->currentRow();
+    const auto nativePoint=canvas->canvasRect().topLeft()+QPointF(240,240)*canvas->zoom();
+    mouse(canvas,QEvent::MouseButtonPress,nativePoint,Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,nativePoint+QPointF(40,0),Qt::NoButton,Qt::LeftButton);
+    QTimer::singleShot(150,&previewLoop,&QEventLoop::quit);previewLoop.exec();
+    CHECK(canvas->hasStrokePreview()&&history->currentRow()==nativeHistory);
+    mouse(canvas,QEvent::MouseButtonRelease,nativePoint+QPointF(40,0),Qt::LeftButton,Qt::NoButton);
+    CHECK(!canvas->hasStrokePreview()&&history->currentRow()==nativeHistory+1);
+    undo->click();CHECK(history->currentRow()==nativeHistory);
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }

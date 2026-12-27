@@ -20,6 +20,7 @@ public:
     void applyDeformation();
     bool keepProportions=true;
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
+    bool hasStrokePreview() const { return !strokePreview.isNull(); }
     explicit CanvasView(QWidget *parent=nullptr);
     void setDocument(rebuild::Document *document);
     void reload(const QImage &preview={});
@@ -66,6 +67,7 @@ private:
     void end(QPointF pos,qreal pressure);
     QPointF bounded(QPointF pos) const;
     void addSample(QPointF pos,qreal pressure);
+    void updateStrokePreview();
     enum class Transform { None, Translate, Scale, ScaleX, ScaleY, Rotate };
     void addPolygonPoint(QPointF screen);
     void finishPolygon();
@@ -79,7 +81,11 @@ private:
     void updateDeformationPreview();
     void updateCursor(QPointF pos);
     rebuild::Document *doc=nullptr;
-    QImage rendered, transformPreview;
+    QImage rendered, transformPreview, strokePreview;
+    QRect strokePreviewRegion;
+    QTimer strokeTimer;
+    int strokeSampleCount=0;
+    rebuild::StrokeSample lastStrokeSample;
     QPainterPath selectionOutline;
     QTimer previewTimer;
     SelectionShape selectionShape=SelectionShape::Rectangle, gestureShape=SelectionShape::Rectangle;
@@ -107,6 +113,5 @@ private:
     qreal scale=1;
     QPointF panOffset, start, last, lastScreen, hover;
     bool hoverValid=false;
-    QVector<rebuild::StrokeSample> samples;
     QElapsedTimer clock;
 };

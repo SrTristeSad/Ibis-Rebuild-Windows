@@ -19,6 +19,7 @@ private:
     void setColor(QColor color);
     void editTextAt(QPointF position,bool forceNew=false);
     void choosePreset();
+    void applyBrushProfile();
     void replaceDocument(std::unique_ptr<rebuild::Document> document,const QString &path,bool dirty=false);
     bool confirmDiscard();
     bool saveProject(bool choosePath=false);

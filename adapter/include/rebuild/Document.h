@@ -215,6 +215,16 @@ public:
     bool initializeBrushPresets();
     QVector<NativeBrushPreset> brushPresets(bool favoritesOnly = false) const;
     bool setBrushFavorite(const QString &id, bool favorite);
+    QVector<NativeBrushPreset> recentBrushPresets() const;
+    bool rememberBrushPreset(const QString &id);
+    // One isolated native painting session, with incremental preset dabs.
+    // Empty id selects the basic round brush. A preview can return just its
+    // affected composite rectangle; the original document stays unchanged.
+    bool beginStroke(const QString &id, const Brush &brush, int stabilization = 0);
+    bool appendStrokeSample(const StrokeSample &sample);
+    QImage previewStroke(QRect *affected = nullptr);
+    bool finishStroke();
+    void cancelStroke();
     static QVector<StrokeSample> stabilizeStroke(const QVector<StrokeSample> &samples,
                                                  int strength);
     bool strokePreset(const QString &id, const QVector<StrokeSample> &samples,
@@ -264,6 +274,7 @@ private:
                                     qreal clockwiseDegrees, QImage *preview);
     bool deformSelectionInternal(SelectionDeformation mode, const QVector<QPointF> &targets,
                                  QImage *preview);
+    bool renderPendingStroke(bool final);
     struct SelectionMapping;
     bool applySelectionMapping(const SelectionMapping &mapping, QImage *preview);
     struct Impl;

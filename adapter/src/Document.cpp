@@ -405,6 +405,77 @@ private:
     bool m_first=true;
 };
 }
+namespace {
+struct PendingStroke {
+    QString presetId;
+    Brush brush;
+    int stabilization=0;
+    int processed=0;
+    QVector<StrokeSample> samples;
+    KisImageSP image;
+    KisNodeSP node;
+    KisPaintDeviceSP work;
+    QRect dirty;
+    bool noInk=false;
+    KisFakeRunnableStrokeJobsExecutor runner{KisFakeRunnableStrokeJobsExecutor::AllowBarrierJobs};
+    KisStrokeRandomSource random;
+    KisDistanceInformation distance;
+    std::optional<KisPaintInformation> previous;
+    std::unique_ptr<KisPainter> painter;
+    ~PendingStroke() {
+        if (painter) painter->end();
+        painter.reset();
+        if (image) image->waitForDone();
+    }
+};
+bool validBrush(const Brush &brush) {
+    return brush.color.isValid() && qIsFinite(brush.size) && brush.size>=1 &&
+        brush.size<=512 && brush.opacity>=0 && brush.opacity<=100;
+}
+QRect paintBasicPath(KisPaintDeviceSP work, KisSelectionSP selection,
+                     const QVector<QPointF> &snapped, const Brush &brush,
+                     const SymmetrySettings &symmetry, const QBitArray &channels,
+                     const QRect &bounds) {
+    if (snapped.isEmpty()) return {};
+    QPainterPath center;
+    center.moveTo(snapped.first());
+    for (const auto &p:snapped) center.lineTo(p);
+    QPainterPathStroker stroker;
+    stroker.setWidth(brush.size);
+    stroker.setCapStyle(Qt::RoundCap);
+    stroker.setJoinStyle(Qt::RoundJoin);
+    QPainterPath area=stroker.createStroke(center);
+    if (area.isEmpty()) area.addEllipse(snapped.first(),brush.size/2,brush.size/2);
+    KisPainter painter(work,selection);
+    painter.setMirrorInformation(symmetry.center,symmetry.mirrorX,symmetry.mirrorY);
+    painter.setPaintColor(KoColor(brush.color,work->colorSpace()));
+    painter.setCompositeOpId(brush.eraser?COMPOSITE_ERASE:COMPOSITE_OVER);
+    painter.setOpacityF(brush.opacity/100.0);
+    painter.setChannelFlags(channels);
+    painter.setFillStyle(KisPainter::FillStyleForegroundColor);
+    const QRect requested=area.boundingRect().toAlignedRect().adjusted(-2,-2,2,2);
+    QRect dirty=requested.intersected(bounds);
+    if (symmetry.mirrorX || symmetry.mirrorY) {
+        for (const QRect &rect:painter.calculateAllMirroredRects(requested))
+            dirty |= rect.intersected(bounds);
+        painter.fillPainterPath(area,requested);
+        for (const QRect &rect:painter.takeDirtyRegion()) dirty |= rect.intersected(bounds);
+    } else if (dirty.isValid()) painter.fillPainterPath(area,dirty);
+    painter.end();
+    return dirty;
+}
+bool drainPreset(PendingStroke &stroke) {
+    bool pending=true;
+    for (int i=0;pending && i<4096;++i) {
+        QVector<KisRunnableStrokeJobData*> jobs;
+        pending=stroke.painter->paintOp()->doAsynchronousUpdate(jobs).second;
+        QVector<KisRunnableStrokeJobDataBase*> runnable;
+        for (auto *job:jobs) runnable.append(job);
+        stroke.runner.addRunnableJobs(runnable);
+    }
+    return !pending;
+}
+}
 struct Document::Impl {
     KisImageSP image;
     QVector<KisPaintLayerSP> layers;
@@ -413,6 +484,7 @@ struct Document::Impl {
     QMap<QString, KisPaintOpPresetSP> presets;
     QMap<const KisPaintLayer*,TextEntry> texts;
     KUndo2Stack history;
+    std::unique_ptr<PendingStroke> pendingStroke;
     struct Structure {
         QVector<KisPaintLayerSP> layers;
         int active;
@@ -449,6 +521,7 @@ struct Document::Impl {
     }
     void record(const QString &label, std::function<void()> before={},
                 std::function<void()> after={}, KUndo2Command *pixels=nullptr) {
+        pendingStroke.reset();
         history.push(new RecordedEdit(label,std::move(before),std::move(after),pixels));
     }
     void recordStructure(const QString &label,const Structure &before) {
@@ -549,7 +622,7 @@ struct Document::Impl {
         symmetry.center = QPointF(width/2.0,height/2.0);
         history.setUndoLimit(64);
     }
-    ~Impl() { image->waitForDone(); history.clear(); texts.clear(); layers.clear(); }
+    ~Impl() { pendingStroke.reset(); image->waitForDone(); history.clear(); texts.clear(); layers.clear(); }
     bool valid(int index) const { return index >= 0 && index < layers.size(); }
     void refresh() {
         image->refreshGraphAsync();
@@ -567,6 +640,7 @@ bool Document::canUndo() const { return d->history.canUndo(); }
 bool Document::canRedo() const { return d->history.canRedo(); }
 bool Document::undo() {
     if (!canUndo()) return false;
+    cancelStroke();
     d->image->waitForDone();
     d->history.undo();
     d->refresh();
@@ -574,6 +648,7 @@ bool Document::undo() {
 }
 bool Document::redo() {
     if (!canRedo()) return false;
+    cancelStroke();
     d->image->waitForDone();
     d->history.redo();
     d->refresh();
@@ -596,6 +671,7 @@ bool Document::goToHistory(int index) {
     return true;
 }
 void Document::clearHistory() {
+    cancelStroke();
     d->image->waitForDone();
     d->history.clear();
 }
@@ -611,6 +687,7 @@ QVector<Layer> Document::layers() const {
 int Document::activeLayer() const { return d->active; }
 bool Document::selectLayer(int index) {
     if (!d->valid(index)) return false;
+    if (index!=d->active) cancelStroke();
     d->active = index;
     return true;
 }
@@ -1270,6 +1347,10 @@ QVector<NativeBrushPreset> Document::brushPresets(bool favoritesOnly) const {
         result.append({it.key(), it.value()->name(), it.value()->paintOp().id(),
                        it.value()->image(), favorite});
     }
+    std::sort(result.begin(),result.end(),[](const NativeBrushPreset &a,const NativeBrushPreset &b){
+        const int order=a.name.compare(b.name,Qt::CaseInsensitive);
+        return order==0?a.id<b.id:order<0;
+    });
     return result;
 }
 bool Document::setBrushFavorite(const QString &id, bool favorite) {
@@ -1281,6 +1362,25 @@ bool Document::setBrushFavorite(const QString &id, bool favorite) {
     settings.setValue("brushes/favorites", favorites);
     settings.sync();
     return settings.status() == QSettings::NoError;
+}
+QVector<NativeBrushPreset> Document::recentBrushPresets() const {
+    const auto ids=favoriteSettings().value("brushes/recent").toStringList();
+    const auto favorites=savedFavorites();
+    QVector<NativeBrushPreset> result;
+    for (const auto &id:ids) {
+        const auto preset=d->presets.value(id);
+        if (preset) result.append({id,preset->name(),preset->paintOp().id(),preset->image(),favorites.contains(id)});
+    }
+    return result;
+}
+bool Document::rememberBrushPreset(const QString &id) {
+    if (!d->presets.contains(id)) return false;
+    auto settings=favoriteSettings();
+    auto ids=settings.value("brushes/recent").toStringList();
+    ids.removeAll(id);ids.prepend(id);
+    while (ids.size()>16) ids.removeLast();
+    settings.setValue("brushes/recent",ids);settings.sync();
+    return settings.status()==QSettings::NoError;
 }
 QVector<StrokeSample> Document::stabilizeStroke(const QVector<StrokeSample> &samples, int strength) {
     if (samples.size() < 3 || strength <= 0) return samples;
@@ -1426,143 +1526,158 @@ QVector<QPointF> Document::snapStroke(const QVector<QPointF> &points) const {
     }
     return result;
 }
-bool Document::strokePreset(const QString &id, const QVector<StrokeSample> &samples,
-                            const Brush &brush, int stabilization) {
-    if (!d->paintable(d->active) || !d->presets.contains(id) || samples.isEmpty()
-        || samples.size() > 8192 || !brush.color.isValid() || !qIsFinite(brush.size)
-        || brush.size < 1 || brush.size > 512 || brush.opacity < 0 || brush.opacity > 100
-        || stabilization < 0 || stabilization > 100) return false;
-    qreal previousTime = 0;
-    for (const auto &s : samples) {
-        if (!qIsFinite(s.position.x()) || !qIsFinite(s.position.y())
-            || !QRectF(d->image->bounds()).contains(s.position)
-            || !qIsFinite(s.pressure) || s.pressure < 0 || s.pressure > 1
-            || !qIsFinite(s.timeMs) || s.timeMs < previousTime) return false;
-        previousTime = s.timeMs;
+bool Document::beginStroke(const QString &id,const Brush &brush,int stabilization) {
+    if (d->pendingStroke || !d->paintable(d->active) || !validBrush(brush) ||
+        stabilization<0 || stabilization>100 || (!id.isEmpty()&&!d->presets.contains(id))) return false;
+    auto node=d->layers[d->active];
+    if (!node->visible() || !node->isEditable(true)) return false;
+    auto session=std::make_unique<PendingStroke>();
+    session->presetId=id;session->brush=brush;session->stabilization=stabilization;
+    session->noInk=brush.opacity==0 || (d->selection && selectionBounds().isEmpty());
+    if (!session->noInk) {
+        d->image->waitForDone();
+        session->image=d->image->clone();
+        session->image->refreshGraphAsync();
+        session->image->waitForDone();
+        session->node=session->image->rootLayer()->at(d->active);
+        if (!session->node || !session->node->paintDevice()) return false;
+        session->work=session->node->paintDevice();
+        if (!id.isEmpty()) {
+            auto preset=d->presets.value(id)->cloneWithResourcesSnapshot(
+                KisGlobalResourcesInterface::instance(),{},{});
+            if (!supportedPreset(preset)) return false;
+            // Preserve the native preset's sensors/spacing and keep the
+            // initialized paint op alive until the entire gesture ends.
+            preset->settings()->setProperty("PaintOpAction",1);
+            preset->settings()->setPaintOpSize(brush.size);
+            preset->settings()->setPaintOpOpacity(brush.opacity/100.0);
+            preset->settings()->setPaintOpCompositeOp(brush.eraser?COMPOSITE_ERASE:COMPOSITE_OVER);
+            session->painter=std::make_unique<KisPainter>(session->work,d->selection);
+            auto &painter=*session->painter;
+            painter.setRunnableStrokeJobsInterface(&session->runner);
+            painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
+            painter.setPaintColor(KoColor(brush.color,session->work->colorSpace()));
+            painter.setBackgroundColor(KoColor(Qt::white,session->work->colorSpace()));
+            painter.setCompositeOpId(brush.eraser?COMPOSITE_ERASE:COMPOSITE_OVER);
+            painter.setOpacityF(brush.opacity/100.0);
+            painter.setChannelFlags(node->channelLockFlags());
+            painter.setPaintOpPreset(preset,session->node,session->image);
+            if (!painter.paintOp()) return false;
+        }
     }
-    auto node = d->layers[d->active];
-    if (!node->isEditable(true)) return false;
-    if (brush.opacity == 0 || (d->selection && selectionBounds().isEmpty())) return true;
-    d->image->waitForDone();
-    auto preset = d->presets.value(id)->cloneWithResourcesSnapshot(
-        KisGlobalResourcesInterface::instance(), {}, {});
-    if (!supportedPreset(preset)) return false;
-    // Direct incremental painting in this first integration. Do not
-    // change the saved preset or its pressure curves.
-    preset->settings()->setProperty("PaintOpAction", 1);
-    preset->settings()->setPaintOpSize(brush.size);
-    preset->settings()->setPaintOpOpacity(brush.opacity / 100.0);
-    preset->settings()->setPaintOpCompositeOp(brush.eraser ? COMPOSITE_ERASE : COMPOSITE_OVER);
-
-    auto device = node->paintDevice();
-    KisPaintDeviceSP work = new KisPaintDevice(*device);
-    KisFakeRunnableStrokeJobsExecutor runner(KisFakeRunnableStrokeJobsExecutor::AllowBarrierJobs);
-    KisPainter painter(work, d->selection);
-    painter.setRunnableStrokeJobsInterface(&runner);
-    painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
-    painter.setPaintColor(KoColor(brush.color, device->colorSpace()));
-    painter.setBackgroundColor(KoColor(Qt::white, device->colorSpace()));
-    painter.setCompositeOpId(brush.eraser ? COMPOSITE_ERASE : COMPOSITE_OVER);
-    painter.setOpacityF(brush.opacity / 100.0);
-    painter.setChannelFlags(node->channelLockFlags());
-    painter.setPaintOpPreset(preset, node, d->image);
-    if (!painter.paintOp()) return false;
-
-    auto points = stabilizeStroke(samples, stabilization);
-    QVector<QPointF> positions;
-    positions.reserve(points.size());
-    for (const auto &point:points) positions.append(point.position);
-    const auto snapped=snapStroke(positions);
-    if (snapped.size()!=points.size()) return false;
-    for (int i=0;i<points.size();++i) points[i].position=snapped[i];
-    KisStrokeRandomSource random;
-    KisDistanceInformation distance;
-    const auto info = [&random](const StrokeSample &s) {
-        KisPaintInformation result(s.position, s.pressure);
-        result.setCurrentTime(s.timeMs);
-        result.setRandomSource(random.source());
-        result.setPerStrokeRandomSource(random.perStrokeSource());
-        return result;
-    };
-    auto prev = info(points.first());
-    painter.paintAt(prev, &distance);
-    for (int i = 1; i < points.size(); ++i) {
-        auto next = info(points[i]);
-        painter.paintLine(prev, next, &distance);
-        prev = next;
-    }
-    // Pixel brush dabs are rendered in jobs. Execute synchronously using
-    // Krita's own synchronous executor and drain before committing.
-    bool pending = true;
-    for (int i = 0; pending && i < 4096; ++i) {
-        QVector<KisRunnableStrokeJobData*> jobs;
-        pending = painter.paintOp()->doAsynchronousUpdate(jobs).second;
-        QVector<KisRunnableStrokeJobDataBase*> runnable;
-        for (auto *job : jobs) runnable.append(job);
-        runner.addRunnableJobs(runnable);
-    }
-    if (pending) return false;
-    QRect dirty;
-    for (const QRect &rect : painter.takeDirtyRegion()) dirty |= rect;
-    painter.end();
-    dirty = dirty.intersected(d->image->bounds());
-    if (dirty.isEmpty()) return true;
-    KisTransaction transaction(device);
-    KisPainter::copyAreaOptimized(dirty.topLeft(), work, device, dirty);
-    d->record(brush.eraser ? "Erase preset" : "Preset stroke",{},{},transaction.endAndTake());
-    node->setDirty(dirty);
-    d->image->waitForDone();
+    d->pendingStroke=std::move(session);
     return true;
 }
-bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
-    if (!d->paintable(d->active) || points.isEmpty() || !brush.color.isValid()
-        || !qIsFinite(brush.size) || brush.size < 1 || brush.size > 512
-        || brush.opacity < 0 || brush.opacity > 100) return false;
-    auto node = d->layers[d->active];
+bool Document::appendStrokeSample(const StrokeSample &sample) {
+    auto *s=d->pendingStroke.get();
+    if (!s || s->samples.size()>=8192 || !finitePoint(sample.position) ||
+        !QRectF(d->image->bounds()).contains(sample.position) ||
+        !qIsFinite(sample.pressure) || sample.pressure<0 || sample.pressure>1 ||
+        !qIsFinite(sample.timeMs) || sample.timeMs<0 ||
+        (!s->samples.isEmpty() && sample.timeMs<s->samples.last().timeMs)) return false;
+    s->samples.append(sample);
+    return true;
+}
+bool Document::renderPendingStroke(bool final) {
+    auto *s=d->pendingStroke.get();
+    if (!s || s->samples.isEmpty()) return false;
+    if (s->noInk) return true;
+    const int count=int(s->samples.size());
+    // Centered stabilization needs future points. Paint only confirmed
+    // samples with the complete lookahead; flush the tail on release.
+    const int ready=final || s->stabilization==0 || !s->painter ? count :
+        qMax(1,count-(1+s->stabilization/10));
+    if (ready<=s->processed) return true;
+    const auto smoothed=stabilizeStroke(s->samples,s->stabilization);
+    QVector<QPointF> positions;positions.reserve(ready);
+    for (int i=0;i<ready;++i) positions.append(smoothed[i].position);
+    const auto snapped=snapStroke(positions);
+    if (snapped.size()!=ready) return false;
+    QRect changed;
+    if (s->painter) {
+        for (int i=s->processed;i<ready;++i) {
+            KisPaintInformation info(snapped[i],smoothed[i].pressure);
+            info.setCurrentTime(smoothed[i].timeMs);
+            info.setRandomSource(s->random.source());
+            info.setPerStrokeRandomSource(s->random.perStrokeSource());
+            if (s->previous) s->painter->paintLine(*s->previous,info,&s->distance);
+            else s->painter->paintAt(info,&s->distance);
+            s->previous.emplace(info);
+        }
+        if (!drainPreset(*s)) return false;
+        for (const auto &rect:s->painter->takeDirtyRegion()) changed |= rect.intersected(d->image->bounds());
+    } else {
+        // The basic brush is a single filled geometric path: replay its
+        // union from the original pixels, otherwise overlapping segments
+        // would darken translucent strokes or erase multiple times.
+        if (!s->dirty.isEmpty()) KisPainter::copyAreaOptimized(s->dirty.topLeft(),
+            d->layers[d->active]->paintDevice(),s->work,s->dirty);
+        changed=paintBasicPath(s->work,d->selection,snapped,s->brush,d->symmetry,
+                               d->layers[d->active]->channelLockFlags(),d->image->bounds());
+        // A smoothed path can shrink between frames; refresh the old area too.
+        changed |= s->dirty;
+    }
+    s->processed=ready;
+    s->dirty |= changed;
+    if (!changed.isEmpty()) {
+        s->node->setDirty(changed);
+        s->image->waitForDone();
+    }
+    return true;
+}
+QImage Document::previewStroke(QRect *affected) {
+    if (affected) *affected={};
+    if (!renderPendingStroke(false)) {cancelStroke();return {};}
+    auto *s=d->pendingStroke.get();
+    if (s->noInk || s->dirty.isEmpty()) return affected?QImage{}:projection();
+    const QRect region=affected?s->dirty:d->image->bounds();
+    if (affected) *affected=region;
+    return s->image->projection()->convertToQImage(nullptr,region);
+}
+bool Document::finishStroke() {
+    if (!renderPendingStroke(true)) {cancelStroke();return false;}
+    auto s=std::move(d->pendingStroke);
+    if (!s->dirty.isEmpty()) {
+        if (s->painter) {s->painter->end();s->painter.reset();}
+        auto node=d->layers[d->active];
+        auto device=node->paintDevice();
+        KisTransaction transaction(device);
+        KisPainter::copyAreaOptimized(s->dirty.topLeft(),s->work,device,s->dirty);
+        const QString label=s->presetId.isEmpty()?(s->brush.eraser?"Erase":"Brush stroke"):
+                                                  (s->brush.eraser?"Erase preset":"Preset stroke");
+        d->record(label,{},{},transaction.endAndTake());
+        node->setDirty(s->dirty);d->image->waitForDone();
+    }
+    return true;
+}
+void Document::cancelStroke() { d->pendingStroke.reset(); }
+bool Document::strokePreset(const QString &id,const QVector<StrokeSample> &samples,
+                            const Brush &brush,int stabilization) {
+    if (id.isEmpty() || samples.isEmpty() || !beginStroke(id,brush,stabilization)) return false;
+    for (const auto &sample:samples)
+        if (!appendStrokeSample(sample)) {cancelStroke();return false;}
+    return finishStroke();
+}
+bool Document::stroke(const QVector<QPointF> &points,const Brush &brush) {
+    // Keep the batch API using the same native geometric path renderer.
+    if (!d->paintable(d->active) || points.isEmpty() || !validBrush(brush)) return false;
+    auto node=d->layers[d->active];
     if (!node->visible() || !node->isEditable(true)) return false;
-    for (const auto &p : points)
-        if (!qIsFinite(p.x()) || !qIsFinite(p.y()) || !QRectF(d->image->bounds()).contains(p)) return false;
-    // Geometry only: rasterization, antialiasing, opacity and compositing use KisPainter.
+    for (const auto &point:points)
+        if (!finitePoint(point) || !QRectF(d->image->bounds()).contains(point)) return false;
     if (brush.opacity==0 || (d->selection && selectionBounds().isEmpty())) return true;
     const auto snapped=snapStroke(points);
     if (snapped.isEmpty()) return false;
-    QPainterPath center;
-    center.moveTo(snapped.first());
-    for (const auto &p : snapped) center.lineTo(p);
-    QPainterPathStroker stroker;
-    stroker.setWidth(brush.size);
-    stroker.setCapStyle(Qt::RoundCap);
-    stroker.setJoinStyle(Qt::RoundJoin);
-    QPainterPath area = stroker.createStroke(center);
-    if (area.isEmpty()) area.addEllipse(snapped.first(), brush.size / 2, brush.size / 2);
     d->image->waitForDone();
+    const bool mirrored=d->symmetry.mirrorX||d->symmetry.mirrorY;
     auto device=node->paintDevice();
-    const bool mirrored=d->symmetry.mirrorX || d->symmetry.mirrorY;
-    // Mirrored paths may extend beyond the canvas. Keep those pixels in a
-    // temporary device and copy back only the visible dirty region.
-    KisPaintDeviceSP work=mirrored ? KisPaintDeviceSP(new KisPaintDevice(*device)) : device;
+    KisPaintDeviceSP work=mirrored?KisPaintDeviceSP(new KisPaintDevice(*device)):device;
     KisTransaction transaction(device);
-    KisPainter painter(work, d->selection);
-    painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
-    painter.setPaintColor(KoColor(brush.color, device->colorSpace()));
-    painter.setCompositeOpId(brush.eraser ? COMPOSITE_ERASE : COMPOSITE_OVER);
-    painter.setOpacityF(brush.opacity / 100.0);
-    painter.setChannelFlags(node->channelLockFlags());
-    painter.setFillStyle(KisPainter::FillStyleForegroundColor);
-    const QRect requested=area.boundingRect().toAlignedRect().adjusted(-2,-2,2,2);
-    QRect dirty=requested.intersected(d->image->bounds());
-    if (mirrored) {
-        for (const QRect &rect:painter.calculateAllMirroredRects(requested))
-            dirty |= rect.intersected(d->image->bounds());
-        // Include actual native dirty rectangles as well (rounding at axes).
-        painter.fillPainterPath(area,requested);
-        for (const QRect &rect:painter.takeDirtyRegion())
-            dirty |= rect.intersected(d->image->bounds());
-    } else if (dirty.isValid()) painter.fillPainterPath(area,dirty);
-    painter.end();
+    const auto dirty=paintBasicPath(work,d->selection,snapped,brush,d->symmetry,
+                                    node->channelLockFlags(),d->image->bounds());
     if (mirrored && dirty.isValid()) KisPainter::copyAreaOptimized(dirty.topLeft(),work,device,dirty);
     if (dirty.isValid()) {
-        d->record(brush.eraser ? "Erase" : "Brush stroke",{},{},transaction.endAndTake());
+        d->record(brush.eraser?"Erase":"Brush stroke",{},{},transaction.endAndTake());
         node->setDirty(dirty);
     } else transaction.end();
     d->image->waitForDone();
