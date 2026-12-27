@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Build using the MSYS2 packaging recipe and its existing Windows fixes.
+# Build the tracked Krita source using the MSYS2 recipe and its Windows fixes.
 # Use a disposable CLANG64 environment; this installs build dependencies.
 set -euo pipefail
 [[ "${MSYSTEM:-}" == CLANG64 ]] || { echo 'Open the MSYS2 CLANG64 shell.' >&2; exit 1; }
@@ -23,23 +23,36 @@ for patch in 001-mingw-interface-conflict.patch 002-exiv2-missing-wpath.patch \
     fetch "$patch"
 done
 
-# Keep the upstream recipe intact except for the developer package name and
-# an additional checked patch series appended to prepare().
-sed -i 's/^prepare() {/prepare_upstream() {/' PKGBUILD
-grep -qx 'prepare_upstream() {' PKGBUILD
+# Preserve MSYS2 dependencies and Windows-specific patches. For the tracked
+# source tree, replace the original release archive with a snapshot of this
+# commit (already containing Studio). Do not apply Studio a second time.
 cat >> PKGBUILD <<'RECIPE'
 
 pkgname="${MINGW_PACKAGE_PREFIX}-rebuild-studio-dev"
 pkgdesc='Experimental Studio interface on the Krita drawing engine'
 conflicts=("${MINGW_PACKAGE_PREFIX}-krita")
 RECIPE
-for patch in "$root"/patches/*.patch; do
-    name="$(basename "$patch")"
-    cp "$patch" "$name"
-    digest="$(sha256sum "$name" | cut -d' ' -f1)"
-    printf "source+=('%s')\nsha256sums+=('%s')\n" "$name" "$digest" >> PKGBUILD
-done
-cat >> PKGBUILD <<'RECIPE'
+if [[ "$(git -C "$root" ls-tree HEAD -- upstream/krita)" == 040000\ tree\ * ]]; then
+    bash "$root/scripts/prepare-source.sh"
+    version="$(sed -n 's/^qt6_version=//p' "$root/UPSTREAM.lock")"
+    [[ "$version" == 6.0.4.1 ]] || { echo 'Update and verify the MSYS2 recipe for this version' >&2; exit 1; }
+    archive="krita-${version}.tar.xz"
+    git -C "$root" archive --format=tar --prefix="krita-${version}/" HEAD:upstream/krita \
+        | xz -T2 -3 > "${archive}.tmp"
+    mv "${archive}.tmp" "$archive"
+    digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+    printf 'source[0]=%s\nsha256sums[0]=%s\n' "$archive" "$digest" >> PKGBUILD
+else
+    # Compatibility while the source import is pending.
+    sed -i 's/^prepare() {/prepare_upstream() {/' PKGBUILD
+    grep -qx 'prepare_upstream() {' PKGBUILD
+    for patch in "$root"/patches/*.patch; do
+        name="$(basename "$patch")"
+        cp "$patch" "$name"
+        digest="$(sha256sum "$name" | cut -d' ' -f1)"
+        printf "source+=('%s')\nsha256sums+=('%s')\n" "$name" "$digest" >> PKGBUILD
+    done
+    cat >> PKGBUILD <<'RECIPE'
 
 prepare() {
     prepare_upstream
@@ -48,6 +61,7 @@ prepare() {
     done
 }
 RECIPE
+fi
 export MINGW_ARCH=clang64
 export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 # --syncdeps resolves the recipe's native Qt6/KDE dependencies.

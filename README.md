@@ -7,7 +7,7 @@ outro editor nem tenta reproduzir sua aparência exata.
 
 ## Estado desta etapa
 
-- Núcleo original do Krita fixado em `upstream/krita`: commit
+- Núcleo original do Krita em `upstream/krita`, com referência de origem fixada no commit
   `bd6e8d061d2f0388c5b10278786cf0fe62e3135f`, tag `v6.0.4.1`.
   Esta fonte produz Krita 5.3.4.1 com Qt5 ou 6.0.4.1 com Qt6.
 - Primeira interface: menu **Studio** e barra **Quick drawing**, ligados
@@ -21,7 +21,7 @@ outro editor nem tenta reproduzir sua aparência exata.
   barra rápida e painel de formatação. Mantêm o objeto já selecionado ou
   oferecem uma lista quando há vários sem seleção. A transformação usa a
   ferramenta vetorial nativa para mover, girar e redimensionar.
-- CI valida o patch e compila um pacote de desenvolvimento para MSYS2 CLANG64
+- CI valida a integração nativa e compila um pacote de desenvolvimento para MSYS2 CLANG64
   (Qt6). Não é ainda um instalador portátil ou uma versão final.
 - Os fluxos completos de texto, pressão, camadas e filtros ainda precisam de
   homologação interativa no Windows.
@@ -38,19 +38,31 @@ cd Ibis-Rebuild-Windows
 bash scripts/prepare-source.sh
 ```
 
-O script verifica a revisão fixa, aplica o patch cumulativo local e não
-força o reset de mudanças. Para atualizar de uma versão com outro patch já
-aplicado, use um checkout limpo ou preserve suas alterações antes de
-reaplicar. Para desenvolver, edite a fonte em `upstream/krita`, revise o diff
-e atualize o patch cumulativo em `patches/`. A origem permanece
-independente, o que facilita atualizações controladas.
+Durante a migração única, o workflow **Import pinned Krita source** substitui
+o submódulo do Krita por uma árvore normal com a fonte completa da revisão
+fixada em `UPSTREAM.lock`, incluindo a adaptação Studio já publicada. O processo
+verifica a revisão e os testes antes de criar um commit novo na `main`, sem
+reescrever o histórico.
+
+Depois da importação, `upstream/krita/` contém arquivos C++/Qt, recursos, testes
+e licenças do próprio Krita, diretamente versionados aqui.
+`git ls-tree HEAD -- upstream/krita` deve mostrar o modo `040000 tree` (não
+`160000 commit`). O script de preparação apenas verifica a presença da fonte,
+sem buscar submódulos, reaplicar patches ou descartar mudanças.
+A pasta `patches/` é preservada como registro da adaptação até a importação;
+novas modificações podem ser feitas diretamente em `upstream/krita/`.
+
+Enquanto a importação não terminar, os scripts continuam compatíveis com o
+submódulo anterior. Para acompanhar, abra a aba Actions.
 
 ## Compilar
 
 No Windows, a CI usa a receita pública do MSYS2 fixada no commit
 `f90165f34bf6c68090d3c3e779b5d28372ae1050`, que verifica os hashes do
 tarball da mesma versão e das correções específicas para Windows. O script
-acrescenta nossos patches antes da compilação. Em uma instalação descartável
+gera um arquivo de fonte a partir da árvore versionada no commit local (já com
+Studio), preserva os patches de compatibilidade do MSYS2 e compila essa fonte.
+Faça commit das alterações locais antes de compilar. Em uma instalação descartável
 MSYS2 CLANG64 com pacote base-devel, curl, git, CMake e Ninja:
 
 ```bash
@@ -76,7 +88,7 @@ edição não destrutiva e continuidade do formato nativo .kra.
 ## Licenciamento e atribuição
 
 Krita é um projeto KDE independente, licenciado como um todo sob GPLv3.
-O submódulo conserva os avisos, autores e licenças dos arquivos originais.
+A árvore importada conserva os avisos, autores e licenças dos arquivos originais.
 Os patches e scripts acrescentados nesta etapa são oferecidos sob GPL-3.0-only;
 mudanças em arquivos originais mantêm as licenças aplicáveis. Para distribuir
 binários, inclua as licenças e disponibilize a fonte correspondente completa

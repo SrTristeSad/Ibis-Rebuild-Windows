@@ -9,7 +9,11 @@ from xml.etree import ElementTree as ET
 
 root = Path(sys.argv[1]).resolve()
 path = "krita/krita5.xmlgui"
-original = subprocess.check_output(["git", "-C", str(root), "show", f"HEAD:{path}"])
+reference = Path(__file__).resolve().parent / "reference" / "krita5-upstream.xmlgui"
+# The vendored tree keeps its already-applied adaptation in Git. Preserve
+# a byte-exact original XMLGUI reference instead of requiring another repo.
+original = reference.read_bytes() if reference.is_file() else subprocess.check_output(
+    ["git", "-C", str(root), "show", f"HEAD:{path}"])
 patched = (root / path).read_bytes()
 namespace = {"k": "http://www.kde.org/standards/kxmlgui/1.0"}
 old = ET.fromstring(original)

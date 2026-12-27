@@ -1,0 +1,40 @@
+name: Import pinned Krita source
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vendor-krita.yml'
+      - 'scripts/vendor-krita.sh'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vendor-krita-main
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          submodules: false
+      - name: Verify and stage the complete native source
+        run: bash scripts/vendor-krita.sh
+      - name: Commit the verified source tree to main
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --cached --quiet; then
+            echo 'Source already present; do not duplicate the import.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Vendor pinned Krita source and existing Studio adaptation"
+          git push origin HEAD:main
+          git ls-tree HEAD -- upstream/krita
+          git ls-files upstream/krita | wc -l
