@@ -62,7 +62,7 @@ QPointF CanvasView::bounded(QPointF pos) const {
     return {qBound(0.0,p.x(),doc->size().width()-1.0),qBound(0.0,p.y(),doc->size().height()-1.0)};
 }
 void CanvasView::reload(const QImage &preview) {
-    if(dragging || panning || !polygonPoints.isEmpty() || !deformationTargets.isEmpty()) cancelGesture();
+    if(dragging || panning || !polygonPoints.isEmpty() || !deformationTargets.isEmpty() || !curveDraft.isEmpty()) cancelGesture();
     rendered=doc?(preview.isNull()?doc->projection():preview):QImage{};
     selectionOutline=doc?doc->selectionOutline():QPainterPath{};
     update();
@@ -165,14 +165,37 @@ void CanvasView::paintEvent(QPaintEvent *) {
             p.drawLine(start,last);
         }
     }
+    const auto drawNodes=[&](const rebuild::GeometrySettings &geometry,bool tangents){
+        QPen nodes(QColor("#00a8df"),1);nodes.setCosmetic(true);p.setPen(nodes);p.setBrush(Qt::NoBrush);
+        p.drawPath(geometry.transform.map(rebuild::Document::geometryPath(geometry)));
+        if(tangents&&geometry.shape==rebuild::DrawingShape::Bezier) {
+            for(const auto &node:geometry.curveNodes) {
+                const auto anchor=geometry.transform.map(node.anchor);
+                for(const auto &local:{node.incoming,node.outgoing}) {
+                    const auto handle=geometry.transform.map(local);
+                    if(QLineF(anchor,handle).length()*scale<3)continue;
+                    p.setBrush(Qt::NoBrush);p.drawLine(anchor,handle);p.setBrush(QColor("#00a8df"));
+                    p.drawEllipse(handle,3.5/scale,3.5/scale);
+                }
+            }
+        }
+        p.setBrush(Qt::white);
+        for(const auto &vertex:rebuild::Document::geometryVertices(geometry))
+            p.drawRect(QRectF(vertex-QPointF(4/scale,4/scale),QSizeF(8/scale,8/scale)));
+    };
     if(tool==Tool::VectorNodes) {
         const auto geometry=dragging?pendingGeometry():doc->geometryObject(doc->activeLayer(),doc->selectedTextObject(doc->activeLayer()));
-        if(geometry) {
-            QPen nodes(QColor("#00a8df"),1);nodes.setCosmetic(true);p.setPen(nodes);p.setBrush(Qt::NoBrush);
-            p.drawPath(geometry->transform.map(rebuild::Document::geometryPath(*geometry)));
-            p.setBrush(Qt::white);
-            for(const auto &vertex:rebuild::Document::geometryVertices(*geometry))
-                p.drawRect(QRectF(vertex-QPointF(4/scale,4/scale),QSizeF(8/scale,8/scale)));
+        if(geometry)drawNodes(*geometry,nodeTangents);
+    }
+    if(tool==Tool::Bezier&&!curveDraft.isEmpty()) {
+        const auto geometry=draftCurve();
+        const auto path=rebuild::Document::geometryPath(geometry);
+        p.setPen(QPen(geometry.stroke,geometry.strokeWidth,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.setBrush(geometry.curveClosed&&geometry.fill.alpha()?QBrush(geometry.fill):QBrush(Qt::NoBrush));
+        p.drawPath(path);drawNodes(geometry,true);
+        if(!dragging&&hoverValid&&area.contains(hover)) {
+            QPen hint(QColor("#00a8df"),1,Qt::DashLine);hint.setCosmetic(true);p.setPen(hint);p.setBrush(Qt::NoBrush);
+            p.drawLine(curveDraft.last().anchor,toDocument(hover));
         }
     }
     if(dragging && gestureTool==Tool::Select) {
@@ -355,7 +378,7 @@ void CanvasView::cancelGesture() {
     dragging=panning=spacePan=false;lasso.clear();polygonPoints.clear();polygonLayer=-1;transform=Transform::None;
     previewTimer.stop();transformPreview={};
     deformationTargets.clear();deformationLayer=deformationHandle=-1;deformationSource={};
-    geometryVertex=gestureObject=-1;
+    geometryVertex=gestureObject=geometryHandle=-1;curveDraft.clear();curveLayer=-1;
     delta={};factorX=factorY=1;angle=0;updateCursor(QPointF(-100,-100));update();
 }
 void CanvasView::addPolygonPoint(QPointF screen) {
@@ -396,24 +419,76 @@ QVector<rebuild::GeometrySettings> CanvasView::gestureGeometry() const {
     if(filledShape&&drawingShape!=rebuild::DrawingShape::Line)g.stroke=Qt::transparent;
     return {g};
 }
+rebuild::GeometrySettings CanvasView::draftCurve() const {
+    rebuild::GeometrySettings geometry;geometry.shape=rebuild::DrawingShape::Bezier;
+    geometry.curveNodes=curveDraft;geometry.curveClosed=curveClosed&&curveDraft.size()>=3;
+    geometry.stroke=brush.color;geometry.strokeWidth=curveWidth;
+    if(geometry.curveClosed&&curveFilled)geometry.fill=brush.color;
+    return geometry;
+}
+void CanvasView::applyBezier() {
+    if(!doc||tool!=Tool::Bezier||curveLayer!=doc->activeLayer()||dragging)return;
+    if(curveDraft.size()<(curveClosed?3:2)) {
+        if(rejected)rejected(tr("Insira pelo menos dois pontos (três para uma curva fechada)."));return;
+    }
+    if(!doc->addGeometryObjects(curveLayer,{draftCurve()},"Curvas vetoriais")) {
+        if(rejected)rejected(tr("Não foi possível criar a curva."));return;
+    }
+    cancelGesture();reload();if(changed)changed();
+}
+void CanvasView::removeBezierNode() {
+    if(dragging||curveDraft.isEmpty())return;
+    curveDraft.removeLast();if(curveDraft.isEmpty())curveLayer=-1;update();
+}
 std::optional<rebuild::GeometrySettings> CanvasView::pendingGeometry() const {
     if(!doc||geometryVertex<0)return std::nullopt;
     const auto original=doc->geometryObject(layer,gestureObject);
     if(!original)return std::nullopt;
+    if(geometryHandle>=0)return rebuild::Document::moveGeometryTangent(*original,geometryVertex,geometryHandle==1,
+        geometryVertexOrigin+last-start,nodeSymmetric);
     return rebuild::Document::moveGeometryVertex(*original,geometryVertex,geometryVertexOrigin+last-start);
 }
 void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     if(!doc || dragging || panning) return;
     if(pan || spacePan || tool==Tool::Pan) {setFocus(); panning=true; lastScreen=pos; setCursor(Qt::ClosedHandCursor); return;}
     if(tool==Tool::Select && selectionShape==SelectionShape::Polygon) {addPolygonPoint(pos);return;}
+    if(tool==Tool::Bezier) {
+        if(!canvasRect().contains(pos)||curveDraft.size()>=128)return;
+        if(!curveDraft.isEmpty()&&curveLayer!=doc->activeLayer())cancelGesture();
+        const auto point=bounded(pos);
+        if(!curveDraft.isEmpty()&&QLineF(curveDraft.last().anchor,point).length()*scale<3)return;
+        setFocus();curveLayer=doc->activeLayer();layer=curveLayer;
+        curveDraft.append(rebuild::CurveNode{point,point,point});
+        start=last=point;gestureTool=tool;dragging=true;update();return;
+    }
     if(tool==Tool::VectorNodes) {
         const int current=doc->activeLayer(),object=doc->selectedTextObject(current);
         const auto geometry=doc->geometryObject(current,object);
         if(geometry) {
             const auto points=rebuild::Document::geometryVertices(*geometry);
-            for(int i=0;i<points.size();++i) {
-                if(QLineF(pos,canvasRect().topLeft()+points[i]*scale).length()>10)continue;
-                setFocus();layer=current;gestureObject=object;geometryVertex=i;geometryVertexOrigin=points[i];
+            const auto hit=[&](QPointF point){return QLineF(pos,canvasRect().topLeft()+point*scale).length();};
+            int vertex=-1,handle=-1;qreal closest=10;QPointF origin;
+            if(nodeTangents&&geometry->shape==rebuild::DrawingShape::Bezier) {
+                for(int i=0;i<geometry->curveNodes.size();++i) {
+                    const auto &node=geometry->curveNodes[i];
+                    for(int h=0;h<2;++h) {
+                        const auto point=geometry->transform.map(h?node.outgoing:node.incoming);
+                        if(QLineF(points[i],point).length()*scale<3)continue;
+                        const qreal distance=hit(point);
+                        if(distance<closest){vertex=i;handle=h;closest=distance;origin=point;}
+                    }
+                }
+            }
+            if(vertex<0)for(int i=0;i<points.size();++i) {
+                const qreal distance=hit(points[i]);
+                if(distance>=closest)continue;
+                vertex=i;closest=distance;origin=points[i];handle=-1;
+                if(nodeTangents&&geometry->shape==rebuild::DrawingShape::Bezier) {
+                    handle=1;origin=geometry->transform.map(geometry->curveNodes[i].outgoing);
+                }
+            }
+            if(vertex>=0) {
+                setFocus();layer=current;gestureObject=object;geometryVertex=vertex;geometryHandle=handle;geometryVertexOrigin=origin;
                 start=last=toDocument(pos);gestureTool=tool;dragging=true;update();return;
             }
         }
@@ -516,7 +591,11 @@ void CanvasView::move(QPointF pos,qreal pressure) {
         }
         update();return;
     }
-    last=(gestureTool==Tool::Move||gestureTool==Tool::VectorNodes)?toDocument(pos):bounded(pos);
+    last=(gestureTool==Tool::Move||gestureTool==Tool::VectorNodes||gestureTool==Tool::Bezier)?toDocument(pos):bounded(pos);
+    if(gestureTool==Tool::Bezier&&!curveDraft.isEmpty()) {
+        auto &node=curveDraft.last();
+        node.outgoing=last;node.incoming=2*node.anchor-last;update();return;
+    }
     if(gestureTool==Tool::Move) {
         const QPointF initial=start-frame.center(),current=last-frame.center();
         if(transform==Transform::Translate) delta=last-start;
@@ -542,6 +621,7 @@ void CanvasView::move(QPointF pos,qreal pressure) {
 void CanvasView::end(QPointF pos,qreal pressure) {
     if(panning) {move(pos,pressure); panning=false; updateCursor(pos);return;}
     if(!dragging) return;
+    if(gestureTool==Tool::Bezier){move(pos,pressure);dragging=false;update();return;}
     if(deformationHandle>=0) {
         move(pos,pressure);dragging=false;deformationHandle=-1;
         previewTimer.stop();updateDeformationPreview();updateCursor(pos);return;
@@ -645,6 +725,10 @@ void CanvasView::wheelEvent(QWheelEvent *e) {
 
 void CanvasView::keyPressEvent(QKeyEvent *e) {
     if(e->key()==Qt::Key_Escape) {cloneSourceArmed=false;cancelGesture();e->accept();return;}
+    if(tool==Tool::Bezier) {
+        if(e->key()==Qt::Key_Return||e->key()==Qt::Key_Enter){applyBezier();e->accept();return;}
+        if(e->key()==Qt::Key_Backspace){removeBezierNode();e->accept();return;}
+    }
     if((e->key()==Qt::Key_Return||e->key()==Qt::Key_Enter) && !deformationTargets.isEmpty()) {
         applyDeformation();e->accept();return;
     }
@@ -669,6 +753,8 @@ void CanvasView::focusOutEvent(QFocusEvent *e) {
         // pending control points. Other document changes call reload().
         dragging=panning=spacePan=false;deformationHandle=-1;
         previewTimer.stop();updateDeformationPreview();
+    } else if(tool==Tool::Bezier&&!curveDraft.isEmpty()){
+        dragging=panning=spacePan=false;update();
     } else cancelGesture();
     QWidget::focusOutEvent(e);
 }

@@ -65,9 +65,12 @@ struct Brush {
     bool eraser = false;
 };
 
-enum class DrawingShape { Line, Rectangle, Ellipse, Triangle, Diamond, Star, RoundedRectangle, Polygon };
+enum class DrawingShape { Line, Rectangle, Ellipse, Triangle, Diamond, Star, RoundedRectangle, Polygon, Bezier };
 // Vector paths share a native layer with editable text. Original endpoints and
 // an affine matrix are retained; the pixel projection is only a cache.
+struct CurveNode {
+    QPointF anchor, incoming, outgoing; // Absolute local coordinates.
+};
 struct GeometrySettings {
     DrawingShape shape=DrawingShape::Rectangle;
     QPointF start,end;
@@ -75,6 +78,8 @@ struct GeometrySettings {
     qreal strokeWidth=2;
     QTransform transform;
     QVector<QPointF> vertices; // Local vertices for custom polygons.
+    QVector<CurveNode> curveNodes;
+    bool curveClosed=false;
 };
 using VectorObjectSettings=std::variant<TextSettings,GeometrySettings>;
 enum class GradientShape { Linear, Radial, Square, Conical, Bilinear };
@@ -222,6 +227,9 @@ public:
     static QPainterPath geometryPath(const GeometrySettings &geometry);
     static QVector<QPointF> geometryVertices(const GeometrySettings &geometry);
     static std::optional<GeometrySettings> moveGeometryVertex(const GeometrySettings &geometry,int vertex,QPointF documentPosition);
+    static std::optional<GeometrySettings> moveGeometryTangent(const GeometrySettings &geometry,int node,
+        bool outgoing,QPointF documentPosition,bool symmetric);
+    static bool geometryClosed(const GeometrySettings &geometry);
     static QVector<GeometrySettings> splitGeometry(const GeometrySettings &geometry,QPointF start,QPointF end,qreal gap);
     bool splitGeometryObject(int layer,int object,QPointF start,QPointF end,qreal gap);
     QImage previewGeometryObject(int layer,int object,const GeometrySettings &geometry) const;

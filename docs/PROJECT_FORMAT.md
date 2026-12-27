@@ -59,3 +59,12 @@ The existing affine transformation maps them into document coordinates.
 The saved geometry and projection cache preserve split comic panels and
 vertex edits. Version 5 is only required when a custom polygon exists;
 versions 1–4 remain readable.
+
+## Version 6: editable cubic paths
+
+Geometry enum 8 stores `curveNodes`: each node is an ordered triple of
+local positions (anchor, incoming control point, outgoing control point),
+and `curveClosed` is a boolean. Open curves require 2–128 anchors; closed
+curves require 3–128. The affine transform retains all anchors and
+tangents through moves, rotations and scaling. Older versions remain
+readable; files containing curves require version 6.

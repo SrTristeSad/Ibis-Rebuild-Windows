@@ -896,6 +896,42 @@ static int test_vector_panels() {
     return EXIT_SUCCESS;
 }
 
+static int test_vector_bezier() {
+    rebuild::Document doc(200,160);
+    rebuild::GeometrySettings curve;curve.shape=rebuild::DrawingShape::Bezier;
+    curve.stroke=Qt::red;curve.strokeWidth=4;
+    curve.curveNodes={{{20,80},{20,80},{55,20}},{{100,80},{70,20},{130,140}},{{180,80},{145,140},{180,80}}};
+    CHECK(!rebuild::Document::geometryPath(curve).isEmpty()&&!rebuild::Document::geometryClosed(curve));
+    CHECK(doc.addGeometryObjects(0,{curve},"Curvas"));
+    CHECK(doc.textObjectCount(1)==1&&doc.sampleColor({100,80},false).red()>200);
+    CHECK(!doc.selectGeometryInterior(1,0));
+    const auto initial=doc.projection();
+    const auto edit=rebuild::Document::moveGeometryTangent(curve,1,true,{140,100},true);
+    CHECK(edit&&edit->curveNodes[1].outgoing==QPointF(140,100)&&edit->curveNodes[1].incoming==QPointF(60,60));
+    const auto preview=doc.previewGeometryObject(1,0,*edit);
+    CHECK(!preview.isNull()&&preview!=initial&&doc.projection()==initial);
+    CHECK(doc.setGeometryObject(1,0,*edit)&&doc.projection()==preview);
+    CHECK(doc.undo()&&doc.projection()==initial);
+    const auto moved=rebuild::Document::moveGeometryVertex(curve,1,{105,85});
+    CHECK(moved&&moved->curveNodes[1].anchor==QPointF(105,85)&&moved->curveNodes[1].outgoing==QPointF(135,145));
+    CHECK(doc.setGeometryObject(1,0,*moved));
+    rebuild::GeometrySettings closed;closed.shape=rebuild::DrawingShape::Bezier;closed.curveClosed=true;
+    closed.fill=Qt::blue;closed.stroke=Qt::transparent;
+    closed.curveNodes={{{25,20},{25,20},{25,20}},{{75,20},{75,20},{75,20}},{{75,60},{75,60},{75,60}},{{25,60},{25,60},{25,60}}};
+    CHECK(doc.addGeometryObjects(1,{closed},"Curvas")&&doc.sampleColor({50,40},false).blue()>200);
+    CHECK(doc.selectGeometryInterior(1,1)&&doc.hasSelection());doc.clearSelection();
+    CHECK(doc.transformTextLayer(1,{25,0}));
+    CHECK(doc.geometryObject(1,1)->curveNodes[0].anchor==QPointF(25,20));
+    const auto pixels=doc.projection();
+    QTemporaryDir dir;CHECK(dir.isValid());QString error;
+    const auto file=dir.filePath("bezier.rebuild");CHECK(doc.saveProject(file,&error));
+    auto loaded=rebuild::Document::openProject(file,&error);
+    CHECK(loaded&&loaded->projection()==pixels&&loaded->textObjectCount(1)==2);
+    CHECK(loaded->geometryObject(1,0)->curveNodes[1].outgoing==QPointF(135,145));
+    CHECK(loaded->geometryObject(1,1)->curveClosed&&loaded->geometryObject(1,1)->transform.dx()==25);
+    return EXIT_SUCCESS;
+}
+
 static int test_guides() {
     // Rulers, perspective and native symmetry are document-local.
     rebuild::Document guides(64,64);
@@ -1058,7 +1094,7 @@ static int test_project() {
     corrupted[corrupted.size()-1]=char(corrupted.at(corrupted.size()-1)^1);
     CHECK(rejectFile(corrupted));
     QByteArray unknownVersion=savedBytes;
-    unknownVersion[11]=6; // 5 supports editable custom polygons.
+    unknownVersion[11]=7; // 6 supports editable Bezier curves.
     CHECK(rejectFile(unknownVersion));
     CHECK(rejectFile(savedBytes+QByteArray("extra")));
     CHECK(rebuild::Document::discardRecovery(projectPath,&projectError));
@@ -1545,6 +1581,7 @@ static const TestCase cases[] = {
     {"vector_objects",test_vector_objects},
     {"vector_geometry",test_vector_geometry},
     {"vector_panels",test_vector_panels},
+    {"vector_bezier",test_vector_bezier},
     {"guides",test_guides},
     {"project",test_project},
     {"formats",test_formats},

@@ -236,7 +236,7 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
 bool validGeometry(const GeometrySettings &g) {
     const auto &t=g.transform;
     const auto bounded=[](qreal value){return qIsFinite(value)&&qAbs(value)<=65536;};
-    return int(g.shape)>=0&&int(g.shape)<=int(DrawingShape::Polygon)
+    return int(g.shape)>=0&&int(g.shape)<=int(DrawingShape::Bezier)
         && bounded(g.start.x())&&bounded(g.start.y())&&bounded(g.end.x())&&bounded(g.end.y())
         && g.fill.isValid()&&g.stroke.isValid()&&qIsFinite(g.strokeWidth)&&g.strokeWidth>=0&&g.strokeWidth<=512
         && t.isAffine()&&t.isInvertible()&&bounded(t.m11())&&bounded(t.m12())&&bounded(t.m21())
@@ -245,11 +245,12 @@ bool validGeometry(const GeometrySettings &g) {
 std::optional<PreparedText> prepareGeometry(const GeometrySettings &g) {
     if (!validGeometry(g)) return std::nullopt;
     const auto path=Document::geometryPath(g);
-    if(path.isEmpty() || ((g.shape==DrawingShape::Line||!g.fill.alpha())&&(!g.stroke.alpha()||g.strokeWidth<=0)))return std::nullopt;
+    if(path.isEmpty() || ((!Document::geometryClosed(g)||!g.fill.alpha())&&(!g.stroke.alpha()||g.strokeWidth<=0)))return std::nullopt;
     PreparedText result;
     result.entry.settings=g;
     QSharedPointer<KoPathShape> shape(KoPathShape::createShapeFromPainterPath(path));
-    if(g.fill.alpha()&&g.shape!=DrawingShape::Line)
+    if(g.shape==DrawingShape::Bezier&&g.curveClosed)shape->closeMerge();
+    if(g.fill.alpha()&&Document::geometryClosed(g))
         shape->setBackground(QSharedPointer<KoColorBackground>::create(g.fill));
     if(g.stroke.alpha()&&g.strokeWidth>0) {
         auto stroke=QSharedPointer<KoShapeStroke>::create(g.strokeWidth,g.stroke);
@@ -1068,7 +1069,7 @@ bool Document::splitGeometryObject(int index,int object,QPointF start,QPointF en
 }
 bool Document::selectGeometryInterior(int index,int object,const SelectionOptions &options) {
     const auto geometry=geometryObject(index,object);
-    if(!geometry||geometry->shape==DrawingShape::Line)return false;
+    if(!geometry||!geometryClosed(*geometry))return false;
     return selectPath(geometry->transform.map(geometryPath(*geometry)),"Select shape interior",options);
 }
 bool Document::addGeometryObjects(int index,const QVector<GeometrySettings> &objects,const QString &name) {
@@ -2484,7 +2485,7 @@ bool validPolygon(const QVector<QPointF> &points) {
 }
 QVector<QPointF> localVertices(const GeometrySettings &g) {
     if(g.shape==DrawingShape::Polygon)return g.vertices;
-    if(g.shape==DrawingShape::Ellipse||g.shape==DrawingShape::RoundedRectangle)return {};
+    if(g.shape==DrawingShape::Ellipse||g.shape==DrawingShape::RoundedRectangle||g.shape==DrawingShape::Bezier)return {};
     const auto path=Document::geometryPath(g.shape,g.start,g.end);
     QVector<QPointF> result;
     for(int i=0;i<path.elementCount();++i) {
@@ -2509,7 +2510,29 @@ bool convexPolygon(const QVector<QPointF> &p) {
     return sign!=0;
 }
 }
+bool Document::geometryClosed(const GeometrySettings &g) {
+    return g.shape!=DrawingShape::Line&&(g.shape!=DrawingShape::Bezier||g.curveClosed);
+}
 QPainterPath Document::geometryPath(const GeometrySettings &g) {
+    if(g.shape==DrawingShape::Bezier) {
+        QPainterPath path;
+        const auto &nodes=g.curveNodes;
+        if(nodes.size()<(g.curveClosed?3:2)||nodes.size()>128)return path;
+        for(int i=0;i<nodes.size();++i) {
+            for(const auto &p:{nodes[i].anchor,nodes[i].incoming,nodes[i].outgoing})
+                if(!finitePoint(p)||qAbs(p.x())>65536||qAbs(p.y())>65536)return {};
+            if(i>0&&QLineF(nodes[i-1].anchor,nodes[i].anchor).length()<0.01)return {};
+        }
+        if(g.curveClosed&&QLineF(nodes.first().anchor,nodes.last().anchor).length()<0.01)return {};
+        path.moveTo(nodes.first().anchor);
+        for(int i=1;i<nodes.size();++i)
+            path.cubicTo(nodes[i-1].outgoing,nodes[i].incoming,nodes[i].anchor);
+        if(g.curveClosed) {
+            path.cubicTo(nodes.last().outgoing,nodes.first().incoming,nodes.first().anchor);
+            path.closeSubpath();
+        }
+        return path;
+    }
     if(g.shape!=DrawingShape::Polygon)return geometryPath(g.shape,g.start,g.end);
     QPainterPath path;
     if(validPolygon(g.vertices)){path.addPolygon(QPolygonF(g.vertices));path.closeSubpath();}
@@ -2517,11 +2540,21 @@ QPainterPath Document::geometryPath(const GeometrySettings &g) {
 }
 QVector<QPointF> Document::geometryVertices(const GeometrySettings &g) {
     auto points=localVertices(g);
+    if(g.shape==DrawingShape::Bezier)for(const auto &node:g.curveNodes)points.append(node.anchor);
     for(auto &p:points)p=g.transform.map(p);
     return points;
 }
 std::optional<GeometrySettings> Document::moveGeometryVertex(const GeometrySettings &g,int vertex,QPointF position) {
     if(!validGeometry(g)||!finitePoint(position))return std::nullopt;
+    if(g.shape==DrawingShape::Bezier) {
+        if(vertex<0||vertex>=g.curveNodes.size())return std::nullopt;
+        GeometrySettings result=g;
+        auto &node=result.curveNodes[vertex];
+        const auto delta=g.transform.inverted().map(position)-node.anchor;
+        node.anchor+=delta;node.incoming+=delta;node.outgoing+=delta;
+        if(geometryPath(result).isEmpty())return std::nullopt;
+        return result;
+    }
     auto points=localVertices(g);
     if(vertex<0||vertex>=points.size())return std::nullopt;
     bool invertible=false;const auto inverse=g.transform.inverted(&invertible);
@@ -2534,6 +2567,22 @@ std::optional<GeometrySettings> Document::moveGeometryVertex(const GeometrySetti
         result.shape=DrawingShape::Polygon;result.vertices=points;
     }
     if(!validGeometry(result)||geometryPath(result).isEmpty())return std::nullopt;
+    return result;
+}
+std::optional<GeometrySettings> Document::moveGeometryTangent(const GeometrySettings &g,int index,
+        bool outgoing,QPointF position,bool symmetric) {
+    if(g.shape!=DrawingShape::Bezier||!validGeometry(g)||index<0||index>=g.curveNodes.size()||!finitePoint(position))return std::nullopt;
+    GeometrySettings result=g;
+    auto &node=result.curveNodes[index];
+    const auto local=g.transform.inverted().map(position);
+    if(outgoing) {
+        node.outgoing=local;
+        if(symmetric)node.incoming=2*node.anchor-local;
+    } else {
+        node.incoming=local;
+        if(symmetric)node.outgoing=2*node.anchor-local;
+    }
+    if(geometryPath(result).isEmpty())return std::nullopt;
     return result;
 }
 QVector<GeometrySettings> Document::splitGeometry(const GeometrySettings &g,QPointF start,QPointF end,qreal gap) {

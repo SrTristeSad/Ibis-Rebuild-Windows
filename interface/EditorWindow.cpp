@@ -184,6 +184,10 @@ QIcon toolIcon(Tool tool) {
         p.drawRoundedRect(QRectF(3,3,13,13),2,2);p.drawRoundedRect(QRectF(9,9,12,12),2,2);break;
     case Tool::Special:
         p.drawEllipse(QRectF(4,4,16,16));p.drawLine(3,13,21,11);p.drawLine(13,3,11,21);break;
+    case Tool::Bezier: {
+        QPainterPath path;path.moveTo(3,18);path.cubicTo(6,1,17,23,21,5);p.drawPath(path);
+        p.drawRect(QRectF(1.5,16.5,3,3));p.drawRect(QRectF(19.5,3.5,3,3));break;
+    }
     case Tool::VectorNodes:
         p.drawLine(4,18,12,4);p.drawLine(12,4,21,18);p.drawLine(4,18,21,18);
         p.drawRect(QRectF(2,16,4,4));p.drawRect(QRectF(10,2,4,4));p.drawRect(QRectF(19,16,4,4));break;
@@ -211,7 +215,7 @@ struct EditorWindow::Ui {
     QSpinBox *layerOpacity=nullptr;
     QComboBox *blend=nullptr,*colors=nullptr;
     QPushButton *color=nullptr,*preset=nullptr,*cloneOrigin=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr;
-    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr,*gradientOptions=nullptr,*panelOptions=nullptr,*nodeOptions=nullptr;
+    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr,*gradientOptions=nullptr,*panelOptions=nullptr,*nodeOptions=nullptr,*curveOptions=nullptr;
     QLabel *zoomLabel=nullptr,*info=nullptr;
     QWidget *textEditor=nullptr;
     QComboBox *textObjects=nullptr;
@@ -471,8 +475,29 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         if(index==1)statusBar()->showMessage("Selecione um quadro e arraste a linha de corte. Esc cancela.",5000);
     });
     ui->nodeOptions=new QWidget;auto *nodeLayout=new QHBoxLayout(ui->nodeOptions);nodeLayout->setContentsMargins(0,0,0,0);
-    nodeLayout->addWidget(new QLabel("Selecione uma forma e arraste os vértices."));nodeLayout->addStretch();
+    auto *tangents=new QCheckBox("Tangentes");tangents->setObjectName("nodeTangents");
+    auto *symmetricTangents=new QCheckBox("Vincular alças");symmetricTangents->setObjectName("nodeSymmetric");symmetricTangents->setChecked(true);symmetricTangents->setEnabled(false);
+    nodeLayout->addWidget(tangents);nodeLayout->addWidget(symmetricTangents);
+    nodeLayout->addWidget(new QLabel("Arraste uma alça da forma."));nodeLayout->addStretch();
     optionsLayout->addWidget(ui->nodeOptions);
+    connect(tangents,&QCheckBox::toggled,this,[this,symmetricTangents](bool enabled){
+        ui->canvas->cancelGesture();ui->canvas->nodeTangents=enabled;symmetricTangents->setEnabled(enabled);ui->canvas->update();
+    });
+    connect(symmetricTangents,&QCheckBox::toggled,this,[this](bool enabled){ui->canvas->nodeSymmetric=enabled;});
+    ui->curveOptions=new QWidget;auto *curveLayout=new QHBoxLayout(ui->curveOptions);curveLayout->setContentsMargins(0,0,0,0);
+    auto *curveClosed=new QCheckBox("Fechada"),*curveFilled=new QCheckBox("Preenchida");
+    curveClosed->setObjectName("curveClosed");curveFilled->setObjectName("curveFilled");curveFilled->setEnabled(false);
+    auto *curveWidth=spin(1,512,3," px");curveWidth->setObjectName("curveWidth");
+    auto *curveApply=button("Aplicar","applyBezier"),*curveRemove=button("Remover ponto","removeBezierNode"),*curveCancel=button("Cancelar","cancelBezier");
+    curveLayout->addWidget(curveClosed);curveLayout->addWidget(curveFilled);curveLayout->addWidget(new QLabel("Espessura"));
+    curveLayout->addWidget(curveWidth);curveLayout->addWidget(curveRemove);curveLayout->addWidget(curveApply);curveLayout->addWidget(curveCancel);
+    curveLayout->addStretch();optionsLayout->addWidget(ui->curveOptions);
+    connect(curveClosed,&QCheckBox::toggled,this,[this,curveFilled](bool enabled){ui->canvas->curveClosed=enabled;curveFilled->setEnabled(enabled);ui->canvas->update();});
+    connect(curveFilled,&QCheckBox::toggled,this,[this](bool enabled){ui->canvas->curveFilled=enabled;ui->canvas->update();});
+    connect(curveWidth,qOverload<int>(&QSpinBox::valueChanged),this,[this](int width){ui->canvas->curveWidth=width;ui->canvas->update();});
+    connect(curveApply,&QPushButton::clicked,this,[this]{ui->canvas->applyBezier();});
+    connect(curveRemove,&QPushButton::clicked,this,[this]{ui->canvas->removeBezierNode();});
+    connect(curveCancel,&QPushButton::clicked,this,[this]{ui->canvas->cancelGesture();});
     ui->gradientOptions=new QWidget;
     auto *gradientLayout=new QHBoxLayout(ui->gradientOptions);gradientLayout->setContentsMargins(0,0,0,0);
     auto *gradientType=new QComboBox;gradientType->setObjectName("gradientShape");
@@ -514,7 +539,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         {Tool::Smudge,"Misturar","J","toolSmudge"},{Tool::Blur,"Desfocar","K","toolBlur"},
         {Tool::Bucket,"Preencher","G","toolBucket"},{Tool::Picker,"Pipeta","I","toolPicker"},
         {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
-        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Gradient,"Degradê","L","toolGradient"},{Tool::Clone,"Clonar","C","toolClone"},{Tool::ComicPanel,"Quadros","Q","toolComicPanel"},{Tool::VectorNodes,"Vértices","N","toolVectorNodes"},{Tool::Pan,"Navegar","H","toolPan"}};
+        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Gradient,"Degradê","L","toolGradient"},{Tool::Clone,"Clonar","C","toolClone"},{Tool::ComicPanel,"Quadros","Q","toolComicPanel"},{Tool::VectorNodes,"Vértices","N","toolVectorNodes"},{Tool::Bezier,"Curvas","Y","toolBezier"},{Tool::Pan,"Navegar","H","toolPan"}};
     int tile=0;
     for(const auto &item:items){
         auto *b=new QToolButton;b->setObjectName(item.name);b->setText(QString::fromUtf8(item.label));b->setCheckable(true);
@@ -577,6 +602,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         ui->gradientOptions->setVisible(ui->tool==Tool::Gradient);
         ui->panelOptions->setVisible(ui->tool==Tool::ComicPanel);
         ui->nodeOptions->setVisible(ui->tool==Tool::VectorNodes);
+        ui->curveOptions->setVisible(ui->tool==Tool::Bezier);
         if(ui->tool==Tool::Shape){ui->canvas->brush.size=shapeSize->value();ui->canvas->brush.opacity=shapeOpacity->value();}
         if(ui->tool==Tool::Move) statusBar()->showMessage(mode->currentIndex()==0?
             "Centro move; lados esticam um eixo; cantos escalam; círculo gira.":
@@ -725,7 +751,7 @@ void EditorWindow::refresh(){
             QString label;
             if(text)label=text->content.simplified().left(30);
             else if(const auto geometry=ui->document->geometryObject(index,j)) {
-                const QStringList names={"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado","Polígono"};
+                const QStringList names={"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado","Polígono","Bézier"};
                 label=names.value(int(geometry->shape),"Forma");
             }
             ui->textObjects->addItem(QString("%1. %2").arg(j+1).arg(label.isEmpty()?"Texto vazio":label));
@@ -735,7 +761,7 @@ void EditorWindow::refresh(){
         ui->textEdit->setText(ui->document->geometryObject(index,selected)?"Editar forma":selected>=0?"Editar texto":"+ Texto");
         ui->deleteText->setEnabled(ui->textObjects->currentIndex()>=0);
         const auto geometry=ui->document->geometryObject(index,selected);
-        ui->selectInterior->setVisible(geometry&&geometry->shape!=rebuild::DrawingShape::Line);
+        ui->selectInterior->setVisible(geometry&&rebuild::Document::geometryClosed(*geometry));
     }ui->raise->setEnabled(index<layers.size()-1);ui->lower->setEnabled(index>0);
     ui->remove->setEnabled(layers.size()>1);
     ui->history->clear();ui->history->addItem("Estado inicial");
@@ -751,7 +777,7 @@ void EditorWindow::refresh(){
     ui->canvas->reload();
 }
 void EditorWindow::setColor(QColor color){
-    if(!color.isValid())return;ui->canvas->brush.color=color;
+    if(!color.isValid())return;ui->canvas->brush.color=color;ui->canvas->update();
     ui->color->setIcon(swatch(color));ui->color->setToolTip(color.name(QColor::HexArgb));
     const auto str=color.name(QColor::HexArgb);ui->recentColors.removeAll(str);ui->recentColors.prepend(str);
     while(ui->recentColors.size()>12)ui->recentColors.removeLast();
@@ -772,7 +798,9 @@ void EditorWindow::editVectorObject() {
     closeTextEditor();
     QDialog dialog(this);dialog.setWindowTitle("Propriedades da forma");dialog.setObjectName("geometryEditor");
     QFormLayout form(&dialog);
-    QComboBox type;type.addItems({"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado"});if(geometry->shape==rebuild::DrawingShape::Polygon){type.addItem("Polígono");type.setEnabled(false);}
+    QComboBox type;type.addItems({"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado"});if(geometry->shape==rebuild::DrawingShape::Polygon||geometry->shape==rebuild::DrawingShape::Bezier){
+        type.addItems({"Polígono","Bézier"});type.setEnabled(false);
+    }
     type.setCurrentIndex(int(geometry->shape));
     QDoubleSpinBox width;width.setRange(0,512);width.setValue(geometry->strokeWidth);width.setSuffix(" px");
     QPushButton fillColor("Alterar"),strokeColor("Alterar");fillColor.setIcon(swatch(geometry->fill));strokeColor.setIcon(swatch(geometry->stroke));
@@ -783,11 +811,17 @@ void EditorWindow::editVectorObject() {
     connect(&fillColor,&QPushButton::clicked,&dialog,[&]{choose(fillColor,geometry->fill);});
     connect(&strokeColor,&QPushButton::clicked,&dialog,[&]{choose(strokeColor,geometry->stroke);});
     form.addRow("Forma",&type);form.addRow("Espessura",&width);form.addRow("Preenchimento",&fillColor);form.addRow("Contorno",&strokeColor);
+    QCheckBox closedCurve("Fechada");
+    if(geometry->shape==rebuild::DrawingShape::Bezier){
+        closedCurve.setChecked(geometry->curveClosed);closedCurve.setEnabled(geometry->curveNodes.size()>=3);
+        form.addRow("Curva",&closedCurve);
+    }
     QDialogButtonBox controls(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     form.addRow(&controls);connect(&controls,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
     connect(&controls,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(dialog.exec()!=QDialog::Accepted)return;
     geometry->shape=rebuild::DrawingShape(type.currentIndex());geometry->strokeWidth=width.value();
+    if(geometry->shape==rebuild::DrawingShape::Bezier)geometry->curveClosed=closedCurve.isChecked();
     if(ui->document->setGeometryObject(layer,object,*geometry))changed();
     else warn("Forma inválida.");
 }

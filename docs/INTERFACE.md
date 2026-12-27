@@ -136,7 +136,7 @@ aprovação dos fluxos de uso pelo criador.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam máscaras permanentes por quadro, edição de curvas vetoriais e seus controles Bézier, galeria completa com gerenciamento de arquivos, alças de tangente e malha de densidade configurável, prévia econômica em telas
+Ainda faltam máscaras permanentes por quadro, inserção/exclusão de nós em curvas existentes, galeria completa com gerenciamento de arquivos, alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 
@@ -195,7 +195,23 @@ livres ao alterar um vértice). Esc descarta o gesto; a prévia nativa está
 disponível até 4 megapixels. A ação **Selecionar interior** gera uma seleção
 nativa da forma fechada; selecione uma camada raster para desenhar dentro
 dos limites. É uma seleção editável, não uma máscara permanente vinculada
-ao quadro. Não há ainda divisão de formas côncavas, edição de nós Bézier
+ao quadro. Não há ainda divisão de formas côncavas
 ou recorte automático vinculado. Formas vetoriais não são limitadas pela
 seleção raster ou simetria. Polígonos personalizados são persistidos no
 formato .rebuild v5.
+
+### Curvas Bézier
+
+Selecione **Curvas** e clique para inserir pontos; arraste ao inserir para
+definir as duas tangentes simétricas. A prévia não altera o histórico.
+Enter ou **Aplicar** cria um único objeto vetorial; Backspace remove o último
+ponto, Esc cancela. É possível criar caminhos abertos (mínimo 2 pontos) e
+fechados (mínimo 3), com espessura, cor e preenchimento opcional. Na
+ferramenta **Vértices**, altere os pontos ou marque **Tangentes** para
+arrastar as alças. **Vincular alças** mantém a simetria; desmarque para
+editar uma alça independentemente. Use Mover para transformar a curva e
+as propriedades da forma para mudar as cores e abrir/fechar o caminho.
+Curvas fechadas também aceitam seleção nativa do interior. As curvas
+permanecem editáveis no formato .rebuild v6. A prévia de edição usa o
+motor nativo até 4 megapixels; acima disso exibe alças e contornos.
+Ainda falta editar a quantidade de pontos de curvas já confirmadas.

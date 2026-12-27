@@ -585,6 +585,24 @@ int main(int argc,char **argv){
     stroke(canvas,{120,150},{250,300});
     CHECK(layers->count()==beforePanels+1&&objects->count()==1&&objects->currentText().contains("Estrela"));
     undo->click();CHECK(layers->count()==beforePanels);
+    // Cubic curve draft remains temporary until Apply, and supports tangent edits.
+    auto *curveTool=window.findChild<QToolButton*>("toolBezier");
+    auto *applyCurve=window.findChild<QPushButton*>("applyBezier");
+    auto *curveTangentMode=window.findChild<QCheckBox*>("nodeTangents");
+    CHECK(curveTool&&applyCurve&&curveTangentMode);curveTool->click();CHECK(applyCurve->isVisible());
+    const int beforeCurve=history->currentRow();
+    stroke(canvas,{100,400},{160,340});stroke(canvas,{350,400},{400,460});
+    QApplication::sendEvent(canvas,&liveEscape);
+    CHECK(history->currentRow()==beforeCurve&&layers->count()==beforePanels);
+    stroke(canvas,{100,400},{160,340});stroke(canvas,{350,400},{400,460});
+    stroke(canvas,{650,400},{650,400});
+    CHECK(history->currentRow()==beforeCurve&&layers->count()==beforePanels);
+    applyCurve->setFocus();QApplication::processEvents();applyCurve->click();
+    CHECK(history->currentRow()==beforeCurve+1&&layers->count()==beforePanels+1&&objects->count()==1&&objects->currentText().contains("Bézier"));
+    nodes->click();curveTangentMode->setChecked(true);
+    stroke(canvas,{160,340},{170,320});
+    CHECK(history->currentRow()==beforeCurve+2&&objects->count()==1);
+    undo->click();undo->click();CHECK(layers->count()==beforePanels);
     const QString uiCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!uiCapture.isEmpty()){QApplication::processEvents();CHECK(window.grab().save(uiCapture,"PNG"));}
     std::fprintf(stderr,"PASS workspace\n");return 0;

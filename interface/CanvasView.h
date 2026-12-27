@@ -13,7 +13,7 @@ class QPainter;
 
 class CanvasView final : public QWidget {
 public:
-    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur, Special, Gradient, Clone, ComicPanel, VectorNodes };
+    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur, Special, Gradient, Clone, ComicPanel, VectorNodes, Bezier };
     static bool usesBrush(Tool tool) {return tool==Tool::Brush||tool==Tool::Eraser||tool==Tool::Smudge||tool==Tool::Blur||tool==Tool::Special||tool==Tool::Clone;}
     enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor, Polygon };
     void setSelectionShape(SelectionShape shape);
@@ -26,6 +26,10 @@ public:
     bool vectorShape=false;
     int panelRows=2,panelColumns=2,panelGutter=20,panelWidth=3;
     bool panelWhiteFill=false,panelSplit=false;
+    bool curveClosed=false,curveFilled=false,nodeTangents=false,nodeSymmetric=true;
+    int curveWidth=3;
+    void applyBezier();
+    void removeBezierNode();
     rebuild::GradientSettings gradient;
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
     bool hasStrokePreview() const { return !strokeTiles.isEmpty(); }
@@ -113,7 +117,10 @@ private:
     rebuild::Brush gestureBrush;
     rebuild::GradientSettings gestureGradient;
     QVector<rebuild::GeometrySettings> gestureGeometry() const;
-    int gestureObject=-1,geometryVertex=-1;
+    int gestureObject=-1,geometryVertex=-1,geometryHandle=-1;
+    QVector<rebuild::CurveNode> curveDraft;
+    int curveLayer=-1;
+    rebuild::GeometrySettings draftCurve() const;
     QPointF geometryVertexOrigin;
     std::optional<rebuild::GeometrySettings> pendingGeometry() const;
     QString gesturePreset;
