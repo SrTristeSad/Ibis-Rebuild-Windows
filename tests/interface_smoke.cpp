@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "EditorWindow.h"
 #include "CanvasView.h"
+#include "GalleryPage.h"
+#include <QMessageBox>
+#include <QDir>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -47,12 +50,141 @@ static void stroke(CanvasView *canvas,QPointF from,QPointF to){
     mouse(canvas,QEvent::MouseButtonRelease,map(to),Qt::LeftButton,Qt::NoButton);
     QApplication::processEvents();
 }
+static int galleryTest(){
+    QTemporaryDir temp;CHECK(temp.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
+    // Existing recent projects must migrate without rewriting their source.
+    const auto first=temp.filePath("Quadrinho.rebuild"),second=temp.filePath("Estudo.rebuild");
+    {
+        rebuild::Document doc(192,144);
+        rebuild::TextSettings text;text.content="Primeiro balão";
+        CHECK(doc.addTextLayer("Vetorial",text));
+        text.content="Segundo balão";text.position={32,80};
+        CHECK(doc.addTextObject(doc.activeLayer(),text));
+        QString error;CHECK(doc.saveProject(first,&error));
+        CHECK(doc.saveProject(second,&error));
+        QSettings().setValue("gallery/paths",QStringList{first,second});
+        editor::GalleryPage::remember(first,doc.projection(),{});
+        editor::GalleryPage::remember(second,doc.projection(),{});
+    }
+    auto settle=[](){QEventLoop loop;QTimer::singleShot(80,&loop,&QEventLoop::quit);loop.exec();QApplication::processEvents();};
+    auto window=std::make_unique<EditorWindow>();
+    window->show();settle();
+    auto *library=window->findChild<QWidget*>("projectLibrary");
+    auto *list=window->findChild<QListWidget*>("galleryList");
+    auto *up=window->findChild<QPushButton*>("galleryUp");
+    auto *make=window->findChild<QPushButton*>("galleryNewFolder");
+    auto *move=window->findChild<QPushButton*>("galleryMove");
+    auto *open=window->findChild<QPushButton*>("galleryOpenSelected");
+    auto *create=window->findChild<QPushButton*>("galleryNew");
+    auto *resume=window->findChild<QPushButton*>("galleryClose");
+    auto *canvas=static_cast<CanvasView*>(window->findChild<QWidget*>("drawingCanvas"));
+    CHECK(library&&list&&up&&make&&move&&open&&create&&resume&&canvas);
+    CHECK(library->isVisible()&&!canvas->isVisible()&&list->count()==2);
+    const auto entries=[&](const QString &name){return list->findItems(name,Qt::MatchExactly);};
+    const auto createFolder=[&](const QString &name){
+        bool handled=false;
+        QTimer::singleShot(0,window.get(),[&]{
+            if(auto *dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){
+                dialog->setTextValue(name);handled=true;dialog->accept();
+            }
+        });
+        make->click();return handled;
+    };
+    // Three nested levels with real navigation and multi-selection moves.
+    for(const auto &name:QStringList{"Quadrinhos","Capítulo 1","Página 1"}){
+        CHECK(createFolder(name));const auto items=entries(name);CHECK(items.size()==1);
+        list->setCurrentItem(items.first());open->click();
+    }
+    CHECK(list->count()==0);
+    for(int k=0;k<3;++k)up->click();
+    CHECK(!up->isEnabled()&&list->count()==3);
+    list->clearSelection();
+    for(const auto &name:QStringList{"Quadrinho","Estudo"}){
+        const auto found=entries(name);CHECK(found.size()==1);found.first()->setSelected(true);
+    }
+    CHECK(move->isEnabled()&&list->selectedItems().size()==2);
+    bool choseFolder=false;
+    QTimer::singleShot(0,window.get(),[&]{
+        if(auto *dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){
+            dialog->setTextValue("Quadrinhos/Capítulo 1/Página 1");choseFolder=true;dialog->accept();
+        }
+    });
+    move->click();CHECK(choseFolder&&list->count()==1);
+    for(const auto &name:QStringList{"Quadrinhos","Capítulo 1","Página 1"}){
+        const auto found=entries(name);CHECK(found.size()==1);list->setCurrentItem(found.first());open->click();
+    }
+    CHECK(list->count()==2&&QFileInfo::exists(first)&&QFileInfo::exists(second));
+    const QString capture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    if(!capture.isEmpty()){settle();CHECK(window->grab().save(QFileInfo(capture).absolutePath()+"/gallery-library.png","PNG"));}
+    window->resize(800,540);settle();
+    CHECK(window->width()<=820&&list->viewport()->width()>240&&list->viewport()->height()>180);
+    window->resize(1280,850);settle();
+    // Create by a real preset and orientation, saved in the chosen folder.
+    bool chosePreset=false;
+    QTimer::singleShot(0,window.get(),[&]{
+        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        auto *preset=dialog->findChild<QComboBox*>("canvasSizePreset");
+        auto *swap=dialog->findChild<QPushButton*>("canvasSwapOrientation");
+        auto *w=dialog->findChild<QSpinBox*>("canvasWidth"),*h=dialog->findChild<QSpinBox*>("canvasHeight");
+        if(preset&&swap&&w&&h){
+            preset->setCurrentIndex(preset->findData(QSize(1024,768)));swap->click();
+            chosePreset=w->value()==768&&h->value()==1024;
+            if(!capture.isEmpty())dialog->grab().save(QFileInfo(capture).absolutePath()+"/gallery-new-canvas.png","PNG");
+        }
+        dialog->accept();
+    });
+    create->click();settle();
+    CHECK(chosePreset&&canvas->isVisible()&&!library->isVisible());
+    CHECK(qAbs(canvas->canvasRect().width()/canvas->zoom()-768)<1&&qAbs(canvas->canvasRect().height()/canvas->zoom()-1024)<1);
+    const auto managed=QSettings().value("gallery/paths").toStringList().first();
+    CHECK(QFileInfo(managed).isFile()&&managed!=first&&managed!=second);
+    auto *gallery=window->findChild<QPushButton*>("projectGallery");
+    auto *history=window->findChild<QListWidget*>("historyList");
+    CHECK(gallery&&history);
+    stroke(canvas,{20,30},{120,130});CHECK(history->currentRow()==1);
+    const int oldHistory=history->currentRow();const qreal oldZoom=canvas->zoom();
+    gallery->click();settle();CHECK(library->isVisible()&&list->count()==3);
+    CHECK(window->findChild<QLabel*>("gallerySession")->text().contains("não salvas"));
+    const auto found=entries("Quadrinho");CHECK(found.size()==1);
+    list->setCurrentItem(found.first());
+    // Cancel switching works without losing a single stroke.
+    bool cancelled=false;
+    QTimer::singleShot(0,window.get(),[&]{
+        if(auto *dialog=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){
+            cancelled=true;dialog->button(QMessageBox::Cancel)->click();
+        }
+    });
+    open->click();CHECK(cancelled&&library->isVisible());
+    resume->click();settle();CHECK(canvas->isVisible()&&history->currentRow()==oldHistory&&qAbs(canvas->zoom()-oldZoom)<.01);
+    // Save through the editor, return and reopen the same project.
+    QAction *save=nullptr;for(auto *action:window->findChildren<QAction*>())if(action->text()=="Salvar projeto"){save=action;break;}
+    CHECK(save);save->trigger();gallery->click();settle();
+    CHECK(!window->findChild<QLabel*>("gallerySession")->text().contains("não salvas"));
+    list->setCurrentItem(entries("Quadrinho").first());open->click();settle();
+    CHECK(canvas->isVisible()&&window->findChild<QListWidget*>("layerList")->count()==2);
+    gallery->click();settle();CHECK(list->count()==3);
+    // Reopen a new window: folder, original files, native editable objects
+    // and newly created project are persistent, not an in-memory list.
+    window.reset();
+    window=std::make_unique<EditorWindow>();window->show();settle();
+    list=window->findChild<QListWidget*>("galleryList");
+    CHECK(list&&list->count()==3&&window->findChild<QLabel*>("galleryBreadcrumb")->text().contains("Página 1"));
+    const auto a=rebuild::Document::openProject(first);CHECK(a&&a->isTextLayer(1)&&a->textObjectCount(1)==2);
+    CHECK(a->textObject(1,0)->content=="Primeiro balão"&&a->textObject(1,1)->content=="Segundo balão");
+    const auto b=rebuild::Document::openProject(managed);CHECK(b&&b->size()==QSize(768,1024));
+    CHECK(QFile::remove(managed));
+    std::fprintf(stderr,"PASS gallery\n");return 0;
+}
 int main(int argc,char **argv){
     std::fprintf(stderr,"REBUILD_SMOKE_ENTERED_MAIN\n");std::fflush(stderr);
-    if(argc==2&&std::strcmp(argv[1],"--list")==0){std::puts("workspace");return 0;}
+    if(argc==2&&std::strcmp(argv[1],"--list")==0){std::puts("workspace gallery");return 0;}
     QApplication app(argc,argv);app.setOrganizationName("RebuildStudio");app.setApplicationName("RebuildStudioUiTest");
     QStandardPaths::setTestModeEnabled(true);
-    EditorWindow window;window.show();QApplication::processEvents();
+    if(argc==2&&std::strcmp(argv[1],"gallery")==0)return galleryTest();
+    EditorWindow window(false);window.show();QApplication::processEvents();
     auto *canvas=static_cast<CanvasView*>(window.findChild<QWidget*>("drawingCanvas"));
     auto *layers=window.findChild<QListWidget*>("layerList");auto *history=window.findChild<QListWidget*>("historyList");
     auto *add=window.findChild<QPushButton*>("addLayer");auto *undo=window.findChild<QPushButton*>("undoButton");auto *redo=window.findChild<QPushButton*>("redoButton");
@@ -622,14 +754,12 @@ int main(int argc,char **argv){
     CHECK(history->currentRow()==beforeLayerMove+1&&QLineF(canvas->transformBounds().center(),unselectedBounds.center()+QPointF(40,24)).length()<3);
     undo->click();undo->click();undo->click();CHECK(layers->count()==beforePaste);
     auto *gallery=window.findChild<QPushButton*>("projectGallery");CHECK(gallery);
-    bool galleryOpened=false;
-    QTimer::singleShot(0,&window,[&]{
-        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!dialog)return;
-        galleryOpened=dialog->objectName()=="recentProjectGallery"&&dialog->findChild<QListWidget*>("galleryList");
-        dialog->reject();
-    });
-    dialogWatchdog.start(2500);gallery->click();dialogWatchdog.stop();CHECK(galleryOpened);
+    gallery->click();QApplication::processEvents();
+    auto *projectLibrary=window.findChild<QWidget*>("projectLibrary");
+    auto *resumeDrawing=window.findChild<QPushButton*>("galleryClose");
+    CHECK(projectLibrary&&projectLibrary->isVisible()&&!canvas->isVisible()&&resumeDrawing);
+    resumeDrawing->click();QApplication::processEvents();
+    CHECK(canvas->isVisible()&&!projectLibrary->isVisible()&&layers->count()==beforePaste);
     // Comic frame grid creates independent, editable native path objects.
     auto *comic=window.findChild<QToolButton*>("toolComicPanel");
     auto *rows=window.findChild<QSpinBox*>("panelRows"),*columns=window.findChild<QSpinBox*>("panelColumns");

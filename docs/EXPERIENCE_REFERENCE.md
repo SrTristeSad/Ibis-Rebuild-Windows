@@ -18,11 +18,11 @@ Legenda: R = evidência em documentação do Rebuild (não reteste); L = lacuna 
 
 | ID | Capacidade / comportamento | Evidência atual e lacuna | Teste de aceitação |
 |---|---|---|---|
-| G01 | Galeria local com projetos, miniaturas persistentes e pastas aninhadas | R recentes; L biblioteca completa | Criar três níveis de pastas, mover duas obras, fechar/reabrir; ordem e conteúdo persistem |
-| G02 | Seleção múltipla, renomear, duplicar, excluir recuperavelmente | L verificar operações | Duplicar obra sem compartilhar alterações; recuperar item excluído sem perder camadas |
-| G03 | Visualização ampliada, dados da obra, tempo de produção, editar/exportar sem abrir editor | L verificar | Abrir prévia, navegar obras, exportar e iniciar edição; retornar à mesma pasta |
-| G04 | Novo projeto por dimensões, orientação, presets, DPI e importação | R presets/dimensões/orientação; L DPI, papel e fluxos de galeria | Criar quadrado, paisagem, vertical e A4; dimensões reais e DPI corretos, importar imagem |
-| G05 | Salvar/recuperar, retorno à galeria com proteção de alterações | R formato próprio e recuperação de arquivos nomeados; L validar não nomeados | Editar, retornar, reabrir; simular falha e recuperação; não perder original |
+| G01 | Galeria local com projetos, miniaturas persistentes e pastas aninhadas | R biblioteca local, pastas virtuais, miniaturas e movimento múltiplo; V uso prolongado | Criar três níveis de pastas, mover duas obras, fechar/reabrir; ordem e conteúdo persistem |
+| G02 | Seleção múltipla, renomear, duplicar, excluir recuperavelmente | R seleção múltipla para mover; L renomear, duplicar e lixeira | Duplicar obra sem compartilhar alterações; recuperar item excluído sem perder camadas |
+| G03 | Visualização ampliada, dados da obra, tempo de produção, editar/exportar sem abrir editor | R prévia e metadados básicos; L visualização ampliada, tempo e exportação independente | Abrir prévia, navegar obras, exportar e iniciar edição; retornar à mesma pasta |
+| G04 | Novo projeto por dimensões, orientação, presets, DPI e importação | R criação/importação a partir da biblioteca, presets de pixels (incluindo papel e vertical), dimensões e orientação; L DPI persistente | Criar quadrado, paisagem, vertical e A4; dimensões reais e DPI corretos, importar imagem |
+| G05 | Salvar/recuperar, retorno à galeria com proteção de alterações | R formato próprio, recuperação de arquivos nomeados, retorno à sessão e confirmação ao trocar; L recuperação de arte nunca salva | Editar, retornar, reabrir; simular falha e recuperação; não perder original |
 | E01 | Canvas em destaque, painéis retráteis/flutuantes e controles contextuais | R modo desenho e painéis; V ergonomia | Abrir/fechar propriedades sem alterar zoom, centro, seleção ou ferramenta; testar janela pequena e escala de DPI alta |
 | E02 | Zoom sob cursor, deslocamento temporário, rotação de visualização, espelhamento visual, tela cheia | R zoom/pan/F11; L distinguir giro visual de transformação da obra | Navegar com mouse e mesa sem criar traços/histórico; restaurar vista |
 | E03 | Acesso direto a ações frequentes, atalhos configuráveis, ajuda e feedback | R atalhos existentes; L personalização | Trocar pincel/borracha, desfazer/refazer e amostrar cor; foco em entrada de texto não aciona atalho indevido |

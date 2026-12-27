@@ -2,6 +2,8 @@
 #include "EditorWindow.h"
 #include "CanvasView.h"
 #include "EditorDialogs.h"
+#include "GalleryPage.h"
+#include <QStackedWidget>
 #include <QApplication>
 #include <QEventLoop>
 #include <exception>
@@ -12,7 +14,6 @@
 #include <QCloseEvent>
 #include <QClipboard>
 #include <QMimeData>
-#include <QCryptographicHash>
 #include <QFrame>
 #include <QTextEdit>
 #include <QShortcut>
@@ -271,6 +272,9 @@ struct EditorWindow::Ui {
     std::unique_ptr<rebuild::Document> document=std::make_unique<rebuild::Document>(1024,768);
     QString path;bool dirty=false;
     CanvasView *canvas=nullptr;
+    QStackedWidget *pages=nullptr;
+    QWidget *workspacePage=nullptr;
+    editor::GalleryPage *gallery=nullptr;
     Tool tool=Tool::Brush;
     QButtonGroup *tools=nullptr;
     QListWidget *layers=nullptr,*history=nullptr;
@@ -302,7 +306,7 @@ struct EditorWindow::Ui {
     QSpinBox *brushSize=nullptr,*brushOpacity=nullptr,*brushStabilization=nullptr;
     QSlider *sizeSlider=nullptr,*opacitySlider=nullptr;
 };
-EditorWindow::EditorWindow():ui(std::make_unique<Ui>()) {
+EditorWindow::EditorWindow(bool startInGallery):ui(std::make_unique<Ui>()) {
     resize(1280,850);setMinimumSize(800,540);
     // Original neutral workspace, prioritizing canvas area and context controls.
     setStyleSheet(R"(
@@ -337,7 +341,14 @@ QWidget#layerPage QCheckBox:disabled { color:#87939f; }
 QCheckBox { color:#e6edf2; } QStatusBar { color:#dce6eb; background:#303640; }
 QDialog QLabel, QDialog QCheckBox { color:#26313c; }
 )");
-    auto *root=new QWidget;root->setObjectName("workspace");setCentralWidget(root);
+    auto *root=new QWidget;root->setObjectName("workspace");
+    ui->pages=new QStackedWidget;ui->workspacePage=root;ui->pages->addWidget(root);
+    ui->gallery=new editor::GalleryPage;ui->pages->addWidget(ui->gallery);setCentralWidget(ui->pages);
+    ui->gallery->resume=[this]{showEditor();};
+    ui->gallery->create=[this]{newProject();};
+    ui->gallery->browse=[this]{openProject();};
+    ui->gallery->importImage=[this]{openImage();};
+    ui->gallery->edit=[this](const QString &path){openProjectPath(path);};
     auto *outer=new QVBoxLayout(root);outer->setContentsMargins(6,6,6,3);outer->setSpacing(4);
     auto *context=new QWidget;context->setObjectName("contextBar");auto *top=new QHBoxLayout(context);top->setContentsMargins(0,0,0,0);top->setSpacing(4);
     auto *undoButton=button("↶","undoButton"),*redoButton=button("↷","redoButton");
@@ -804,7 +815,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(ui->history,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->goToHistory(row)){changed();}});
     auto *file=menuBar()->addMenu("Arquivo");auto *edit=menuBar()->addMenu("Editar");auto *layer=menuBar()->addMenu("Camada");
     auto action=[this](QMenu *menu,const QString &label,const QKeySequence &keys,const std::function<void()> &fn){
-        auto *a=menu->addAction(label);a->setShortcut(keys);connect(a,&QAction::triggered,this,fn);return a;};
+        auto *a=menu->addAction(label);a->setShortcut(keys);connect(a,&QAction::triggered,this,[this,fn]{if(ui->pages->currentWidget()==ui->workspacePage)fn();});return a;};
     action(file,"Novo",QKeySequence::New,[this]{newProject();});
     action(file,"Abrir projeto",QKeySequence::Open,[this]{openProject();});
     action(file,"Abrir imagem",{},[this]{openImage();});
@@ -839,6 +850,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *recovery=new QTimer(this);recovery->setInterval(120000);
     connect(recovery,&QTimer::timeout,this,[this]{if(ui->dirty&&!ui->path.isEmpty()){QString error;if(!ui->document->saveRecovery(ui->path,&error))warn("Recuperação: "+error);}});recovery->start();
     ui->canvas->setDocument(ui->document.get());ui->tools->button(int(Tool::Brush))->click();setColor(Qt::black);refresh();
+    if(startInGallery)showGallery();
 }
 void EditorWindow::warn(const QString &message){statusBar()->showMessage(message,9000);}
 void EditorWindow::changed(){ui->dirty=true;refresh();}
@@ -1293,9 +1305,10 @@ void EditorWindow::replaceDocument(std::unique_ptr<rebuild::Document> document,c
         if(!found){profile->id.clear();profile->name="Pincel básico";}
     }
     applyBrushProfile();
-    ui->canvas->setDocument(ui->document.get());refresh();
+    ui->canvas->setDocument(ui->document.get());showEditor();refresh();
 }
 bool EditorWindow::confirmDiscard(){
+    if(ui->textEditor&&QMessageBox::question(this,"Texto em edição","Existe um rascunho de texto. Descartar o rascunho e continuar?",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return false;
     if(!ui->dirty)return true;
     const auto choice=QMessageBox::question(this,"Alterações não salvas","Salvar o projeto antes de continuar?",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Save);
     return choice==QMessageBox::Discard||(choice==QMessageBox::Save&&saveProject());
@@ -1316,7 +1329,11 @@ void EditorWindow::openProject(){
     if(!path.isEmpty())openProjectPath(path);
 }
 void EditorWindow::openProjectPath(const QString &path){
-    if(path.isEmpty()||!confirmDiscard())return;
+    if(path.isEmpty())return;
+    if(!ui->path.isEmpty()&&QFileInfo(path).absoluteFilePath()==QFileInfo(ui->path).absoluteFilePath()){
+        showEditor();return;
+    }
+    if(!confirmDiscard())return;
     QString error;bool recovered=false;
     std::unique_ptr<rebuild::Document> doc;
     if(rebuild::Document::hasRecovery(path)&&QMessageBox::question(this,"Recuperação","Existe uma recuperação automática. Abrir essa versão?")==QMessageBox::Yes){
@@ -1366,48 +1383,36 @@ void EditorWindow::pastePixels(){
     if(!ui->document->pastePixels(pixels,placement,"Colado")){warn("Não foi possível colar a imagem.");return;}
     changed();ui->tools->button(int(Tool::Move))->click();
 }
-namespace {
-QString galleryKey(const QString &path) {
-    return "gallery/thumb/"+QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(),QCryptographicHash::Sha256).toHex());
-}
-}
 void EditorWindow::rememberProject(){
     if(ui->path.isEmpty())return;
-    QSettings settings;const auto path=QFileInfo(ui->path).absoluteFilePath();
-    auto recent=settings.value("gallery/paths").toStringList();recent.removeAll(path);recent.prepend(path);
-    while(recent.size()>24){settings.remove(galleryKey(recent.last()));recent.removeLast();}
-    settings.setValue("gallery/paths",recent);
-    settings.setValue(galleryKey(path),ui->document->projection().scaled(144,108,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+    editor::GalleryPage::remember(ui->path,ui->document->projection(),ui->gallery->folder());
 }
 void EditorWindow::showGallery(){
-    QDialog dialog(this);dialog.setObjectName("recentProjectGallery");dialog.setWindowTitle("Projetos");dialog.resize(680,520);
-    auto *layout=new QVBoxLayout(&dialog);
-    auto *actions=new QHBoxLayout;layout->addLayout(actions);
-    auto *create=button("Novo desenho","galleryNew"),*browse=button("Abrir arquivo","galleryOpen");
-    actions->addWidget(create);actions->addWidget(browse);actions->addStretch();
-    auto *list=new QListWidget;list->setObjectName("galleryList");
-    list->setViewMode(QListView::IconMode);list->setResizeMode(QListView::Adjust);list->setMovement(QListView::Static);
-    list->setIconSize(QSize(144,108));list->setGridSize(QSize(180,152));list->setWordWrap(true);
-    layout->addWidget(list,1);QSettings settings;
-    for(const auto &path:settings.value("gallery/paths").toStringList()){
-        if(!QFileInfo::exists(path))continue;
-        const auto preview=qvariant_cast<QImage>(settings.value(galleryKey(path)));
-        auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(preview)),QFileInfo(path).completeBaseName(),list);
-        item->setData(Qt::UserRole,path);item->setToolTip(path);
+    const QString name=ui->path.isEmpty()?QStringLiteral("Sem título"):QFileInfo(ui->path).completeBaseName();
+    ui->gallery->reload("Sessão aberta: "+name+(ui->dirty?" • alterações não salvas":"")+(ui->textEditor?" • texto em edição":""));
+    ui->pages->setCurrentWidget(ui->gallery);
+    menuBar()->hide();statusBar()->hide();
+    setWindowTitle("Biblioteca — Rebuild Studio");
+}
+void EditorWindow::showEditor(){
+    ui->pages->setCurrentWidget(ui->workspacePage);
+    menuBar()->show();statusBar()->show();
+    if(ui->textEditor)ui->textEditor->findChild<QTextEdit*>("canvasTextInput")->setFocus();else ui->canvas->setFocus();
+    const QString name=ui->path.isEmpty()?QStringLiteral("Sem título"):QFileInfo(ui->path).completeBaseName();
+    setWindowTitle(name+(ui->dirty?" *":"")+" — Rebuild Studio");
+}
+bool EditorWindow::adoptNewDocument(std::unique_ptr<rebuild::Document> document,bool dirty){
+    if(ui->pages->currentWidget()!=ui->gallery){
+        replaceDocument(std::move(document),{},dirty);return true;
     }
-    if(list->count()==0){auto *notice=new QLabel("Os desenhos salvos aparecerão aqui.");notice->setAlignment(Qt::AlignCenter);layout->insertWidget(1,notice);}
-    auto *open=button("Abrir selecionado","galleryOpenSelected");auto *close=button("Voltar","galleryClose");
-    actions=new QHBoxLayout;layout->addLayout(actions);actions->addStretch();actions->addWidget(close);actions->addWidget(open);
-    open->setEnabled(false);connect(list,&QListWidget::currentItemChanged,&dialog,[open](QListWidgetItem *item){open->setEnabled(item!=nullptr);});
-    QString selected;int choice=0;
-    const auto openSelected=[&]{if(list->currentItem()){selected=list->currentItem()->data(Qt::UserRole).toString();dialog.accept();}};
-    connect(open,&QPushButton::clicked,&dialog,openSelected);
-    connect(list,&QListWidget::itemDoubleClicked,&dialog,openSelected);
-    connect(close,&QPushButton::clicked,&dialog,&QDialog::reject);
-    connect(create,&QPushButton::clicked,&dialog,[&]{choice=1;dialog.accept();});
-    connect(browse,&QPushButton::clicked,&dialog,[&]{choice=2;dialog.accept();});
-    if(dialog.exec()!=QDialog::Accepted)return;
-    if(choice==1)newProject();else if(choice==2)openProject();else if(!selected.isEmpty())openProjectPath(selected);
+    // Create a real editable project in the local library before replacing
+    // the current session. A failed save must leave that session untouched.
+    const QString path=editor::GalleryPage::newManagedPath();
+    QString error;
+    if(path.isEmpty()||!document->saveProject(path,&error)){
+        QMessageBox::warning(this,"Falha ao criar",path.isEmpty()?"A pasta de projetos não está disponível.":error);return false;
+    }
+    replaceDocument(std::move(document),path,false);rememberProject();return true;
 }
 void EditorWindow::openImage(){
     const auto path=QFileDialog::getOpenFileName(this,"Abrir imagem",{},"Imagens (*.png *.jpg *.jpeg *.webp *.psd)");
@@ -1415,7 +1420,7 @@ void EditorWindow::openImage(){
     QString error;QStringList warnings;
     auto doc=rebuild::Document::openImage(path,{},&error,&warnings);
     if(!doc){QMessageBox::warning(this,"Falha ao abrir",error);return;}
-    replaceDocument(std::move(doc),{},true);if(!warnings.isEmpty())warn(warnings.join("\n"));
+    if(adoptNewDocument(std::move(doc),true)&&!warnings.isEmpty())warn(warnings.join("\n"));
 }
 void EditorWindow::exportImage(){
     QString filter;const auto path=QFileDialog::getSaveFileName(this,"Exportar imagem",{},"PNG (*.png);;JPEG (*.jpg);;WebP (*.webp);;PSD (*.psd)",&filter);
@@ -1432,11 +1437,14 @@ void EditorWindow::exportImage(){
     else statusBar()->showMessage("Imagem exportada.",4000);
 }
 void EditorWindow::newProject(){
-    QDialog d(this);d.setWindowTitle("Novo desenho");auto *form=new QFormLayout(&d);
+    QDialog d(this);d.setObjectName("newCanvasDialog");d.setWindowTitle("Novo desenho");auto *form=new QFormLayout(&d);
     auto *presets=new QComboBox;presets->setObjectName("canvasSizePreset");presets->addItem("Personalizado");
     for(const auto &entry:QList<QPair<QString,QSize>>{{"Paisagem 1024 × 768",{1024,768}},
-        {"Quadrado 1080 × 1080",{1080,1080}},{"HD 1280 × 720",{1280,720}},{"Full HD 1920 × 1080",{1920,1080}},
-        {"Retrato 1080 × 1920",{1080,1920}},{"A4 — 2480 × 3508 px",{2480,3508}}})
+        {"Quadrado 1080 × 1080",{1080,1080}},{"Quadrado 2K",{2048,2048}},
+        {"HD 1280 × 720",{1280,720}},{"Full HD 1920 × 1080",{1920,1080}},
+        {"Retrato 1080 × 1920",{1080,1920}},{"Quadrinho vertical 690 × 4096",{690,4096}},
+        {"A4 — 1240 × 1754 px",{1240,1754}},{"A4 — 2480 × 3508 px",{2480,3508}},
+        {"A5 — 1748 × 2480 px",{1748,2480}}})
         presets->addItem(entry.first,entry.second);
     form->addRow("Tamanho",presets);
     auto *width=spin(1,8192,1024," px"),*height=spin(1,8192,768," px");
@@ -1453,7 +1461,7 @@ void EditorWindow::newProject(){
     auto *actions=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(actions);
     connect(actions,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(actions,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     if(d.exec()!=QDialog::Accepted||!confirmDiscard())return;
-    try{replaceDocument(std::make_unique<rebuild::Document>(width->value(),height->value()),{},false);}
+    try{adoptNewDocument(std::make_unique<rebuild::Document>(width->value(),height->value()),false);}
     catch(const std::exception &e){QMessageBox::warning(this,"Falha ao criar",QString::fromUtf8(e.what()));}
 }
 void EditorWindow::closeEvent(QCloseEvent *event){if(confirmDiscard())event->accept();else event->ignore();}

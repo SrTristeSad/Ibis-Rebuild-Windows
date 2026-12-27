@@ -7,7 +7,7 @@
 namespace rebuild { class Document; }
 class EditorWindow final : public QMainWindow {
 public:
-    EditorWindow();
+    explicit EditorWindow(bool startInGallery=true);
     ~EditorWindow() override;
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -28,6 +28,8 @@ private:
     void openProject();
     void openProjectPath(const QString &path);
     void showGallery();
+    void showEditor();
+    bool adoptNewDocument(std::unique_ptr<rebuild::Document> document,bool dirty);
     void rememberProject();
     void copyPixels(bool merged=false,bool cut=false);
     void pastePixels();
