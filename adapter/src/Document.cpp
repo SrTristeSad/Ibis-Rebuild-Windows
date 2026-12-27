@@ -940,7 +940,7 @@ bool Document::transformSelectionInternal(QPointF translation, qreal scaleX, qre
     bounded->pixelSelection()->invalidateOutlineCache();
     bounded->updateProjection();
 
-    auto apply=[&](const KisPaintDeviceSP &destination) {
+    auto apply=[&](KisPaintDeviceSP destination) {
         destination->clearSelection(cutMask);
         if (!target.isEmpty()) {
             KisPainter painter(destination);
