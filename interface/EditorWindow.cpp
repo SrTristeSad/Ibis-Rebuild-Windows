@@ -537,15 +537,20 @@ void EditorWindow::choosePreset(){
         auto *panel=new QWidget;auto *form=new QFormLayout(panel);scroll->setWidget(panel);
         auto *name=new QLineEdit(list->currentItem()->data(Qt::UserRole+2).toString()+" — cópia");name->setObjectName("brushVariantName");name->setMaxLength(128);form->addRow("Nome da cópia",name);
         auto *timer=new QTimer(&editor);timer->setSingleShot(true);timer->setInterval(180);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
+        buttons->setObjectName("brushVariantButtons");
+        auto *save=buttons->button(QDialogButtonBox::Save);
+        save->setText("Salvar cópia");save->setEnabled(false);
+        auto schedulePreview=[&]{save->setEnabled(false);timer->start();};
         auto value=*original;
         auto numeric=[&](const QString &label,const QString &object,qreal lo,qreal hi,qreal step,qreal initial,qreal rebuild::BrushPresetOptions::*member){
             auto *field=new QDoubleSpinBox;field->setObjectName(object);field->setDecimals(2);field->setRange(lo,hi);field->setSingleStep(step);field->setValue(initial);form->addRow(label,field);
-            connect(field,qOverload<double>(&QDoubleSpinBox::valueChanged),&editor,[&,member](double v){value.*member=v;timer->start();});
+            connect(field,qOverload<double>(&QDoubleSpinBox::valueChanged),&editor,[&,member](double v){value.*member=v;schedulePreview();});
             return field;
         };
         auto check=[&](const QString &label,const QString &object,bool initial,bool rebuild::BrushPresetOptions::*member){
             auto *field=new QCheckBox;field->setObjectName(object);field->setChecked(initial);form->addRow(label,field);
-            connect(field,&QCheckBox::toggled,&editor,[&,member](bool v){value.*member=v;timer->start();});return field;
+            connect(field,&QCheckBox::toggled,&editor,[&,member](bool v){value.*member=v;schedulePreview();});return field;
         };
         if(value.pixelDynamics)numeric("Fluxo (0–1)","brushFlow",0,1,0.05,value.flow,&rebuild::BrushPresetOptions::flow);
         if(value.tipAvailable){
@@ -556,7 +561,7 @@ void EditorWindow::choosePreset(){
         }
         if(value.automaticTip){
             auto *shape=new QComboBox;shape->setObjectName("brushTipShape");shape->addItems({"Circular","Retangular"});shape->setCurrentIndex(value.shape);form->addRow("Ponta",shape);
-            connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),&editor,[&](int v){value.shape=v;timer->start();});
+            connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),&editor,[&](int v){value.shape=v;schedulePreview();});
             numeric("Proporção","brushTipRatio",0.05,1,0.05,value.ratio,&rebuild::BrushPresetOptions::ratio);
             numeric("Dureza","brushHardness",0,1,0.05,value.hardness,&rebuild::BrushPresetOptions::hardness);
             numeric("Densidade","brushDensity",0.01,1,0.05,value.density,&rebuild::BrushPresetOptions::density);
@@ -569,26 +574,31 @@ void EditorWindow::choosePreset(){
             for(const auto &pattern:ui->document->brushTextures())texture->addItem(QIcon(QPixmap::fromImage(pattern.thumbnail)),pattern.name,pattern.id);
             if(value.textureEnabled&&texture->findData(value.textureId)<0)texture->addItem("Textura original do preset",value.textureId);
             texture->setCurrentIndex(value.textureEnabled?qMax(0,texture->findData(value.textureId)):0);form->addRow("Textura",texture);
-            connect(texture,qOverload<int>(&QComboBox::currentIndexChanged),&editor,[&,texture](int i){value.textureEnabled=i>0;value.textureId=texture->currentData().toString();timer->start();});
+            connect(texture,qOverload<int>(&QComboBox::currentIndexChanged),&editor,[&,texture](int i){value.textureEnabled=i>0;value.textureId=texture->currentData().toString();schedulePreview();});
             numeric("Escala da textura","brushTextureScale",0.05,10,0.1,value.textureScale,&rebuild::BrushPresetOptions::textureScale);
         }
         if(!value.tipAvailable&&!value.pixelDynamics)form->addRow(new QLabel("Este motor permite criar uma cópia, mas não oferece os parâmetros de ponta deste editor."));
-        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);layout->addWidget(buttons);
-        buttons->button(QDialogButtonBox::Save)->setText("Salvar cópia");
+        layout->addWidget(buttons);
         auto renderPreview=[&]{
             auto brush=ui->canvas->brush;brush.eraser=false;brush.size=36;
             const auto image=ui->document->previewBrushVariant(id,value,brush);
-            if(image.isNull()){preview->setText("Prévia indisponível");buttons->button(QDialogButtonBox::Save)->setEnabled(false);}
-            else {preview->setPixmap(QPixmap::fromImage(image));buttons->button(QDialogButtonBox::Save)->setEnabled(true);}
+            if(image.isNull()){preview->setText("Prévia indisponível");save->setEnabled(false);}
+            else {preview->setPixmap(QPixmap::fromImage(image));save->setEnabled(true);}
         };
         connect(timer,&QTimer::timeout,&editor,renderPreview);
         connect(buttons,&QDialogButtonBox::rejected,&editor,&QDialog::reject);
+        QString savedId;
         connect(buttons,&QDialogButtonBox::accepted,&editor,[&]{
+            if(!save->isEnabled())return;
             timer->stop();const auto copy=ui->document->createBrushVariant(id,name->text(),value);
             if(copy.isEmpty())QMessageBox::warning(&editor,"Pincel","Não foi possível salvar a cópia.");
-            else {selectNew(copy);editor.accept();}
+            else {savedId=copy;editor.accept();}
         });
-        renderPreview();editor.exec();timer->stop();
+        // Start the expensive native preview only once the dialog is visible.
+        // Until this frame (and any subsequent edit) is rendered, Save is disabled.
+        schedulePreview();
+        const int result=editor.exec();timer->stop();
+        if(result==QDialog::Accepted&&!savedId.isEmpty())selectNew(savedId);
     });
     connect(list,&QListWidget::itemDoubleClicked,&dialog,[&](QListWidgetItem*){dialog.accept();});
     if(dialog.exec()==QDialog::Accepted&&list->currentItem()){

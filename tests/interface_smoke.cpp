@@ -10,6 +10,7 @@
 #include <QInputDialog>
 #include <QListWidget>
 #include <QLineEdit>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QLineF>
@@ -348,32 +349,63 @@ int main(int argc,char **argv){
         dialog->reject();
     });
     presetButton->click();CHECK(recentChecked);
-    bool editorChecked=false;
+    bool editorChecked=false,editorSeen=false,variantSelected=false;
+    QString variantId;
+    QTimer editorTimer;editorTimer.setInterval(25);
+    QTimer previewTimer;previewTimer.setInterval(25);
+    int editorTicks=0,previewTicks=0;
+    QObject::connect(&previewTimer,&QTimer::timeout,&window,[&]{
+        auto *editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!editor||editor->objectName()!="brushEditor")return;
+        auto *buttons=editor->findChild<QDialogButtonBox*>("brushVariantButtons");
+        auto *preview=editor->findChild<QLabel*>("brushVariantPreview");
+        if(buttons&&preview&&buttons->button(QDialogButtonBox::Save)->isEnabled()&&!preview->pixmap().isNull()){
+            previewTimer.stop();editorChecked=true;
+            buttons->button(QDialogButtonBox::Save)->click();
+        } else if(++previewTicks>200){
+            previewTimer.stop();std::fprintf(stderr,"Brush variant preview did not become ready\n");editor->reject();
+        }
+    });
+    QObject::connect(&editorTimer,&QTimer::timeout,&window,[&]{
+        auto *editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!editor||editor->objectName()!="brushEditor"){
+            if(++editorTicks>200){editorTimer.stop();if(editor)editor->reject();}
+            return;
+        }
+        editorTimer.stop();editorSeen=true;
+        auto *spacing=editor->findChild<QDoubleSpinBox*>("brushSpacing");
+        auto *flow=editor->findChild<QDoubleSpinBox*>("brushFlow");
+        auto *automatic=editor->findChild<QCheckBox*>("brushAutoSpacing");
+        auto *name=editor->findChild<QLineEdit*>("brushVariantName");
+        auto *buttons=editor->findChild<QDialogButtonBox*>("brushVariantButtons");
+        if(!spacing||!flow||!automatic||!name||!buttons){
+            std::fprintf(stderr,"Brush editor controls are missing\n");editor->reject();return;
+        }
+        automatic->setChecked(false);spacing->setValue(0.5);flow->setValue(0.75);name->setText("UI custom brush");
+        previewTimer.start();
+    });
     QTimer::singleShot(0,&window,[&]{
         auto *catalog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        if(!catalog)return;
+        if(!catalog||catalog->objectName()!="brushCatalog")return;
         auto *customize=catalog->findChild<QPushButton*>("customizeBrush");
         auto *engine=catalog->findChild<QComboBox*>("brushEngine");
-        if(!customize||!engine){catalog->reject();return;}
-        QTimer::singleShot(0,&window,[&]{
-            auto *editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if(!editor||editor->objectName()!="brushEditor")return;
-            auto *spacing=editor->findChild<QDoubleSpinBox*>("brushSpacing");
-            auto *flow=editor->findChild<QDoubleSpinBox*>("brushFlow");
-            auto *name=editor->findChild<QLineEdit*>("brushVariantName");
-            auto *buttons=editor->findChild<QDialogButtonBox*>();
-            if(!spacing||!flow||!name||!buttons){editor->reject();return;}
-            spacing->setValue(0.5);flow->setValue(0.75);name->setText("UI custom brush");
-            QTimer::singleShot(250,editor,[&,buttons]{
-                editorChecked=buttons->button(QDialogButtonBox::Save)->isEnabled();
-                if(editorChecked)buttons->button(QDialogButtonBox::Save)->click();
-                else buttons->button(QDialogButtonBox::Cancel)->click();
-            });
-        });
-        customize->click();
-        if(editorChecked)catalog->accept();else catalog->reject();
+        auto *list=catalog->findChild<QListWidget*>("brushList");
+        if(!customize||!engine||!list){catalog->reject();return;}
+        for(int i=0;i<list->count();++i)
+            if(list->item(i)->data(Qt::UserRole).toString()==selectedPreset){list->setCurrentRow(i);break;}
+        if(!customize->isEnabled()){std::fprintf(stderr,"Customize is disabled\n");catalog->reject();return;}
+        editorTimer.start();customize->click();editorTimer.stop();previewTimer.stop();
+        if(editorChecked&&list->currentItem()){
+            variantId=list->currentItem()->data(Qt::UserRole).toString();
+            variantSelected=!variantId.isEmpty()&&variantId!=selectedPreset&&list->currentItem()->data(Qt::UserRole+2).toString()=="UI custom brush";
+        }
+        if(variantSelected)catalog->accept();else catalog->reject();
     });
-    presetButton->click();CHECK(editorChecked&&canvas->preset!=selectedPreset);
+    presetButton->click();
+    CHECK(editorSeen);
+    CHECK(editorChecked);
+    CHECK(variantSelected);
+    CHECK(canvas->preset==variantId);
     select->click();
     auto *clearSelection=window.findChild<QPushButton*>("clearSelection");CHECK(clearSelection);
     clearSelection->click();brush->click();
