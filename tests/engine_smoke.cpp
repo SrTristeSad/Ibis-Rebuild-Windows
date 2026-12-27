@@ -2,6 +2,7 @@
 #include <rebuild/Document.h>
 #include <QApplication>
 #include <QTemporaryDir>
+#include <QSet>
 #include <QFile>
 #include <QDataStream>
 #include <QStandardPaths>
@@ -962,7 +963,7 @@ static int test_presets() {
     CHECK(!brushes.isEmpty());
     QString nativeId;
     for (const auto &entry : brushes) {
-        CHECK(!entry.id.isEmpty() && entry.engine=="paintbrush");
+        CHECK(!entry.id.isEmpty() && !entry.engine.isEmpty());
         if (entry.name.contains("Basic-5 Size",Qt::CaseInsensitive)) nativeId=entry.id;
     }
     CHECK(!nativeId.isEmpty());
@@ -1076,6 +1077,84 @@ static int test_presets() {
     CHECK(batch.stroke({{20,25},{50,25},{20,25}},nativeBrush));
     CHECK(basicPreview==batch.projection());
     CHECK(basic.finishStroke() && basic.projection()==basicPreview);
+
+    // Edit native properties without changing the installed original.
+    const auto originalOptions=live.brushPresetOptions(nativeId);
+    CHECK(originalOptions && originalOptions->pixelDynamics && originalOptions->tipAvailable);
+    auto options=*originalOptions;
+    options.autoSpacing=false;options.spacing=0.75;options.flow=0.65;
+    options.angle=25;options.sizeDynamics=false;
+    if(options.automaticTip){options.shape=1;options.ratio=0.5;options.hardness=0.8;}
+    nativeBrush.size=24;nativeBrush.opacity=100;
+    const auto sampleBefore=live.previewBrushVariant(nativeId,*originalOptions,nativeBrush);
+    const auto sampleEdited=live.previewBrushVariant(nativeId,options,nativeBrush);
+    CHECK(!sampleBefore.isNull()&&!sampleEdited.isNull()&&sampleBefore!=sampleEdited);
+    const auto textures=live.brushTextures();
+    CHECK(!textures.isEmpty());
+    options.textureEnabled=true;options.textureId=textures.first().id;
+    options.textureScale=0.75;
+    CHECK(!live.previewBrushVariant(nativeId,options,nativeBrush).isNull());
+    const auto custom=live.createBrushVariant(nativeId,"Rebuild test variant",options);
+    CHECK(!custom.isEmpty()&&custom!=nativeId);
+    const auto customOptions=live.brushPresetOptions(custom);
+    CHECK(customOptions && qAbs(customOptions->spacing-0.75)<0.01);
+    CHECK(qAbs(customOptions->flow-0.65)<0.01&&!customOptions->sizeDynamics);
+    CHECK(customOptions->textureEnabled && customOptions->textureId==options.textureId);
+    CHECK(live.brushPresetOptions(nativeId)->spacing==originalOptions->spacing);
+    CHECK(live.brushPresetOptions(nativeId)->sizeDynamics==originalOptions->sizeDynamics);
+    const auto restoredTexture=live.brushPresetOptions(custom);
+    CHECK(restoredTexture && restoredTexture->textureEnabled);
+    QTemporaryDir brushesFolder;CHECK(brushesFolder.isValid());
+    const auto presetPath=brushesFolder.filePath("variant.kpp");
+    CHECK(live.exportBrushPreset(custom,presetPath));
+    const auto imported=live.importBrushPreset(presetPath);
+    CHECK(!imported.isEmpty()&&live.brushPresetOptions(imported)->textureEnabled);
+    CHECK(live.initializeBrushPresets()&&live.brushPresetOptions(custom).has_value());
+    options.spacing=0;
+    CHECK(live.createBrushVariant(nativeId,"Invalid",options).isEmpty());
+
+    // Additional installed engines must render native strokes, and pixel
+    // replacement engines are deliberately excluded from eraser selection.
+    QSet<QString> testedEngines, visibleEngines;
+    for(const auto &entry:brushes) {
+        if(entry.engine=="paintbrush"||testedEngines.contains(entry.engine))continue;
+        testedEngines.insert(entry.engine);
+        rebuild::Document extra(128,128);
+        CHECK(extra.initializeBrushPresets());
+        CHECK(extra.selectRectangle(QRect(0,0,60,128))&&extra.fill(Qt::red));
+        CHECK(extra.selectRectangle(QRect(60,0,68,128))&&extra.fill(Qt::blue));
+        CHECK(extra.selectRectangle(QRect(16,16,96,96)));
+        const auto before=extra.projection();const int oldHistory=extra.historyIndex();
+        nativeBrush.color=Qt::green;nativeBrush.size=20;
+        CHECK(extra.beginStroke(entry.id,nativeBrush));
+        CHECK(extra.appendStrokeSample({{24,64},0.8,0}));
+        CHECK(extra.appendStrokeSample({{104,64},1,25}));
+        const auto preview=extra.previewStroke();
+        CHECK(!preview.isNull()&&extra.projection()==before&&extra.historyIndex()==oldHistory);
+        CHECK(extra.finishStroke()&&extra.projection()==preview);
+        if(preview!=before)visibleEngines.insert(entry.engine);
+        CHECK(extra.sampleColor(QPoint(4,64),false)==QColor(Qt::red));
+        if(!entry.eraserCompatible) {
+            nativeBrush.eraser=true;CHECK(!extra.beginStroke(entry.id,nativeBrush));nativeBrush.eraser=false;
+        }
+    }
+    CHECK(testedEngines.size()>=3&&visibleEngines.size()>=3);
+
+    // Sparse previews on a large canvas transmit only changed 256px tiles,
+    // rather than repeatedly exporting a growing full-stroke rectangle.
+    rebuild::Document large(4096,4096);
+    CHECK(large.initializeBrushPresets());
+    nativeBrush.size=14;nativeBrush.color=Qt::black;
+    CHECK(large.beginStroke(nativeId,nativeBrush));
+    CHECK(large.appendStrokeSample({{200,200},0.8,0,12,-15,20,0.1}));
+    const auto tiles=large.previewStrokeTiles();
+    CHECK(!tiles.isEmpty()&&tiles.size()<=4);
+    for(const auto &tile:tiles)CHECK(tile.region.width()<=256&&tile.region.height()<=256&&tile.pixels.size()==tile.region.size());
+    CHECK(large.previewStrokeTiles().isEmpty());
+    CHECK(large.appendStrokeSample({{260,210},0.8,20,20,-10,40,0.2}));
+    CHECK(!large.previewStrokeTiles().isEmpty()&&large.historyIndex()==0);
+    CHECK(large.finishStroke()&&large.historyIndex()==1);
+    CHECK(large.sampleColor(QPoint(230,205),false).alpha()>0);
     return EXIT_SUCCESS;
 }
 

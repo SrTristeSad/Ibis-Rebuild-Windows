@@ -2,6 +2,7 @@
 #pragma once
 #include <QWidget>
 #include <QImage>
+#include <QHash>
 #include <QElapsedTimer>
 #include <QTransform>
 #include <QTimer>
@@ -20,7 +21,7 @@ public:
     void applyDeformation();
     bool keepProportions=true;
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
-    bool hasStrokePreview() const { return !strokePreview.isNull(); }
+    bool hasStrokePreview() const { return !strokeTiles.isEmpty(); }
     explicit CanvasView(QWidget *parent=nullptr);
     void setDocument(rebuild::Document *document);
     void reload(const QImage &preview={});
@@ -81,8 +82,9 @@ private:
     void updateDeformationPreview();
     void updateCursor(QPointF pos);
     rebuild::Document *doc=nullptr;
-    QImage rendered, transformPreview, strokePreview;
-    QRect strokePreviewRegion;
+    QImage rendered, transformPreview;
+    QHash<QPoint,rebuild::StrokePreviewTile> strokeTiles;
+    qreal xTilt=0,yTilt=0,stylusRotation=0,tangentialPressure=0;
     QTimer strokeTimer;
     int strokeSampleCount=0;
     rebuild::StrokeSample lastStrokeSample;

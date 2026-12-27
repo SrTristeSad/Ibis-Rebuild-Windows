@@ -14,12 +14,25 @@ histórico à direita.
   alfabética, favoritos e até 16 presets recentes persistentes. Pincel e
   borracha mantêm seus próprios presets, tamanhos, opacidades e estabilização
   durante a sessão, inclusive ao trocar de documento. Eventos de tablet
-  fornecem pressão ao motor nativo dos presets de pixel compatíveis; o
-  pincel básico mantém sua geometria de largura constante.
+  fornecem pressão, inclinação, rotação e pressão tangencial ao motor nativo.
+  A busca pode filtrar por motor. Além de Pixel, o catálogo admite presets
+  compatíveis de mistura de cores, curva, grade, cerdas, hachura, esboço,
+  spray, partículas e deformação a partir das bibliotecas do Krita. Mistura
+  e deformação não entram no catálogo da borracha.
+- Editor de preset nativo: fluxo, ângulo, espaçamento fixo ou automático,
+  formato/proporção/dureza/densidade da ponta automática, dinâmica de
+  tamanho/opacidade e escolha/escala de textura quando o motor oferece
+  suporte. Prévia feita com o motor, importação/exportação .kpp e salvamento
+  de uma nova cópia no catálogo de recursos, preservando o original.
+  A ponta de imagem existente continua utilizável, mas ainda não há
+  importação/edição individual da imagem da ponta.
+  O pincel básico mantém sua geometria de largura constante.
 - Sessão nativa de pintura durante o gesto: uma cópia temporária mantém o
   paint op, a distância e as fontes aleatórias do Krita entre os eventos.
-  A interface atualiza a composição afetada em lotes de aproximadamente
-  40 ms, sem sobrepor um traço genérico. A estabilização centrada aguarda
+  A interface atualiza apenas os blocos de composição modificados (256 ×
+  256 pixels) em lotes de aproximadamente 40 ms, sem sobrepor um traço
+  genérico. Blocos anteriores são mantidos durante o gesto. A confirmação
+  copia somente as regiões sujas na transação nativa. A estabilização centrada aguarda
   pontos futuros e termina a cauda ao soltar. O pincel básico recompõe a
   união do caminho a partir dos pixels originais, mantendo a opacidade em
   sobreposições. Seleção, recorte, mesclagem, simetria e borracha aparecem
@@ -73,8 +86,9 @@ histórico à direita.
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
 Ainda faltam alças de tangente e malha de densidade configurável, prévia econômica em telas
-grandes, importação e edição de presets avançados (outros motores de pincel),
-atalhos configuráveis, ajustes de ergonomia e teste físico com
+grandes para transformação, pincéis que exigem recursos de tela, máscara
+secundária ou composição especial (por exemplo clone, filtro, marcador e
+MyPaint), editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
 
 A CI compila `rebuild-studio`, executa a suíte do adaptador e um teste de
@@ -86,5 +100,5 @@ testa elipse, laço, polígono, varinha mágica, cores similares, combinação d
 espelhamento, escalas independentes, prévia de texto, suavização, perspectiva e malha com múltiplos pontos, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
 uma captura PNG da janela após as transformações de texto. Também verifica
 a prévia nativa de traços sem confirmação, cancelamento, perfis independentes,
-busca, favoritos e recentes. Isso não substitui
+busca, favoritos, recentes, edição e persistência de variantes .kpp, motores adicionais e prévia esparsa em canvas 4096 × 4096. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.

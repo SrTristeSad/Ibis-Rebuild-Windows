@@ -12,7 +12,9 @@ macro(add_subdirectory)
         # The fallback builds exactly the pinned source and only the plugins
         # required by the adapter smoke suite, rather than the editor executable.
         set(_rebuild_native_plugins kritalcmsengine krita_colorspaces_extensions
-            kritadefaultpaintops kritaexample kritacolorsfilters kritablurfilter
+            kritadefaultpaintops kritacolorsmudgepaintop kritadeformpaintop kritacurvepaintop
+            kritagridpaintop kritahairypaintop kritahatchingpaintop kritaparticlepaintop
+            kritasketchpaintop kritaspraypaintop kritaexample kritacolorsfilters kritablurfilter
             kritaconvolutionfilters kritaunsharpfilter kritapixelizefilter
             kritaposterize kritathreshold)
         add_custom_target(rebuild-native-validation DEPENDS rebuild-engine-smoke rebuild-studio rebuild-ui-smoke ${_rebuild_native_plugins})

@@ -456,21 +456,31 @@ void EditorWindow::choosePreset(){
     QDialog dialog(this);dialog.setObjectName("brushCatalog");dialog.setWindowTitle("Pincéis");dialog.resize(480,560);auto *layout=new QVBoxLayout(&dialog);
     auto *search=new QLineEdit;search->setObjectName("brushSearch");search->setPlaceholderText("Buscar pelo nome…");search->setClearButtonEnabled(true);layout->addWidget(search);
     auto *scope=new QComboBox;scope->setObjectName("brushScope");scope->addItems({"Todos","Favoritos","Recentes"});layout->addWidget(scope);
+    auto *engine=new QComboBox;engine->setObjectName("brushEngine");engine->addItem("Todos os motores",QString());
+    const QMap<QString,QString> engineNames{{"paintbrush","Pixel"},{"colorsmudge","Mistura de cores"},
+        {"curvebrush","Curva"},{"gridbrush","Grade"},{"hairybrush","Cerdas"},{"hatchingbrush","Hachura"},
+        {"sketchbrush","Esboço"},{"spraybrush","Spray"},{"particlebrush","Partículas"},{"deformbrush","Deformação"}};
+    for(auto it=engineNames.cbegin();it!=engineNames.cend();++it)engine->addItem(it.value(),it.key());
+    layout->addWidget(engine);
     auto *list=new QListWidget;list->setObjectName("brushList");list->setIconSize(QSize(52,52));layout->addWidget(list,1);
     auto *summary=new QLabel;layout->addWidget(summary);
     auto *favorite=button("Adicionar aos favoritos","brushFavorite");layout->addWidget(favorite);
+    auto *actions=new QHBoxLayout;layout->addLayout(actions);
+    auto *customize=button("Personalizar","customizeBrush"),*importPreset=button("Importar .kpp","importBrushPreset"),*exportPreset=button("Exportar .kpp","exportBrushPreset");
+    for(auto *b:{customize,importPreset,exportPreset})actions->addWidget(b);
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     auto updateActions=[&]{
         auto *item=list->currentItem();
         buttons->button(QDialogButtonBox::Ok)->setEnabled(item!=nullptr);
-        favorite->setEnabled(item&&!item->data(Qt::UserRole).toString().isEmpty());
+        const bool native=item&&!item->data(Qt::UserRole).toString().isEmpty();
+        favorite->setEnabled(native);customize->setEnabled(native);exportPreset->setEnabled(native);
         favorite->setText(item&&item->data(Qt::UserRole+1).toBool()?"Remover dos favoritos":"Adicionar aos favoritos");
     };
     auto populate=[&](const QString &selected){
         list->clear();
         const auto query=search->text().trimmed();
-        if(scope->currentIndex()==0 && QStringLiteral("Pincel básico").contains(query,Qt::CaseInsensitive)) {
+        if(scope->currentIndex()==0 && engine->currentData().toString().isEmpty() && QStringLiteral("Pincel básico").contains(query,Qt::CaseInsensitive)) {
             auto *basic=new QListWidgetItem("Pincel básico",list);
             basic->setData(Qt::UserRole,QString());basic->setData(Qt::UserRole+2,basic->text());
             if(selected.isEmpty())list->setCurrentItem(basic);
@@ -478,10 +488,12 @@ void EditorWindow::choosePreset(){
         const auto entries=scope->currentIndex()==2?ui->document->recentBrushPresets():
             ui->document->brushPresets(scope->currentIndex()==1);
         for(const auto &preset:entries){
-            if(!preset.name.contains(query,Qt::CaseInsensitive))continue;
+            if(!preset.name.contains(query,Qt::CaseInsensitive) ||
+               (ui->tool==Tool::Eraser&&!preset.eraserCompatible) ||
+               (!engine->currentData().toString().isEmpty()&&engine->currentData().toString()!=preset.engine))continue;
             auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(preset.thumbnail)),(preset.favorite?"★ ":"")+preset.name,list);
             item->setData(Qt::UserRole,preset.id);item->setData(Qt::UserRole+1,preset.favorite);
-            item->setData(Qt::UserRole+2,preset.name);
+            item->setData(Qt::UserRole+2,preset.name);item->setToolTip(engineNames.value(preset.engine,preset.engine));
             if(preset.id==selected)list->setCurrentItem(item);
         }
         if(!list->currentItem()&&list->count())list->setCurrentRow(0);
@@ -493,8 +505,91 @@ void EditorWindow::choosePreset(){
     populate(ui->canvas->preset);
     connect(search,&QLineEdit::textChanged,&dialog,[&]{populate(selectedId());});
     connect(scope,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[&]{populate(selectedId());});
+    connect(engine,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[&]{populate(selectedId());});
     connect(favorite,&QPushButton::clicked,&dialog,[&]{auto *item=list->currentItem();if(!item)return;const auto id=item->data(Qt::UserRole).toString();
         if(!id.isEmpty()){if(ui->document->setBrushFavorite(id,!item->data(Qt::UserRole+1).toBool()))populate(id);else warn("Não foi possível salvar o favorito.");}});
+    auto selectNew=[&](const QString &id) {
+        const QSignalBlocker a(search),b(scope),c(engine);
+        search->clear();scope->setCurrentIndex(0);engine->setCurrentIndex(0);populate(id);
+    };
+    connect(importPreset,&QPushButton::clicked,&dialog,[&]{
+        const auto path=QFileDialog::getOpenFileName(&dialog,"Importar pincel",{},"Pincel do Krita (*.kpp)");
+        if(path.isEmpty())return;
+        const auto id=ui->document->importBrushPreset(path);
+        if(id.isEmpty())QMessageBox::warning(&dialog,"Importação","Preset inválido ou motor não compatível.");
+        else selectNew(id);
+    });
+    connect(exportPreset,&QPushButton::clicked,&dialog,[&]{
+        const auto id=selectedId();if(id.isEmpty())return;
+        auto path=QFileDialog::getSaveFileName(&dialog,"Exportar pincel",{},"Pincel do Krita (*.kpp)");
+        if(path.isEmpty())return;
+        if(!path.endsWith(".kpp",Qt::CaseInsensitive))path+=".kpp";
+        if(!ui->document->exportBrushPreset(id,path))QMessageBox::warning(&dialog,"Exportação","Não foi possível salvar o preset.");
+    });
+    connect(customize,&QPushButton::clicked,&dialog,[&]{
+        const auto id=selectedId();const auto original=ui->document->brushPresetOptions(id);
+        if(!original)return;
+        QDialog editor(&dialog);editor.setObjectName("brushEditor");editor.setWindowTitle("Personalizar pincel");editor.resize(450,520);
+        auto *layout=new QVBoxLayout(&editor);auto *preview=new QLabel;preview->setObjectName("brushVariantPreview");
+        preview->setMinimumHeight(120);preview->setAlignment(Qt::AlignCenter);preview->setStyleSheet("background:#cbd3db; color:#27313c;");
+        layout->addWidget(preview);
+        auto *scroll=new QScrollArea;scroll->setWidgetResizable(true);layout->addWidget(scroll,1);
+        auto *panel=new QWidget;auto *form=new QFormLayout(panel);scroll->setWidget(panel);
+        auto *name=new QLineEdit(list->currentItem()->data(Qt::UserRole+2).toString()+" — cópia");name->setObjectName("brushVariantName");name->setMaxLength(128);form->addRow("Nome da cópia",name);
+        auto *timer=new QTimer(&editor);timer->setSingleShot(true);timer->setInterval(180);
+        auto value=*original;
+        auto numeric=[&](const QString &label,const QString &object,qreal lo,qreal hi,qreal step,qreal initial,qreal rebuild::BrushPresetOptions::*member){
+            auto *field=new QDoubleSpinBox;field->setObjectName(object);field->setDecimals(2);field->setRange(lo,hi);field->setSingleStep(step);field->setValue(initial);form->addRow(label,field);
+            connect(field,qOverload<double>(&QDoubleSpinBox::valueChanged),&editor,[&,member](double v){value.*member=v;timer->start();});
+            return field;
+        };
+        auto check=[&](const QString &label,const QString &object,bool initial,bool rebuild::BrushPresetOptions::*member){
+            auto *field=new QCheckBox;field->setObjectName(object);field->setChecked(initial);form->addRow(label,field);
+            connect(field,&QCheckBox::toggled,&editor,[&,member](bool v){value.*member=v;timer->start();});return field;
+        };
+        if(value.pixelDynamics)numeric("Fluxo (0–1)","brushFlow",0,1,0.05,value.flow,&rebuild::BrushPresetOptions::flow);
+        if(value.tipAvailable){
+            numeric("Ângulo (°)","brushAngle",-360,360,5,value.angle,&rebuild::BrushPresetOptions::angle);
+            numeric("Espaçamento (× diâmetro)","brushSpacing",0.01,5,0.05,value.spacing,&rebuild::BrushPresetOptions::spacing);
+            check("Espaçamento automático","brushAutoSpacing",value.autoSpacing,&rebuild::BrushPresetOptions::autoSpacing);
+            numeric("Coeficiente automático","brushAutoSpacingCoeff",0.1,10,0.1,value.autoSpacingCoeff,&rebuild::BrushPresetOptions::autoSpacingCoeff);
+        }
+        if(value.automaticTip){
+            auto *shape=new QComboBox;shape->setObjectName("brushTipShape");shape->addItems({"Circular","Retangular"});shape->setCurrentIndex(value.shape);form->addRow("Ponta",shape);
+            connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),&editor,[&](int v){value.shape=v;timer->start();});
+            numeric("Proporção","brushTipRatio",0.05,1,0.05,value.ratio,&rebuild::BrushPresetOptions::ratio);
+            numeric("Dureza","brushHardness",0,1,0.05,value.hardness,&rebuild::BrushPresetOptions::hardness);
+            numeric("Densidade","brushDensity",0.01,1,0.05,value.density,&rebuild::BrushPresetOptions::density);
+        }
+        if(value.pixelDynamics){
+            check("Dinâmica do tamanho","brushSizeDynamics",value.sizeDynamics,&rebuild::BrushPresetOptions::sizeDynamics);
+            check("Dinâmica da opacidade","brushOpacityDynamics",value.opacityDynamics,&rebuild::BrushPresetOptions::opacityDynamics);
+            auto *texture=new QComboBox;texture->setObjectName("brushTexture");
+            texture->addItem("Sem textura",QString());
+            for(const auto &pattern:ui->document->brushTextures())texture->addItem(QIcon(QPixmap::fromImage(pattern.thumbnail)),pattern.name,pattern.id);
+            if(value.textureEnabled&&texture->findData(value.textureId)<0)texture->addItem("Textura original do preset",value.textureId);
+            texture->setCurrentIndex(value.textureEnabled?qMax(0,texture->findData(value.textureId)):0);form->addRow("Textura",texture);
+            connect(texture,qOverload<int>(&QComboBox::currentIndexChanged),&editor,[&,texture](int i){value.textureEnabled=i>0;value.textureId=texture->currentData().toString();timer->start();});
+            numeric("Escala da textura","brushTextureScale",0.05,10,0.1,value.textureScale,&rebuild::BrushPresetOptions::textureScale);
+        }
+        if(!value.tipAvailable&&!value.pixelDynamics)form->addRow(new QLabel("Este motor permite criar uma cópia, mas não oferece os parâmetros de ponta deste editor."));
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+        buttons->button(QDialogButtonBox::Save)->setText("Salvar cópia");
+        auto renderPreview=[&]{
+            auto brush=ui->canvas->brush;brush.eraser=false;brush.size=36;
+            const auto image=ui->document->previewBrushVariant(id,value,brush);
+            if(image.isNull()){preview->setText("Prévia indisponível");buttons->button(QDialogButtonBox::Save)->setEnabled(false);}
+            else {preview->setPixmap(QPixmap::fromImage(image));buttons->button(QDialogButtonBox::Save)->setEnabled(true);}
+        };
+        connect(timer,&QTimer::timeout,&editor,renderPreview);
+        connect(buttons,&QDialogButtonBox::rejected,&editor,&QDialog::reject);
+        connect(buttons,&QDialogButtonBox::accepted,&editor,[&]{
+            timer->stop();const auto copy=ui->document->createBrushVariant(id,name->text(),value);
+            if(copy.isEmpty())QMessageBox::warning(&editor,"Pincel","Não foi possível salvar a cópia.");
+            else {selectNew(copy);editor.accept();}
+        });
+        renderPreview();editor.exec();timer->stop();
+    });
     connect(list,&QListWidget::itemDoubleClicked,&dialog,[&](QListWidgetItem*){dialog.accept();});
     if(dialog.exec()==QDialog::Accepted&&list->currentItem()){
         auto &profile=ui->profile();

@@ -3,6 +3,10 @@
 #include "ProjectFormat.h"
 #include "ImageFormat.h"
 #include <QSaveFile>
+#include <QBuffer>
+#include <QDomDocument>
+#include <QRegion>
+#include <QUuid>
 #include <QFile>
 #include <QFileInfo>
 #include <KoColor.h>
@@ -275,11 +279,110 @@ bool initializeNativeBrushResources() {
     return ready;
 }
 
-bool supportedPreset(const KisPaintOpPresetSP &preset) {
-    return preset && preset->valid() && preset->settings()
-        && preset->paintOp().id() == "paintbrush"
-        && !preset->hasMaskingPreset() && preset->requiredCanvasResources().isEmpty();
+bool eraserEngine(const QString &engine) {
+    // These engines apply the supplied painter's composite mode. Smudge
+    // and deform intentionally read/replace pixels instead of erasing.
+    return engine=="paintbrush" || engine=="curvebrush" || engine=="gridbrush" ||
+           engine=="hairybrush" || engine=="hatchingbrush" || engine=="sketchbrush" ||
+           engine=="spraybrush" || engine=="particlebrush";
 }
+bool supportedPreset(const KisPaintOpPresetSP &preset) {
+    if (!preset || !preset->valid() || !preset->settings()) return false;
+    const auto engine=preset->paintOp().id();
+    return (eraserEngine(engine)||engine=="colorsmudge"||engine=="deformbrush") &&
+        KisPaintOpRegistry::instance()->contains(engine) &&
+        !preset->hasMaskingPreset() && preset->requiredCanvasResources().isEmpty();
+}
+QDomDocument brushDefinition(const KisPaintOpSettingsSP &settings) {
+    QDomDocument doc;
+    doc.setContent(settings->getString("brush_definition"));
+    return doc;
+}
+BrushPresetOptions readBrushOptions(const KisPaintOpPresetSP &preset) {
+    const auto settings=preset->settings();
+    const auto doc=brushDefinition(settings);
+    const auto tip=doc.firstChildElement("Brush");
+    const auto generator=tip.firstChildElement("MaskGenerator");
+    BrushPresetOptions options;
+    options.pixelDynamics=preset->paintOp().id()=="paintbrush";
+    options.tipAvailable=!tip.isNull();
+    options.automaticTip=options.tipAvailable&&!generator.isNull();
+    options.flow=settings->paintOpFlow();
+    options.angle=options.tipAvailable?settings->paintOpAngle():0;
+    options.spacing=tip.attribute("spacing","0.25").toDouble();
+    options.autoSpacing=tip.attribute("useAutoSpacing","0").toInt()!=0;
+    options.autoSpacingCoeff=tip.attribute("autoSpacingCoeff","1").toDouble();
+    options.shape=generator.attribute("type","circle")=="circle"?0:1;
+    options.ratio=generator.attribute("ratio","1").toDouble();
+    options.hardness=qMax(generator.attribute("hfade","1").toDouble(),generator.attribute("vfade","1").toDouble());
+    options.density=tip.attribute("density","1").toDouble();
+    options.sizeDynamics=settings->getBool("PressureSize",true)&&settings->getBool("SizeUseCurve",true);
+    options.opacityDynamics=settings->getBool("PressureOpacity",true)&&settings->getBool("OpacityUseCurve",true);
+    options.textureEnabled=settings->getBool("Texture/Pattern/Enabled");
+    options.textureScale=settings->getDouble("Texture/Pattern/Scale",1);
+    options.textureId=settings->getString("Texture/Pattern/PatternMD5Sum");
+    if(options.textureId.isEmpty())
+        options.textureId=QString::fromLatin1(QByteArray::fromBase64(settings->getString("Texture/Pattern/PatternMD5").toLatin1()).toHex());
+    return options;
+}
+bool within(qreal value,qreal lo,qreal hi) {return qIsFinite(value)&&value>=lo&&value<=hi;}
+KisPaintOpPresetSP editedPreset(const KisPaintOpPresetSP &base,const BrushPresetOptions &options) {
+    if (!supportedPreset(base)) return {};
+    const auto previous=readBrushOptions(base);
+    if (!within(options.flow,0,1) || (previous.tipAvailable&&
+        (!within(options.angle,-360,360)||!within(options.spacing,0.01,5)||
+         !within(options.autoSpacingCoeff,0.1,10))) ||
+        (previous.automaticTip&&(!within(options.ratio,0.05,1)||!within(options.hardness,0,1)||
+         !within(options.density,0.01,1)||(options.shape!=0&&options.shape!=1))) ||
+        (previous.pixelDynamics&&!within(options.textureScale,0.05,10))) return {};
+    auto preset=base->clone().dynamicCast<KisPaintOpPreset>();
+    if (!preset) return {};
+    auto settings=preset->settings();
+    settings->setPaintOpFlow(options.flow);
+    if (previous.tipAvailable) {
+        auto doc=brushDefinition(settings);
+        auto tip=doc.firstChildElement("Brush");
+        tip.setAttribute("spacing",QString::number(options.spacing));
+        tip.setAttribute("useAutoSpacing",options.autoSpacing?1:0);
+        tip.setAttribute("autoSpacingCoeff",QString::number(options.autoSpacingCoeff));
+        if (previous.automaticTip) {
+            auto generator=tip.firstChildElement("MaskGenerator");
+            if(options.shape!=previous.shape)generator.setAttribute("type",options.shape==0?"circle":"rct");
+            if(options.ratio!=previous.ratio)generator.setAttribute("ratio",QString::number(options.ratio));
+            if(options.hardness!=previous.hardness) {
+                generator.setAttribute("hfade",QString::number(options.hardness));
+                generator.setAttribute("vfade",QString::number(options.hardness));
+            }
+            tip.setAttribute("density",QString::number(options.density));
+        }
+        settings->setProperty("brush_definition",doc.toString());
+        settings->setPaintOpAngle(options.angle);
+    }
+    if (previous.pixelDynamics) {
+        if(options.sizeDynamics!=previous.sizeDynamics) {
+            settings->setProperty("PressureSize",options.sizeDynamics);
+            settings->setProperty("SizeUseCurve",options.sizeDynamics);
+        }
+        if(options.opacityDynamics!=previous.opacityDynamics) {
+            settings->setProperty("PressureOpacity",options.opacityDynamics);
+            settings->setProperty("OpacityUseCurve",options.opacityDynamics);
+        }
+        if(options.textureEnabled && (options.textureId!=previous.textureId || !previous.textureEnabled)) {
+            auto pattern=KisGlobalResourcesInterface::instance()->source<KoPattern>(ResourceType::Patterns)
+                .bestMatch(options.textureId,QString(),QString());
+            if(!pattern || pattern->md5Sum()!=options.textureId) return {};
+            settings->setProperty("Texture/Pattern/PatternMD5",QString::fromLatin1(QByteArray::fromHex(options.textureId.toLatin1()).toBase64()));
+            settings->setProperty("Texture/Pattern/PatternMD5Sum",options.textureId);
+            settings->setProperty("Texture/Pattern/PatternFileName",pattern->filename());
+            settings->setProperty("Texture/Pattern/Name",pattern->name());
+            settings->removeProperty("Texture/Pattern/Pattern");
+        }
+        settings->setProperty("Texture/Pattern/Enabled",options.textureEnabled);
+        settings->setProperty("Texture/Pattern/Scale",options.textureScale);
+    }
+    return supportedPreset(preset)?preset:KisPaintOpPresetSP{};
+}
+
 
 // The standalone adapter must also work before any editor UI is created.
 // A default QSettings object cannot persist preferences on Windows when
@@ -416,6 +519,7 @@ struct PendingStroke {
     KisNodeSP node;
     KisPaintDeviceSP work;
     QRect dirty;
+    QRegion changedTiles,dirtyRegion;
     bool noInk=false;
     KisFakeRunnableStrokeJobsExecutor runner{KisFakeRunnableStrokeJobsExecutor::AllowBarrierJobs};
     KisStrokeRandomSource random;
@@ -1345,7 +1449,7 @@ QVector<NativeBrushPreset> Document::brushPresets(bool favoritesOnly) const {
         const bool favorite = favorites.contains(it.key());
         if (favoritesOnly && !favorite) continue;
         result.append({it.key(), it.value()->name(), it.value()->paintOp().id(),
-                       it.value()->image(), favorite});
+                       it.value()->image(), favorite,eraserEngine(it.value()->paintOp().id())});
     }
     std::sort(result.begin(),result.end(),[](const NativeBrushPreset &a,const NativeBrushPreset &b){
         const int order=a.name.compare(b.name,Qt::CaseInsensitive);
@@ -1369,7 +1473,7 @@ QVector<NativeBrushPreset> Document::recentBrushPresets() const {
     QVector<NativeBrushPreset> result;
     for (const auto &id:ids) {
         const auto preset=d->presets.value(id);
-        if (preset) result.append({id,preset->name(),preset->paintOp().id(),preset->image(),favorites.contains(id)});
+        if (preset) result.append({id,preset->name(),preset->paintOp().id(),preset->image(),favorites.contains(id),eraserEngine(preset->paintOp().id())});
     }
     return result;
 }
@@ -1381,6 +1485,65 @@ bool Document::rememberBrushPreset(const QString &id) {
     while (ids.size()>16) ids.removeLast();
     settings.setValue("brushes/recent",ids);settings.sync();
     return settings.status()==QSettings::NoError;
+}
+std::optional<BrushPresetOptions> Document::brushPresetOptions(const QString &id) const {
+    const auto preset=d->presets.value(id);
+    if (!supportedPreset(preset)) return std::nullopt;
+    return readBrushOptions(preset);
+}
+QVector<BrushTexture> Document::brushTextures() const {
+    QVector<BrushTexture> textures;
+    if(d->presets.isEmpty())return textures;
+    KisResourceModel model(ResourceType::Patterns);
+    for(int i=0;i<model.rowCount();++i) {
+        auto pattern=model.resourceForIndex(model.index(i,0)).dynamicCast<KoPattern>();
+        if(pattern && pattern->valid()&&!pattern->md5Sum().isEmpty())
+            textures.append({pattern->md5Sum(),pattern->name(),pattern->pattern().scaled(48,48,Qt::KeepAspectRatio,Qt::SmoothTransformation)});
+    }
+    std::sort(textures.begin(),textures.end(),[](const BrushTexture &a,const BrushTexture &b){return a.name.compare(b.name,Qt::CaseInsensitive)<0;});
+    return textures;
+}
+QString Document::createBrushVariant(const QString &id,const QString &name,const BrushPresetOptions &options) {
+    if(name.trimmed().isEmpty()||name.size()>128) return {};
+    auto preset=editedPreset(d->presets.value(id),options);
+    if(!preset)return {};
+    preset->setName(name.trimmed());
+    QBuffer buffer;buffer.open(QIODevice::ReadWrite);
+    if(!preset->saveToDevice(&buffer)||!buffer.seek(0))return {};
+    const auto filename="Rebuild-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".kpp";
+    auto stored=KisResourceLocator::instance()->importResourceDeduplicateFileName(ResourceType::PaintOpPresets,filename,&buffer).dynamicCast<KisPaintOpPreset>();
+    if(!supportedPreset(stored)||stored->md5Sum().isEmpty())return {};
+    const QString result="preset:"+stored->md5Sum();d->presets.insert(result,stored);return result;
+}
+QImage Document::previewBrushVariant(const QString &id,const BrushPresetOptions &options,const Brush &brush) const {
+    auto preset=editedPreset(d->presets.value(id),options);
+    if(!preset||!validBrush(brush))return {};
+    Document sample(320,120);
+    sample.d->presets.insert(id,preset);
+    Brush style=brush;style.size=qMin(48.0,style.size);
+    style.eraser=false;
+    QVector<StrokeSample> points;
+    for(int i=0;i<=24;++i)
+        points.append({QPointF(30+i*10,60+18*std::sin(i*0.26)),0.15+0.85*i/24.,qreal(i*12)});
+    return sample.strokePreset(id,points,style)?sample.projection():QImage{};
+}
+QString Document::importBrushPreset(const QString &path) {
+    if(!initializeNativeBrushResources()||!path.endsWith(".kpp",Qt::CaseInsensitive))return {};
+    QFile file(path);
+    if(!file.open(QIODevice::ReadOnly)||file.size()<=0||file.size()>32*1024*1024)return {};
+    auto candidate=KisPaintOpPresetSP(new KisPaintOpPreset(QFileInfo(path).fileName()));
+    if(!candidate->loadFromDevice(&file,KisGlobalResourcesInterface::instance())||
+       !supportedPreset(candidate)||!file.seek(0))return {};
+    auto stored=KisResourceLocator::instance()->importResourceDeduplicateFileName(ResourceType::PaintOpPresets,QFileInfo(path).fileName(),&file).dynamicCast<KisPaintOpPreset>();
+    if(!supportedPreset(stored)||stored->md5Sum().isEmpty())return {};
+    const QString id="preset:"+stored->md5Sum();d->presets.insert(id,stored);return id;
+}
+bool Document::exportBrushPreset(const QString &id,const QString &path) const {
+    auto original=d->presets.value(id);
+    if(!supportedPreset(original)||!path.endsWith(".kpp",Qt::CaseInsensitive))return false;
+    auto copy=original->clone().dynamicCast<KisPaintOpPreset>();
+    QSaveFile file(path);
+    return copy&&file.open(QIODevice::WriteOnly)&&copy->saveToDevice(&file)&&file.commit();
 }
 QVector<StrokeSample> Document::stabilizeStroke(const QVector<StrokeSample> &samples, int strength) {
     if (samples.size() < 3 || strength <= 0) return samples;
@@ -1529,6 +1692,7 @@ QVector<QPointF> Document::snapStroke(const QVector<QPointF> &points) const {
 bool Document::beginStroke(const QString &id,const Brush &brush,int stabilization) {
     if (d->pendingStroke || !d->paintable(d->active) || !validBrush(brush) ||
         stabilization<0 || stabilization>100 || (!id.isEmpty()&&!d->presets.contains(id))) return false;
+    if(!id.isEmpty()&&brush.eraser&&!eraserEngine(d->presets.value(id)->paintOp().id()))return false;
     auto node=d->layers[d->active];
     if (!node->visible() || !node->isEditable(true)) return false;
     auto session=std::make_unique<PendingStroke>();
@@ -1551,14 +1715,16 @@ bool Document::beginStroke(const QString &id,const Brush &brush,int stabilizatio
             preset->settings()->setProperty("PaintOpAction",1);
             preset->settings()->setPaintOpSize(brush.size);
             preset->settings()->setPaintOpOpacity(brush.opacity/100.0);
-            preset->settings()->setPaintOpCompositeOp(brush.eraser?COMPOSITE_ERASE:COMPOSITE_OVER);
+            const QString composite=brush.eraser?COMPOSITE_ERASE:
+                preset->paintOp().id()=="deformbrush"?COMPOSITE_COPY:COMPOSITE_OVER;
+            preset->settings()->setPaintOpCompositeOp(composite);
             session->painter=std::make_unique<KisPainter>(session->work,d->selection);
             auto &painter=*session->painter;
             painter.setRunnableStrokeJobsInterface(&session->runner);
             painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
             painter.setPaintColor(KoColor(brush.color,session->work->colorSpace()));
             painter.setBackgroundColor(KoColor(Qt::white,session->work->colorSpace()));
-            painter.setCompositeOpId(brush.eraser?COMPOSITE_ERASE:COMPOSITE_OVER);
+            painter.setCompositeOpId(composite);
             painter.setOpacityF(brush.opacity/100.0);
             painter.setChannelFlags(node->channelLockFlags());
             painter.setPaintOpPreset(preset,session->node,session->image);
@@ -1574,6 +1740,8 @@ bool Document::appendStrokeSample(const StrokeSample &sample) {
         !QRectF(d->image->bounds()).contains(sample.position) ||
         !qIsFinite(sample.pressure) || sample.pressure<0 || sample.pressure>1 ||
         !qIsFinite(sample.timeMs) || sample.timeMs<0 ||
+        !within(sample.xTilt,-60,60)||!within(sample.yTilt,-60,60)||
+        !within(sample.rotation,-360,360)||!within(sample.tangentialPressure,-1,1)||
         (!s->samples.isEmpty() && sample.timeMs<s->samples.last().timeMs)) return false;
     s->samples.append(sample);
     return true;
@@ -1594,10 +1762,12 @@ bool Document::renderPendingStroke(bool final) {
     const auto snapped=snapStroke(positions);
     if (snapped.size()!=ready) return false;
     QRect changed;
+    QRegion frameChanges;
     if (s->painter) {
         for (int i=s->processed;i<ready;++i) {
-            KisPaintInformation info(snapped[i],smoothed[i].pressure);
-            info.setCurrentTime(smoothed[i].timeMs);
+            KisPaintInformation info(snapped[i],smoothed[i].pressure,smoothed[i].xTilt,
+                smoothed[i].yTilt,smoothed[i].rotation,smoothed[i].tangentialPressure,1,
+                smoothed[i].timeMs,0);
             info.setRandomSource(s->random.source());
             info.setPerStrokeRandomSource(s->random.perStrokeSource());
             if (s->previous) s->painter->paintLine(*s->previous,info,&s->distance);
@@ -1605,7 +1775,10 @@ bool Document::renderPendingStroke(bool final) {
             s->previous.emplace(info);
         }
         if (!drainPreset(*s)) return false;
-        for (const auto &rect:s->painter->takeDirtyRegion()) changed |= rect.intersected(d->image->bounds());
+        for (const auto &rect:s->painter->takeDirtyRegion()) {
+            const auto clipped=rect.intersected(d->image->bounds());
+            changed |= clipped;frameChanges |= clipped;
+        }
     } else {
         // The basic brush is a single filled geometric path: replay its
         // union from the original pixels, otherwise overlapping segments
@@ -1616,11 +1789,13 @@ bool Document::renderPendingStroke(bool final) {
                                d->layers[d->active]->channelLockFlags(),d->image->bounds());
         // A smoothed path can shrink between frames; refresh the old area too.
         changed |= s->dirty;
+        frameChanges |= changed;
     }
     s->processed=ready;
-    s->dirty |= changed;
-    if (!changed.isEmpty()) {
-        s->node->setDirty(changed);
+    s->dirty |= changed;s->dirtyRegion |= frameChanges;s->changedTiles |= frameChanges;
+    if (!frameChanges.isEmpty()) {
+        QVector<QRect> rects;for(const auto &rect:frameChanges)rects.append(rect);
+        s->node->setDirty(rects);
         s->image->waitForDone();
     }
     return true;
@@ -1634,6 +1809,23 @@ QImage Document::previewStroke(QRect *affected) {
     if (affected) *affected=region;
     return s->image->projection()->convertToQImage(nullptr,region);
 }
+QVector<StrokePreviewTile> Document::previewStrokeTiles() {
+    if(!renderPendingStroke(false)){cancelStroke();return {};}
+    auto *s=d->pendingStroke.get();
+    if(s->noInk||s->changedTiles.isEmpty())return {};
+    constexpr int tileSize=256;
+    QSet<QPoint> tiles;
+    for(const auto &rect:s->changedTiles)
+        for(int y=rect.top()/tileSize;y<=rect.bottom()/tileSize;++y)
+            for(int x=rect.left()/tileSize;x<=rect.right()/tileSize;++x)tiles.insert(QPoint(x,y));
+    s->changedTiles={};
+    QVector<StrokePreviewTile> result;result.reserve(tiles.size());
+    for(const auto &tile:tiles) {
+        const auto rect=QRect(tile*tileSize,QSize(tileSize,tileSize)).intersected(d->image->bounds());
+        result.append({rect,s->image->projection()->convertToQImage(nullptr,rect)});
+    }
+    return result;
+}
 bool Document::finishStroke() {
     if (!renderPendingStroke(true)) {cancelStroke();return false;}
     auto s=std::move(d->pendingStroke);
@@ -1642,11 +1834,15 @@ bool Document::finishStroke() {
         auto node=d->layers[d->active];
         auto device=node->paintDevice();
         KisTransaction transaction(device);
-        KisPainter::copyAreaOptimized(s->dirty.topLeft(),s->work,device,s->dirty);
+        QVector<QRect> rects;
+        for(const auto &rect:s->dirtyRegion) {
+            KisPainter::copyAreaOptimized(rect.topLeft(),s->work,device,rect);
+            rects.append(rect);
+        }
         const QString label=s->presetId.isEmpty()?(s->brush.eraser?"Erase":"Brush stroke"):
                                                   (s->brush.eraser?"Erase preset":"Preset stroke");
         d->record(label,{},{},transaction.endAndTake());
-        node->setDirty(s->dirty);d->image->waitForDone();
+        node->setDirty(rects);d->image->waitForDone();
     }
     return true;
 }

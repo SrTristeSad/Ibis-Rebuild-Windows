@@ -86,15 +86,16 @@ void CanvasView::paintEvent(QPaintEvent *) {
         for(int x=x0;x<qCeil((visible.right()-area.left())/tile);++x)
             if((x+y)%2) p.fillRect(QRectF(area.left()+x*tile,area.top()+y*tile,tile,tile),QColor("#d8dce0"));
     p.setRenderHint(QPainter::SmoothPixmapTransform,scale<1);
-    if (!strokePreview.isNull()) {
-        const QRectF patch(area.topLeft()+QPointF(strokePreviewRegion.topLeft())*scale,
-                           QSizeF(strokePreviewRegion.size())*scale);
-        // A transparent preview pixel must reveal the checkerboard, not
-        // the previously committed pixel (especially while erasing).
-        QPainterPath clip;clip.setFillRule(Qt::OddEvenFill);
-        clip.addRect(area);clip.addRect(patch);
+    if (!strokeTiles.isEmpty()) {
+        auto screenRect=[&](const QRect &region){
+            return QRectF(area.topLeft()+QPointF(region.topLeft())*scale,QSizeF(region.size())*scale);
+        };
+        // Replace the changed tiles of the composition. Transparent pixels
+        // must expose the checkerboard rather than the old committed image.
+        QPainterPath clip;clip.setFillRule(Qt::OddEvenFill);clip.addRect(area);
+        for(const auto &tile:strokeTiles)clip.addRect(screenRect(tile.region));
         p.save();p.setClipPath(clip,Qt::IntersectClip);p.drawImage(area,rendered);p.restore();
-        p.drawImage(patch,strokePreview);
+        for(const auto &tile:strokeTiles)p.drawImage(screenRect(tile.region),tile.pixels);
     } else p.drawImage(area,transformPreview.isNull()?rendered:transformPreview);
     p.translate(area.topLeft()); p.scale(scale,scale);
     p.setRenderHint(QPainter::Antialiasing);
@@ -144,9 +145,11 @@ void CanvasView::paintEvent(QPaintEvent *) {
 }
 void CanvasView::addSample(QPointF pos,qreal pressure) {
     if(strokeSampleCount>=8192) return;
-    const rebuild::StrokeSample sample{bounded(pos),qBound(0.0,pressure,1.0),qreal(clock.elapsed())};
+    const rebuild::StrokeSample sample{bounded(pos),qBound(0.0,pressure,1.0),qreal(clock.elapsed()),xTilt,yTilt,stylusRotation,tangentialPressure};
     if(strokeSampleCount>0 && lastStrokeSample.position==sample.position &&
-       lastStrokeSample.pressure==sample.pressure) return;
+       lastStrokeSample.pressure==sample.pressure && lastStrokeSample.xTilt==sample.xTilt &&
+       lastStrokeSample.yTilt==sample.yTilt && lastStrokeSample.rotation==sample.rotation &&
+       lastStrokeSample.tangentialPressure==sample.tangentialPressure) return;
     if(!doc->appendStrokeSample(sample)) return;
     lastStrokeSample=sample;++strokeSampleCount;
     if(!strokeTimer.isActive())strokeTimer.start();
@@ -154,9 +157,8 @@ void CanvasView::addSample(QPointF pos,qreal pressure) {
 void CanvasView::updateStrokePreview() {
     if(!doc||!dragging||layer!=doc->activeLayer()||
        (gestureTool!=Tool::Brush&&gestureTool!=Tool::Eraser))return;
-    QRect region;
-    auto patch=doc->previewStroke(&region);
-    if(!patch.isNull()) {strokePreview=std::move(patch);strokePreviewRegion=region;}
+    for(auto &tile:doc->previewStrokeTiles())
+        if(!tile.pixels.isNull()) strokeTiles.insert(tile.region.topLeft(),std::move(tile));
     update();
 }
 QRectF CanvasView::transformBounds() const {
@@ -297,7 +299,7 @@ void CanvasView::updateCursor(QPointF pos) {
 }
 void CanvasView::cancelGesture() {
     if(doc)doc->cancelStroke();
-    strokeTimer.stop();strokePreview={};strokePreviewRegion={};strokeSampleCount=0;
+    strokeTimer.stop();strokeTiles.clear();strokeSampleCount=0;
     dragging=panning=spacePan=false;lasso.clear();polygonPoints.clear();polygonLayer=-1;transform=Transform::None;
     previewTimer.stop();transformPreview={};
     deformationTargets.clear();deformationLayer=deformationHandle=-1;deformationSource={};
@@ -420,7 +422,7 @@ void CanvasView::end(QPointF pos,qreal pressure) {
         previewTimer.stop();updateDeformationPreview();updateCursor(pos);return;
     }
     move(pos,pressure); dragging=false; previewTimer.stop(); transformPreview={};
-    strokeTimer.stop();strokePreview={};strokePreviewRegion={};
+    strokeTimer.stop();strokeTiles.clear();
     bool ok=false;
     if(layer==doc->activeLayer()) {
         if(gestureTool==Tool::Select) {
@@ -450,6 +452,7 @@ void CanvasView::end(QPointF pos,qreal pressure) {
     if(ok) {if(changed) changed();} else if(rejected) rejected(tr("A ferramenta não pode ser usada nesta camada ou seleção."));
 }
 void CanvasView::mousePressEvent(QMouseEvent *e) {
+    xTilt=yTilt=stylusRotation=tangentialPressure=0;
     if(e->button()==Qt::MiddleButton||e->button()==Qt::LeftButton) {begin(e->position(),1,e->button()==Qt::MiddleButton);e->accept();}
 }
 void CanvasView::mouseDoubleClickEvent(QMouseEvent *e) {
@@ -465,6 +468,9 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *e) {
     if(e->button()==Qt::LeftButton||e->button()==Qt::MiddleButton) end(e->position(),1);
 }
 void CanvasView::tabletEvent(QTabletEvent *e) {
+    xTilt=qBound(-60.0,e->xTilt(),60.0);yTilt=qBound(-60.0,e->yTilt(),60.0);
+    stylusRotation=qBound(-360.0,e->rotation(),360.0);
+    tangentialPressure=qBound(-1.0,e->tangentialPressure(),1.0);
     switch(e->type()) {
     case QEvent::TabletPress: begin(e->position(),e->pressure());break;
     case QEvent::TabletMove: move(e->position(),e->pressure());break;

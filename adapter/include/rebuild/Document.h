@@ -67,6 +67,7 @@ struct StrokeSample {
     QPointF position;
     qreal pressure = 1;
     qreal timeMs = 0;
+    qreal xTilt = 0, yTilt = 0, rotation = 0, tangentialPressure = 0;
 };
 struct NativeBrushPreset {
     QString id;
@@ -74,7 +75,22 @@ struct NativeBrushPreset {
     QString engine;
     QImage thumbnail;
     bool favorite;
+    bool eraserCompatible=true;
 };
+struct BrushPresetOptions {
+    bool tipAvailable=false, automaticTip=false, pixelDynamics=false;
+    qreal flow=1, angle=0, spacing=0.25, autoSpacingCoeff=1;
+    bool autoSpacing=false;
+    int shape=0; // 0 circle, 1 rectangle
+    qreal ratio=1, hardness=1, density=1;
+    bool sizeDynamics=true, opacityDynamics=true;
+    bool textureEnabled=false;
+    QString textureId;
+    qreal textureScale=1;
+};
+struct BrushTexture { QString id,name; QImage thumbnail; };
+struct StrokePreviewTile { QRect region; QImage pixels; };
+
 
 // Coordinates are in document pixels. Perspective points may be outside
 // the canvas. Visibility controls overlays, not snapping.
@@ -217,12 +233,20 @@ public:
     bool setBrushFavorite(const QString &id, bool favorite);
     QVector<NativeBrushPreset> recentBrushPresets() const;
     bool rememberBrushPreset(const QString &id);
+    std::optional<BrushPresetOptions> brushPresetOptions(const QString &id) const;
+    QVector<BrushTexture> brushTextures() const;
+    QString createBrushVariant(const QString &id,const QString &name,const BrushPresetOptions &options);
+    QImage previewBrushVariant(const QString &id,const BrushPresetOptions &options,const Brush &brush) const;
+    QString importBrushPreset(const QString &path);
+    bool exportBrushPreset(const QString &id,const QString &path) const;
     // One isolated native painting session, with incremental preset dabs.
     // Empty id selects the basic round brush. A preview can return just its
     // affected composite rectangle; the original document stays unchanged.
     bool beginStroke(const QString &id, const Brush &brush, int stabilization = 0);
     bool appendStrokeSample(const StrokeSample &sample);
     QImage previewStroke(QRect *affected = nullptr);
+    // Changed 256px composite tiles since the last tiled preview.
+    QVector<StrokePreviewTile> previewStrokeTiles();
     bool finishStroke();
     void cancelStroke();
     static QVector<StrokeSample> stabilizeStroke(const QVector<StrokeSample> &samples,
