@@ -1,7 +1,7 @@
 # Instruções permanentes do projeto
 
-Leia README.md e docs/PRODUCT_SCOPE.md antes de desenvolver a interface,
-o adaptador ou definir se uma etapa está concluída.
+Leia README.md, docs/PRODUCT_SCOPE.md e docs/EXPERIENCE_REFERENCE.md antes
+de desenvolver a interface, o adaptador ou definir se uma etapa está concluída.
 
 - Preserve o objetivo: experiência de ilustração familiar ao ibisPaint,
   com máxima paridade funcional e organização visual familiar. Não
@@ -19,8 +19,14 @@ o adaptador ou definir se uma etapa está concluída.
   substitutos de um fluxo completo.
 - Texto exige uma camada vetorial com múltiplos objetos independentes
   preservados ao salvar, abrir e transformar.
-- Preserve o trabalho existente; não apague funcionalidades para
-  implantar uma nova interface sem autorização.
+- Preserve integralmente a camada de simplificação C++ existente: ela é
+  investimento do criador, não código descartável. Reutilize sua API e
+  testes; só amplie ou refatore incrementalmente quando necessário,
+  preservando compatibilidade, recursos e projetos salvos. Não substitua o
+  adaptador nem apague funcionalidades para implantar uma nova interface.
+- Use a matriz de docs/EXPERIENCE_REFERENCE.md para priorizar lacunas e
+  registrar evidências. Não trate pesquisa documental como validação no
+  Windows nem declare recursos concluídos sem testar.
 - Para alterações funcionais, valide a arquitetura, operações nativas
   e testes de interação no Windows; registre limitações com honestidade.
   Use capturas reais da interface para avaliar mudanças de apresentação.
