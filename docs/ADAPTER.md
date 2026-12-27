@@ -93,3 +93,32 @@ adapter-side weighted smoothing of a completed sample batch (0–100,
 zero passes input through); it preserves endpoints, pressure, and timing.
 It is not Krita's interactive stabilization timer. No interface changes are
 required by these APIs.
+
+
+## Drawing guides and symmetry
+
+`setGuide` configures one document-local ruler: a bounded straight segment,
+an infinite straight line, a family of parallel lines, or perspective with
+one to three vanishing points (including off-canvas points). `snapStroke`
+projects input onto the active guide. Parallel strokes retain their starting
+point; perspective chooses the closest vanishing direction from the first
+nonzero movement and locks it for the remainder of that batch. Stroke
+positions are clipped along the guide to the document boundary. The preset
+path applies stabilization first, then guide snapping, preserving pressure
+and time. The fallback round brush also snaps.
+
+`setSymmetry` chooses an axis center and independent X/Y reflections (both
+produces four copies). Both brush paths use native
+`KisPainter::setMirrorInformation`; selection, opacity, eraser and channel
+locks are handled by the same native painting operations. The round brush
+uses a temporary device when mirroring to avoid committing outside the canvas.
+
+`guideLines` and `symmetryAxes` provide canvas-coordinate overlay geometry
+for a future interface. The perspective overlay is a bounded fan, not a
+full perspective grid. Visibility is independent of snapping/mirroring.
+Changing drawing aids does not modify image pixels. Invalid settings are
+rejected atomically. The geometry is intentionally implemented in C++/Qt
+here because the upstream assistant classes depend on Krita's UI libraries;
+no upstream UI code is linked or modified. No curved rulers, radial
+symmetry, document serialization, interactive handles or live input
+integration are included in this initial implementation.

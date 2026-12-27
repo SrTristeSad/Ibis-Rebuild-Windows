@@ -30,6 +30,7 @@
 #include <stdexcept>
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include <QVariant>
 #include <QDir>
 #include <QSettings>
@@ -59,6 +60,32 @@
 
 namespace rebuild {
 namespace {
+bool finitePoint(const QPointF &p) {
+    return qIsFinite(p.x()) && qIsFinite(p.y());
+}
+qreal dot(const QPointF &a, const QPointF &b) {
+    return QPointF::dotProduct(a,b);
+}
+bool distinct(const QPointF &a, const QPointF &b) {
+    return QLineF(a,b).length() > 1e-6;
+}
+// Clip the parametric line p+t*d to canvas bounds, optionally to a segment.
+bool clipLine(const QPointF &p, const QPointF &d, const QRectF &bounds,
+              bool segment, qreal &lo, qreal &hi) {
+    lo = segment ? 0 : -std::numeric_limits<qreal>::infinity();
+    hi = segment ? 1 : std::numeric_limits<qreal>::infinity();
+    const auto clipAxis = [&](qreal start, qreal delta, qreal minimum, qreal maximum) {
+        if (qAbs(delta) < 1e-9) return start >= minimum && start <= maximum;
+        qreal a = (minimum-start)/delta, b = (maximum-start)/delta;
+        if (a>b) std::swap(a,b);
+        lo = qMax(lo,a);
+        hi = qMin(hi,b);
+        return lo <= hi;
+    };
+    return clipAxis(p.x(),d.x(),bounds.left(),bounds.right())
+        && clipAxis(p.y(),d.y(),bounds.top(),bounds.bottom())
+        && qIsFinite(lo) && qIsFinite(hi);
+}
 // Register the native resource types needed by the initial pixel-paintop
 // adapter. All resources stay in the independent application's data path.
 bool initializeNativeBrushResources() {
@@ -193,6 +220,8 @@ struct Document::Impl {
     int active = -1;
     KisSelectionSP selection;
     QMap<QString, KisPaintOpPresetSP> presets;
+    GuideSettings guide;
+    SymmetrySettings symmetry;
     KisSelectionSP newSelection() const {
         return new KisSelection(new KisDefaultBounds(image), toQShared(new KisImageResolutionProxy(image)));
     }
@@ -202,6 +231,7 @@ struct Document::Impl {
         const auto *cs = KoColorSpaceRegistry::instance()->rgb8();
         if (!cs) throw std::runtime_error("Krita RGB color space unavailable");
         image = new KisImage(new KisDumbUndoStore(), width, height, cs, QStringLiteral("Drawing"));
+        symmetry.center = QPointF(width/2.0,height/2.0);
     }
     ~Impl() { image->waitForDone(); layers.clear(); }
     bool valid(int index) const { return index >= 0 && index < layers.size(); }
@@ -514,6 +544,119 @@ QVector<StrokeSample> Document::stabilizeStroke(const QVector<StrokeSample> &sam
     }
     return result;
 }
+bool Document::setGuide(const GuideSettings &guide) {
+    switch (guide.type) {
+    case GuideType::None:
+        if (!guide.handles.isEmpty()) return false;
+        break;
+    case GuideType::Straight:
+    case GuideType::Infinite:
+    case GuideType::Parallel:
+        if (guide.handles.size()!=2 || !distinct(guide.handles[0],guide.handles[1])) return false;
+        break;
+    case GuideType::Perspective:
+        if (guide.handles.isEmpty() || guide.handles.size()>3) return false;
+        break;
+    default: return false;
+    }
+    const QRectF bounds(QPointF(0,0),QSizeF(size()));
+    for (int i=0; i<guide.handles.size(); ++i) {
+        const auto &p=guide.handles[i];
+        if (!finitePoint(p) || qAbs(p.x())>1000000 || qAbs(p.y())>1000000) return false;
+        if (guide.type!=GuideType::Perspective && !bounds.contains(p)) return false;
+        for (int j=0; j<i; ++j)
+            if (!distinct(p,guide.handles[j])) return false;
+    }
+    d->guide=guide;
+    return true;
+}
+GuideSettings Document::guide() const { return d->guide; }
+bool Document::setSymmetry(const SymmetrySettings &symmetry) {
+    const auto &p=symmetry.center;
+    if (!finitePoint(p) || p.x()<0 || p.y()<0 || p.x()>size().width() || p.y()>size().height())
+        return false;
+    d->symmetry=symmetry;
+    return true;
+}
+SymmetrySettings Document::symmetry() const { return d->symmetry; }
+QVector<QLineF> Document::symmetryAxes() const {
+    QVector<QLineF> lines;
+    const auto &s=d->symmetry;
+    if (!s.visible) return lines;
+    if (s.mirrorX) lines.append(QLineF(s.center.x(),0,s.center.x(),size().height()));
+    if (s.mirrorY) lines.append(QLineF(0,s.center.y(),size().width(),s.center.y()));
+    return lines;
+}
+QVector<QLineF> Document::guideLines() const {
+    QVector<QLineF> lines;
+    const auto &g=d->guide;
+    if (!g.visible || g.type==GuideType::None) return lines;
+    const QRectF bounds(QPointF(0,0),QSizeF(size()));
+    const auto append=[&](QPointF p,QPointF direction,bool segment) {
+        qreal lo,hi;
+        if (clipLine(p,direction,bounds,segment,lo,hi))
+            lines.append(QLineF(p+direction*lo,p+direction*hi));
+    };
+    if (g.type==GuideType::Perspective) {
+        // Bounded fan of construction lines for each vanishing point.
+        const QVector<QPointF> targets{bounds.topLeft(),bounds.topRight(),bounds.bottomLeft(),
+            bounds.bottomRight(),QPointF(bounds.center().x(),0),
+            QPointF(bounds.center().x(),bounds.bottom()),QPointF(0,bounds.center().y()),
+            QPointF(bounds.right(),bounds.center().y()),bounds.center()};
+        for (const auto &vp:g.handles)
+            for (const auto &target:targets)
+                if (distinct(vp,target)) append(vp,target-vp,false);
+    } else {
+        const QPointF delta=g.handles[1]-g.handles[0];
+        append(g.handles[0],delta,g.type==GuideType::Straight);
+        if (g.type==GuideType::Parallel) {
+            const QPointF normal(-delta.y(),delta.x());
+            const QPointF unit=normal/QLineF(QPointF(),normal).length();
+            const qreal step=qMax(1.0,qMin(bounds.width(),bounds.height())/8);
+            for (int i=-8;i<=8;++i)
+                if (i!=0) append(g.handles[0]+unit*(i*step),delta,false);
+        }
+    }
+    return lines;
+}
+QVector<QPointF> Document::snapStroke(const QVector<QPointF> &points) const {
+    const auto &g=d->guide;
+    if (points.isEmpty() || !g.snap || g.type==GuideType::None) return points;
+    for (const auto &point:points) if (!finitePoint(point)) return {};
+    QPointF anchor, direction;
+    if (g.type==GuideType::Perspective) {
+        anchor=points.first();
+        QPointF initial;
+        for (int i=1;i<points.size();++i) {
+            if (distinct(anchor,points[i])) { initial=points[i]-anchor; break; }
+        }
+        if (!distinct(QPointF(),initial)) return points;
+        // Choose the closest vanishing direction once for the entire stroke.
+        // Absolute cosine supports painting both toward and away from it.
+        qreal best=-1;
+        for (const auto &vp:g.handles) {
+            const QPointF candidate=vp-anchor;
+            if (!distinct(vp,anchor)) continue;
+            const qreal score=qAbs(dot(initial,candidate))/QLineF(QPointF(),candidate).length();
+            if (score>best) { best=score; direction=candidate; }
+        }
+        if (best<0) return points;
+    } else {
+        anchor=g.type==GuideType::Parallel ? points.first() : g.handles[0];
+        direction=g.handles[1]-g.handles[0];
+    }
+    qreal lo,hi;
+    if (!clipLine(anchor,direction,QRectF(QPointF(0,0),QSizeF(size())),
+                  g.type==GuideType::Straight,lo,hi)) return points;
+    QVector<QPointF> result;
+    result.reserve(points.size());
+    const qreal lengthSquared=dot(direction,direction);
+    for (const auto &p:points) {
+        const qreal t=qBound(lo,dot(p-anchor,direction)/lengthSquared,hi);
+        result.append(anchor+direction*t);
+    }
+    return result;
+}
 bool Document::strokePreset(const QString &id, const QVector<StrokeSample> &samples,
                             const Brush &brush, int stabilization) {
     if (!d->valid(d->active) || !d->presets.contains(id) || samples.isEmpty()
@@ -547,6 +690,7 @@ bool Document::strokePreset(const QString &id, const QVector<StrokeSample> &samp
     KisFakeRunnableStrokeJobsExecutor runner(KisFakeRunnableStrokeJobsExecutor::AllowBarrierJobs);
     KisPainter painter(work, d->selection);
     painter.setRunnableStrokeJobsInterface(&runner);
+    painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
     painter.setPaintColor(KoColor(brush.color, device->colorSpace()));
     painter.setBackgroundColor(KoColor(Qt::white, device->colorSpace()));
     painter.setCompositeOpId(brush.eraser ? COMPOSITE_ERASE : COMPOSITE_OVER);
@@ -555,7 +699,13 @@ bool Document::strokePreset(const QString &id, const QVector<StrokeSample> &samp
     painter.setPaintOpPreset(preset, node, d->image);
     if (!painter.paintOp()) return false;
 
-    const auto points = stabilizeStroke(samples, stabilization);
+    auto points = stabilizeStroke(samples, stabilization);
+    QVector<QPointF> positions;
+    positions.reserve(points.size());
+    for (const auto &point:points) positions.append(point.position);
+    const auto snapped=snapStroke(positions);
+    if (snapped.size()!=points.size()) return false;
+    for (int i=0;i<points.size();++i) points[i].position=snapped[i];
     KisStrokeRandomSource random;
     KisDistanceInformation distance;
     const auto info = [&random](const StrokeSample &s) {
@@ -602,26 +752,43 @@ bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
     for (const auto &p : points)
         if (!qIsFinite(p.x()) || !qIsFinite(p.y()) || !QRectF(d->image->bounds()).contains(p)) return false;
     // Geometry only: rasterization, antialiasing, opacity and compositing use KisPainter.
+    const auto snapped=snapStroke(points);
+    if (snapped.isEmpty()) return false;
     QPainterPath center;
-    center.moveTo(points.first());
-    for (const auto &p : points) center.lineTo(p);
+    center.moveTo(snapped.first());
+    for (const auto &p : snapped) center.lineTo(p);
     QPainterPathStroker stroker;
     stroker.setWidth(brush.size);
     stroker.setCapStyle(Qt::RoundCap);
     stroker.setJoinStyle(Qt::RoundJoin);
     QPainterPath area = stroker.createStroke(center);
-    if (area.isEmpty()) area.addEllipse(points.first(), brush.size / 2, brush.size / 2);
+    if (area.isEmpty()) area.addEllipse(snapped.first(), brush.size / 2, brush.size / 2);
     d->image->waitForDone();
-    KisPainter painter(node->paintDevice(), d->selection);
-    painter.setPaintColor(KoColor(brush.color, node->paintDevice()->colorSpace()));
+    auto device=node->paintDevice();
+    const bool mirrored=d->symmetry.mirrorX || d->symmetry.mirrorY;
+    // Mirrored paths may extend beyond the canvas. Keep those pixels in a
+    // temporary device and copy back only the visible dirty region.
+    KisPaintDeviceSP work=mirrored ? KisPaintDeviceSP(new KisPaintDevice(*device)) : device;
+    KisPainter painter(work, d->selection);
+    painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
+    painter.setPaintColor(KoColor(brush.color, device->colorSpace()));
     painter.setCompositeOpId(brush.eraser ? COMPOSITE_ERASE : COMPOSITE_OVER);
     painter.setOpacityF(brush.opacity / 100.0);
     painter.setChannelFlags(node->channelLockFlags());
     painter.setFillStyle(KisPainter::FillStyleForegroundColor);
-    const QRect dirty = area.boundingRect().toAlignedRect().adjusted(-2,-2,2,2).intersected(d->image->bounds());
-    if (dirty.isValid()) painter.fillPainterPath(area, dirty);
+    const QRect requested=area.boundingRect().toAlignedRect().adjusted(-2,-2,2,2);
+    QRect dirty=requested.intersected(d->image->bounds());
+    if (mirrored) {
+        for (const QRect &rect:painter.calculateAllMirroredRects(requested))
+            dirty |= rect.intersected(d->image->bounds());
+        // Include actual native dirty rectangles as well (rounding at axes).
+        painter.fillPainterPath(area,requested);
+        for (const QRect &rect:painter.takeDirtyRegion())
+            dirty |= rect.intersected(d->image->bounds());
+    } else if (dirty.isValid()) painter.fillPainterPath(area,dirty);
     painter.end();
-    node->setDirty(dirty);
+    if (mirrored && dirty.isValid()) KisPainter::copyAreaOptimized(dirty.topLeft(),work,device,dirty);
+    if (dirty.isValid()) node->setDirty(dirty);
     d->image->waitForDone();
     return true;
 }

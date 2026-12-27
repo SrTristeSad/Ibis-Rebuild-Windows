@@ -2,6 +2,7 @@
 #pragma once
 #include <QColor>
 #include <QImage>
+#include <QLineF>
 #include <QMap>
 #include <QPointF>
 #include <QRect>
@@ -37,6 +38,22 @@ struct NativeBrushPreset {
     QString engine;
     QImage thumbnail;
     bool favorite;
+};
+
+// Coordinates are in document pixels. Perspective points may be outside
+// the canvas. Visibility controls overlays, not snapping.
+enum class GuideType { None, Straight, Infinite, Parallel, Perspective };
+struct GuideSettings {
+    GuideType type = GuideType::None;
+    QVector<QPointF> handles;
+    bool visible = true;
+    bool snap = true;
+};
+struct SymmetrySettings {
+    QPointF center;
+    bool mirrorX = false; // Reflect across the vertical axis.
+    bool mirrorY = false; // Reflect across the horizontal axis.
+    bool visible = true;
 };
 
 struct FilterParameter {
@@ -107,6 +124,15 @@ public:
                                                  int strength);
     bool strokePreset(const QString &id, const QVector<StrokeSample> &samples,
                       const Brush &brush, int stabilization = 0);
+    // Document-local drawing aids, independent of the eventual interface.
+    // Invalid configurations are rejected without changing the current state.
+    bool setGuide(const GuideSettings &guide);
+    GuideSettings guide() const;
+    bool setSymmetry(const SymmetrySettings &symmetry);
+    SymmetrySettings symmetry() const;
+    QVector<QLineF> guideLines() const; // Clipped overlay geometry, never painted.
+    QVector<QLineF> symmetryAxes() const;
+    QVector<QPointF> snapStroke(const QVector<QPointF> &points) const;
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
     // Synchronous native filter execution. Preview returns the merged image
     // without mutating the document. Null image/false means invalid request.
