@@ -721,6 +721,9 @@ static int test_vector_objects() {
     QTemporaryDir dir;CHECK(dir.isValid());
     const auto path=dir.filePath("vector.rebuild");
     CHECK(doc.saveProject(path));
+    QFile versionFile(path);CHECK(versionFile.open(QIODevice::ReadOnly));
+    const auto header=versionFile.read(12);versionFile.close();
+    CHECK(header.size()==12 && header.at(11)==3);
     auto loaded=rebuild::Document::openProject(path);
     CHECK(loaded&&loaded->textObjectCount(1)==2&&loaded->layers().size()==2);
     CHECK(loaded->projection()==preview);
@@ -907,7 +910,7 @@ static int test_project() {
     corrupted[corrupted.size()-1]=char(corrupted.at(corrupted.size()-1)^1);
     CHECK(rejectFile(corrupted));
     QByteArray unknownVersion=savedBytes;
-    unknownVersion[11]=3;
+    unknownVersion[11]=4; // 3 is the supported vector-object format now.
     CHECK(rejectFile(unknownVersion));
     CHECK(rejectFile(savedBytes+QByteArray("extra")));
     CHECK(rebuild::Document::discardRecovery(projectPath,&projectError));
