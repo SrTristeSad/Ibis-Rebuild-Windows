@@ -9,9 +9,25 @@ experiência de trabalho familiar do ibisPaint.
 **O projeto não é um editor genérico nem uma personalização da interface
 do Krita.** A paridade buscada é de funcionalidades, fluxo de uso,
 organização dos controles e facilidade de acesso. A composição visual deve
-priorizar a tela de desenho e controles compactos e contextuais, com
-componentes, ícones e identidade visual próprios; não deve copiar exatamente
-a aparência proprietária de outro aplicativo.
+priorizar a tela de desenho e controles compactos e contextuais. A
+apresentação provisória deve ser visualmente distinta da proprietária,
+sem exigir que a identidade artística definitiva seja desenvolvida agora.
+
+## Ordem de desenvolvimento
+
+1. **Paridade de experiência:** recuperar todas as funções, hierarquia de
+   controles, organização das ferramentas e interações de desenho familiares.
+   Usar uma apresentação visual provisória, evitando trabalho prematuro de
+   marca, estilo artístico e personalização estética.
+2. **Validação:** comparar os fluxos e testar as ferramentas na interface
+   real, corrigindo diferenças que dificultem a utilização.
+3. **Identidade visual definitiva:** somente depois da aprovação pelo
+   criador, aplicar a identidade artística escolhida por ele. Preservar os
+   fluxos já validados durante essa personalização.
+
+A familiaridade deve vir de como as ferramentas são encontradas e utilizadas,
+não de uma reprodução exata ou visualmente indistinguível da interface
+proprietária de referência.
 
 A referência de comportamento pode orientar o projeto sem obrigar que os
 algoritmos, efeitos ou formatos de arquivo sejam idênticos. Não se deve

@@ -14,8 +14,12 @@ organização visual igualmente simples, familiar e orientada à tela de desenho
 A interface própria deve preservar a facilidade de encontrar e usar cada
 ferramenta, a hierarquia dos controles e a edição no contexto da ferramenta.
 Não basta expor operações do Krita em uma coleção de botões ou diálogos.
-A identidade visual, os ícones e os componentes devem ser originais, sem
-reproduzir exatamente uma interface proprietária.
+Nesta primeira fase, a aparência é provisória: priorizar a familiaridade
+da organização, dos controles e das interações, sem investir na identidade
+artística definitiva. A interface provisória deve permanecer visualmente
+distinta, sem uma reprodução exata da interface proprietária de referência.
+Somente após a validação da experiência será aplicada a identidade visual
+definida pelo criador do projeto.
 
 O Krita é exclusivamente o núcleo original; a camada de simplificação e a
 interface pertencem ao projeto, em C++. A referência de uso é o ibisPaint,

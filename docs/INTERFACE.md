@@ -9,8 +9,10 @@ histórico à direita.
 O objetivo de produto e os critérios de aceitação estão em
 [PRODUCT_SCOPE.md](PRODUCT_SCOPE.md). Esta descrição registra o estado atual,
 não um desenho definitivo nem uma declaração de paridade. A interface deve
-evoluir para o fluxo familiar de ilustração do ibisPaint, com identidade
-visual própria; não deve se consolidar como um editor desktop genérico.
+evoluir para o fluxo familiar de ilustração do ibisPaint, com apresentação
+provisória visualmente distinta; não deve se consolidar como um editor
+desktop genérico. A identidade artística definitiva fica para depois da
+aprovação dos fluxos de uso pelo criador.
 
 ## Fluxo implementado
 
