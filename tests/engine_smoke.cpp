@@ -92,6 +92,64 @@ int main(int argc,char **argv) {
     CHECK(!selected.hasSelection() && !selected.invertSelection());
     CHECK(selected.stroke({QPointF(16,16)},solid));
     CHECK(selected.sampleColor(QPoint(16,16)).blue()>200);
+    // Contiguous fill stops at a painted barrier. Merged sampling can
+    // read the barrier on a different layer, while writing only the active one.
+    rebuild::Document fills(64,64);
+    CHECK(fills.selectRectangle(QRect(30,0,4,64)));
+    CHECK(fills.fill(Qt::black));
+    fills.clearSelection();
+    CHECK(fills.addLayer("Bucket"));
+    CHECK(fills.floodFill(QPoint(4,4),Qt::red,0,true));
+    CHECK(fills.sampleColor(QPoint(4,4),false).red()>200);
+    CHECK(fills.sampleColor(QPoint(50,4),false).alpha()==0);
+    CHECK(fills.selectRectangle(QRect(40,10,12,12)));
+    CHECK(fills.fill(Qt::blue,50));
+    QColor translucent=fills.sampleColor(QPoint(45,15),false);
+    CHECK(translucent.blue()>200 && translucent.alpha()>100 && translucent.alpha()<150);
+    CHECK(fills.sampleColor(QPoint(55,15),false).alpha()==0);
+    CHECK(!fills.floodFill(QPoint(-1,0),Qt::green));
+    fills.clearSelection();
+
+    // Native inheritance clips the upper layer against lower composite alpha.
+    rebuild::Document clip(64,64);
+    solid.color=Qt::red;
+    CHECK(clip.stroke({QPointF(15,15)},solid));
+    CHECK(clip.addLayer("Clipped"));
+    CHECK(clip.fill(Qt::blue));
+    CHECK(clip.sampleColor(QPoint(45,45)).blue()>200);
+    CHECK(clip.setLayerClipping(1,true));
+    CHECK(clip.layers()[1].alphaInherited);
+    CHECK(clip.sampleColor(QPoint(15,15)).blue()>200);
+    CHECK(clip.sampleColor(QPoint(45,45)).alpha()==0);
+    CHECK(clip.sampleColor(QPoint(45,45),false).blue()>200);
+    CHECK(clip.setLayerClipping(1,false));
+    CHECK(clip.sampleColor(QPoint(45,45)).blue()>200);
+    CHECK(!clip.setLayerClipping(0,true));
+
+    // Selected pixels move with their mask; unselected pixels remain.
+    rebuild::Document transformed(64,64);
+    CHECK(transformed.selectRectangle(QRect(8,8,8,12)));
+    CHECK(transformed.fill(Qt::red));
+    CHECK(transformed.selectRectangle(QRect(48,48,4,4)));
+    CHECK(transformed.fill(Qt::blue));
+    CHECK(transformed.selectRectangle(QRect(8,8,8,12)));
+    CHECK(transformed.transformSelection(QPointF(16,16)));
+    CHECK(transformed.selectionBounds()==QRect(24,24,8,12));
+    CHECK(transformed.sampleColor(QPoint(10,10),false).alpha()==0);
+    CHECK(transformed.sampleColor(QPoint(27,29),false).red()>200);
+    CHECK(transformed.sampleColor(QPoint(49,49),false).blue()>200);
+    CHECK(transformed.transformSelection(QPointF(),2,2));
+    CHECK(transformed.selectionBounds().width()>=15);
+    CHECK(transformed.selectionBounds().height()>=23);
+    CHECK(transformed.transformSelection(QPointF(),1,1,90));
+    CHECK(transformed.selectionBounds().width()>transformed.selectionBounds().height());
+    CHECK(transformed.sampleColor(QPoint(28,30),false).red()>200);
+    CHECK(transformed.sampleColor(QPoint(49,49),false).blue()>200);
+    CHECK(!transformed.transformSelection(QPointF(),0,1));
+    CHECK(transformed.setLayerAlphaLocked(0,true));
+    CHECK(!transformed.transformSelection(QPointF(1,1)));
+    transformed.clearSelection();
+    CHECK(!transformed.transformSelection(QPointF(1,1)));
     QTemporaryDir temp;
     CHECK(temp.isValid() && doc.exportPng(temp.filePath("result.png")));
     CHECK(QImage(temp.filePath("result.png")).size()==QSize(64,64));

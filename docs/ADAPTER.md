@@ -34,3 +34,19 @@ No-selection and an active but empty mask are distinct states.
 These APIs do not yet implement freehand, vector or transformed selections.
 Engine smoke tests cover composition ordering, layer removal and pixel
 coverage before and after inversion.
+
+## Fill, clipping, and transformation
+
+- Solid fill and contiguous bucket use KisFillPainter with native selection,
+  opacity, alpha lock and composite operations. Bucket preview/reference is
+  either the active device or the merged image, with threshold 0–255.
+- Clipping uses Krita's native alpha inheritance against the composite of
+  layers below, not an exclusive immediate-neighbor mask. The bottom layer
+  cannot enable clipping. The layer's original pixels remain intact.
+- The selected raster pixels and a bounded native pixel mask are copied to
+  temporary paint devices, transformed by KisTransformWorker, then cut and
+  composited back only after both transforms succeed. Translation, scale
+  and rotation use the selection center; the destination is clipped to the
+  canvas. The initial interpolation uses nearest neighbor; no perspective
+  or warp is implemented here. Alpha-locked layers reject transforms.
+  Undo is not wired into this adapter yet.

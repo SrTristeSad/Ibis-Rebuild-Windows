@@ -25,7 +25,9 @@ temporary; the committed pixels are native. No preset engine, pressure,
 undo, KRA persistence, text, filters or guide integration is wired into the
 new interface yet. The independent C++ adapter additionally supports layer
 removal/reordering, thumbnails, sampling colors, rectangular selection,
-select all, invert and deselect. Those commands are tested via the adapter;
+select all, invert, deselect, solid and contiguous fills, native alpha
+inheritance, and selection translation/scaling/rotation. Those commands
+are covered by adapter smoke tests;
 their UI integration is intentionally deferred. The original engine retains
 all its capabilities.
 

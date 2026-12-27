@@ -16,6 +16,7 @@ struct Layer {
     int opacity;
     QString blend;
     bool alphaLocked;
+    bool alphaInherited; // Native clipping to the composite alpha of lower layers.
 };
 struct Brush {
     QColor color = Qt::black;
@@ -46,6 +47,7 @@ public:
     bool setLayerOpacity(int index, int percent);
     bool setLayerBlend(int index, const QString &id);
     bool setLayerAlphaLocked(int index, bool locked);
+    bool setLayerClipping(int index, bool enabled);
     QStringList blendModes() const;
     // No selection means unrestricted painting; an empty mask means no pixels.
     bool hasSelection() const;
@@ -56,6 +58,14 @@ public:
     QRect selectionBounds() const;
     int selectionCoverage(const QPoint &point) const; // 0-255, outside canvas = 0.
     QColor sampleColor(const QPoint &point, bool merged = true) const;
+    // Solid fill respects the current selection; bucket fills a contiguous region.
+    bool fill(const QColor &color, int opacity = 100);
+    bool floodFill(const QPoint &seed, const QColor &color, int threshold = 0,
+                   bool sampleMerged = false, int opacity = 100);
+    // Transform selected pixels and their mask around the selection center.
+    // Positive rotation is clockwise in canvas coordinates.
+    bool transformSelection(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
+                            qreal clockwiseDegrees = 0);
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
     QImage projection() const;
     bool exportPng(const QString &path) const;

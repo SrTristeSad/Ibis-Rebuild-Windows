@@ -9,6 +9,10 @@
 #include <kis_paint_layer.h>
 #include <kis_paint_device.h>
 #include <kis_painter.h>
+#include <kis_fill_painter.h>
+#include <kis_transform_worker.h>
+#include <kis_filter_strategy.h>
+#include <QTransform>
 #include <kis_undo_stores.h>
 #include <kis_selection.h>
 #include <kis_pixel_selection.h>
@@ -19,6 +23,7 @@
 #include <QPainterPathStroker>
 #include <QtMath>
 #include <stdexcept>
+#include <cmath>
 
 namespace rebuild {
 struct Document::Impl {
@@ -53,7 +58,7 @@ QVector<Layer> Document::layers() const {
     QVector<Layer> result;
     for (const auto &node : d->layers) {
         result.append(Layer{node->name(), node->visible(), qRound(node->opacity() * 100.0 / 255),
-                           node->compositeOpId(), node->alphaLocked()});
+                           node->compositeOpId(), node->alphaLocked(), node->alphaChannelDisabled()});
     }
     return result;
 }
@@ -143,6 +148,13 @@ bool Document::setLayerAlphaLocked(int index, bool locked) {
     d->layers[index]->setAlphaLocked(locked);
     return true;
 }
+bool Document::setLayerClipping(int index, bool enabled) {
+    if (!d->valid(index) || (index == 0 && enabled)) return false;
+    d->image->waitForDone();
+    d->layers[index]->disableAlphaChannel(enabled);
+    d->refresh();
+    return true;
+}
 bool Document::hasSelection() const { return bool(d->selection); }
 bool Document::selectRectangle(const QRect &rect) {
     if (!rect.isValid()) return false;
@@ -176,6 +188,116 @@ QColor Document::sampleColor(const QPoint &point, bool merged) const {
     QColor color;
     const auto device = merged ? d->image->projection() : d->layers[d->active]->paintDevice();
     return device->pixel(point.x(), point.y(), &color) ? color : QColor();
+}
+bool Document::fill(const QColor &color, int opacity) {
+    if (!color.isValid() || opacity < 0 || opacity > 100 || !d->valid(d->active)) return false;
+    auto node = d->layers[d->active];
+    if (!node->isEditable(true)) return false;
+    QRect area = d->selection ? selectionBounds() : d->image->bounds();
+    if (area.isEmpty() || opacity == 0 || color.alpha() == 0) return true;
+    d->image->waitForDone();
+    KisFillPainter painter(node->paintDevice(), d->selection);
+    QColor opaque = color; opaque.setAlpha(255);
+    painter.setOpacityF(opacity / 100.0 * color.alphaF());
+    painter.setCompositeOpId(COMPOSITE_OVER);
+    painter.setChannelFlags(node->channelLockFlags());
+    painter.fillSelection(area, KoColor(opaque, node->paintDevice()->colorSpace()));
+    painter.end();
+    node->setDirty(area);
+    d->image->waitForDone();
+    return true;
+}
+bool Document::floodFill(const QPoint &seed, const QColor &color, int threshold,
+                         bool sampleMerged, int opacity) {
+    if (!d->valid(d->active) || !d->image->bounds().contains(seed) || !color.isValid()
+        || threshold < 0 || threshold > 255 || opacity < 0 || opacity > 100) return false;
+    auto node = d->layers[d->active];
+    if (!node->isEditable(true)) return false;
+    if (opacity == 0 || color.alpha() == 0 || selectionCoverage(seed) == 0) return true;
+    d->image->waitForDone();
+    auto device = node->paintDevice();
+    KisFillPainter painter(device, d->selection);
+    QColor opaque = color; opaque.setAlpha(255);
+    painter.setPaintColor(KoColor(opaque, device->colorSpace()));
+    painter.setOpacityF(opacity / 100.0 * color.alphaF());
+    painter.setCompositeOpId(COMPOSITE_OVER);
+    painter.setChannelFlags(node->channelLockFlags());
+    painter.setWidth(size().width());
+    painter.setHeight(size().height());
+    painter.setFillThreshold(threshold);
+    painter.setOpacitySpread(100);
+    painter.setUseCompositing(true);
+    painter.setUseSelectionAsBoundary(hasSelection());
+    painter.fillColor(seed.x(), seed.y(), sampleMerged ? d->image->projection() : device);
+    painter.end();
+    node->setDirty(d->image->bounds());
+    d->image->waitForDone();
+    return true;
+}
+bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scaleY,
+                                  qreal clockwiseDegrees) {
+    if (!d->valid(d->active) || !d->selection || !qIsFinite(translation.x())
+        || !qIsFinite(translation.y()) || !qIsFinite(scaleX) || !qIsFinite(scaleY)
+        || !qIsFinite(clockwiseDegrees) || scaleX < 0.05 || scaleX > 4
+        || scaleY < 0.05 || scaleY > 4 || qAbs(translation.x()) > 8192
+        || qAbs(translation.y()) > 8192) return false;
+    const QRect source = selectionBounds();
+    auto node = d->layers[d->active];
+    if (source.isEmpty() || !node->isEditable(true) || node->alphaLocked()) return false;
+    const qreal angle = qDegreesToRadians(std::fmod(clockwiseDegrees, 360.0));
+    if (scaleX == 1 && scaleY == 1 && angle == 0 && translation.isNull()) return true;
+    const QPointF pivot = QRectF(source).center();
+    QTransform linear = QTransform::fromScale(scaleX, scaleY);
+    QTransform rotation; rotation.rotateRadians(angle);
+    linear *= rotation;
+    const QPointF offset = pivot + translation - linear.map(pivot);
+    QTransform matrix = linear * QTransform::fromTranslate(offset.x(), offset.y());
+    const QRectF mapped = matrix.mapRect(QRectF(source));
+    if (mapped.width() * mapped.height() > 67108864.0) return false;
+
+    d->image->waitForDone();
+    auto device = node->paintDevice();
+    // Materialize the bounded mask. Inverted selections can otherwise have
+    // a nonzero default pixel that would extend beyond the canvas.
+    KisSelectionSP cutMask = d->newSelection();
+    KisPainter::copyAreaOptimized(source.topLeft(), d->selection->projection(),
+                                  cutMask->pixelSelection(), source);
+    cutMask->pixelSelection()->invalidateOutlineCache();
+    cutMask->updateProjection();
+    KisPaintDeviceSP pixels = new KisPaintDevice(device->colorSpace());
+    KisPainter::copyAreaOptimized(source.topLeft(), device, pixels, source, cutMask);
+    KisSelectionSP transformed = d->newSelection();
+    KisPainter::copyAreaOptimized(source.topLeft(), cutMask->projection(),
+                                  transformed->pixelSelection(), source);
+    // Native workers transform temporary data first; a failed operation
+    // leaves the original layer untouched.
+    auto *filter = KisFilterStrategyRegistry::instance()->value("NearestNeighbor");
+    if (!filter) return false;
+    KisTransformWorker pixelWorker(pixels, scaleX, scaleY, 0, 0, angle,
+                                   offset.x(), offset.y(), {}, filter);
+    KisTransformWorker maskWorker(transformed->pixelSelection(), scaleX, scaleY, 0, 0, angle,
+                                  offset.x(), offset.y(), {}, filter);
+    if (!pixelWorker.run() || !maskWorker.run()) return false;
+    transformed->pixelSelection()->invalidateOutlineCache();
+    transformed->updateProjection();
+    const QRect target = transformed->selectedExactRect().intersected(d->image->bounds());
+    KisSelectionSP bounded = d->newSelection();
+    if (!target.isEmpty()) KisPainter::copyAreaOptimized(target.topLeft(),
+        transformed->projection(), bounded->pixelSelection(), target);
+    bounded->pixelSelection()->invalidateOutlineCache();
+    bounded->updateProjection();
+
+    device->clearSelection(cutMask);
+    if (!target.isEmpty()) {
+        KisPainter painter(device);
+        painter.setCompositeOpId(COMPOSITE_OVER);
+        painter.bitBlt(target.topLeft(), pixels, target);
+        painter.end();
+    }
+    d->selection = bounded;
+    node->setDirty(source.united(target));
+    d->image->waitForDone();
+    return true;
 }
 bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
     if (!d->valid(d->active) || points.isEmpty() || !brush.color.isValid()
