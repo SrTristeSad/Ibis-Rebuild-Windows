@@ -168,7 +168,7 @@ static int galleryTest(){
     open->click();CHECK(cancelled&&library->isVisible());
     resume->click();settle();CHECK(canvas->isVisible()&&history->currentRow()==oldHistory&&qAbs(canvas->zoom()-oldZoom)<.01);
     // Save through the editor, return and reopen the same project.
-    QAction *save=nullptr;for(auto *action:window->findChildren<QAction*>())if(action->text()=="Salvar projeto"){save=action;break;}
+    auto *save=window->findChild<QAction*>("saveProjectAction");
     CHECK(save);save->trigger();gallery->click();settle();
     CHECK(!window->findChild<QLabel*>("gallerySession")->text().contains("não salvas"));
     list->setCurrentItem(entries("Quadrinho").first());open->click();settle();
@@ -452,12 +452,16 @@ static int textWorkflowTest(){
     cancel()->click();settle();CHECK(!input()&&objects->itemText(2).contains("Primeiro balão")&&history->currentRow()==3);
     edit->click();settle();CHECK(input());
     input()->setPlainText("Terceiro balão");
-    auto *tabs=window.findChild<QTabWidget*>("textStyleTabs");CHECK(tabs&&tabs->count()==3);
+    auto *tabs=window.findChild<QTabWidget*>("textStyleTabs");CHECK(tabs&&tabs->count()==4);
     tabs->setCurrentIndex(1);
     window.findChild<QDoubleSpinBox*>("textOutlineWidth")->setValue(2.5);
     tabs->setCurrentIndex(2);
     window.findChild<QComboBox*>("textAlignment")->setCurrentIndex(1);
     window.findChild<QDoubleSpinBox*>("textLetterSpacing")->setValue(2.5);
+    tabs->setCurrentIndex(3);
+    auto *back=window.findChild<QCheckBox*>("textBackgroundEnabled");
+    auto *marginX=window.findChild<QDoubleSpinBox*>("textMarginX"),*marginY=window.findChild<QDoubleSpinBox*>("textMarginY");
+    CHECK(back&&marginX&&marginY);back->setChecked(true);marginX->setValue(14);marginY->setValue(10);
     settle(300);
     const QString capture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!capture.isEmpty())CHECK(window.grab().save(QFileInfo(capture).absolutePath()+"/workspace-text.png","PNG"));
@@ -475,13 +479,20 @@ static int textWorkflowTest(){
     remove->click();settle();CHECK(objects->count()==2&&history->currentRow()==6);
     undo->click();settle();CHECK(objects->count()==3&&history->currentRow()==5);
     redo->click();settle();CHECK(objects->count()==2);undo->click();settle();CHECK(objects->count()==3);
-    QAction *save=nullptr;for(auto *action:window.findChildren<QAction*>())if(action->text()=="Salvar projeto"){save=action;break;}
+    auto *sendBack=window.findChild<QAction*>("objectSendBack"),*bringFront=window.findChild<QAction*>("objectBringFront");
+    CHECK(sendBack&&bringFront&&objects->currentIndex()==2&&sendBack->isEnabled());
+    sendBack->trigger();settle();CHECK(objects->currentIndex()==0&&objects->itemText(0).contains("Terceiro balão")&&history->currentRow()==6&&bringFront->isEnabled()&&!sendBack->isEnabled());
+    bringFront->trigger();settle();CHECK(objects->currentIndex()==2&&objects->itemText(2).contains("Terceiro balão")&&history->currentRow()==7);
+    undo->click();settle();CHECK(objects->currentIndex()==0&&history->currentRow()==6);
+    redo->click();settle();CHECK(objects->currentIndex()==2&&history->currentRow()==7);
+    auto *save=window.findChild<QAction*>("saveProjectAction");
     CHECK(save);save->trigger();settle();
     auto doc=rebuild::Document::openProject(path);CHECK(doc&&doc->layers().size()==2&&doc->textObjectCount(1)==3);
     const auto one=doc->textObject(1,0),two=doc->textObject(1,1),three=doc->textObject(1,2);
     CHECK(one&&two&&three&&one->content=="Primeiro balão"&&two->content=="Sobreposto"&&three->content=="Terceiro balão");
     CHECK(one->fontWeight==600&&one->fontSize==36&&one->outlineWidth==0&&one->alignment==rebuild::TextAlignment::Left);
     CHECK(three->fontWeight==600&&three->fontSize==36&&three->outlineWidth==2.5&&three->letterSpacing==2.5&&three->alignment==rebuild::TextAlignment::Center);
+    CHECK(one->backgroundColor.alpha()==0&&two->backgroundColor.alpha()==0&&three->backgroundColor==QColor(Qt::white)&&three->marginX==14&&three->marginY==10);
     CHECK(QLineF(one->position,QPointF(140,180)).length()<2&&QLineF(one->position,three->position).length()>30);
     std::fprintf(stderr,"PASS text_workflow\n");return 0;
 }

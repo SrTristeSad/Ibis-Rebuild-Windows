@@ -85,6 +85,9 @@ bool color(const QJsonValue &v,QColor &c) {
     if (!string(v,9,s) || s.size()!=9 || !s.startsWith('#')) return false;
     c=QColor(s); return c.isValid();
 }
+bool hasTextBackground(const TextSettings &t) {
+    return t.backgroundColor!=QColor(Qt::transparent)||t.marginX!=0||t.marginY!=0;
+}
 QJsonObject encodeText(const TextSettings &t) {
     QJsonObject object{{"content",t.content},{"fontFamily",t.fontFamily},{"fontSize",t.fontSize},
             {"color",t.color.name(QColor::HexArgb)},{"outlineColor",t.outlineColor.name(QColor::HexArgb)},
@@ -93,6 +96,10 @@ QJsonObject encodeText(const TextSettings &t) {
             {"position",point(t.position)},{"rotation",t.rotation},{"scaleX",t.scaleX},{"scaleY",t.scaleY}};
     if(t.shearX!=0 || t.mirrorX || t.mirrorY) {
         object["shearX"]=t.shearX;object["mirrorX"]=t.mirrorX;object["mirrorY"]=t.mirrorY;
+    }
+    if(hasTextBackground(t)){
+        object["backgroundColor"]=t.backgroundColor.name(QColor::HexArgb);
+        object["marginX"]=t.marginX;object["marginY"]=t.marginY;
     }
     return object;
 }
@@ -110,6 +117,11 @@ bool decodeText(const QJsonValue &value,TextSettings &t) {
     if (o.contains("shearX") || o.contains("mirrorX") || o.contains("mirrorY")) {
         if (!real(o["shearX"],t.shearX) || !boolean(o["mirrorX"],t.mirrorX) ||
             !boolean(o["mirrorY"],t.mirrorY) || qAbs(t.shearX)>16) return false;
+    }
+    if(o.contains("backgroundColor")||o.contains("marginX")||o.contains("marginY")){
+        if(!color(o["backgroundColor"],t.backgroundColor)||
+           !real(o["marginX"],t.marginX)||!real(o["marginY"],t.marginY)||
+           t.marginX<0||t.marginX>512||t.marginY<0||t.marginY>512)return false;
     }
     t.alignment=TextAlignment(alignment); return true;
 }
@@ -304,13 +316,15 @@ bool writeManifest(QIODevice &file,const Manifest &m,QString *error) {
     // silently flatten the editable objects.
     quint32 version=LegacyVersion;
     for(const auto &layer:m.layers) {
-        if(hasBezier(layer)){version=6;break;}
+        if(hasBezier(layer))version=qMax(version,quint32(6));
         if(hasCustomPolygon(layer))version=qMax(version,quint32(5));
         if(hasGeometry(layer))version=qMax(version,quint32(4));
         if(layer.layer.text&&layer.vectorObjects.size()!=1)version=qMax(version,quint32(3));
         for(const auto &object:layer.vectorObjects)
-            if(const auto *t=std::get_if<TextSettings>(&object);t&&(t->shearX!=0||t->mirrorX||t->mirrorY))
-                version=qMax(version,AffineTextVersion);
+            if(const auto *t=std::get_if<TextSettings>(&object)){
+                if(hasTextBackground(*t))version=qMax(version,quint32(7));
+                if(t->shearX!=0||t->mirrorX||t->mirrorY)version=qMax(version,AffineTextVersion);
+            }
     }
     if (!writeExact(file,Magic) || !writeU32(file,version) || !writeChunk(file,data))
         return fail(error,"Could not write project header.");
@@ -320,10 +334,15 @@ bool readManifest(QIODevice &file,Manifest &m,QString *error) {
     quint32 version=0; QByteArray data;
     if (file.read(Magic.size())!=Magic || !readU32(file,version))
         return fail(error,"Invalid Rebuild project header.");
-    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4 && version!=5 && version!=6)
+    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4 && version!=5 && version!=6 && version!=7)
         return fail(error,"Unsupported Rebuild project version.");
     if (!readChunk(file,MaxManifest,data) || !decodeManifest(data,m))
         return fail(error,"Damaged or invalid project manifest.");
+    if(version<7)
+        for(const auto &layer:m.layers)
+            for(const auto &object:layer.vectorObjects)
+                if(const auto *t=std::get_if<TextSettings>(&object);t&&hasTextBackground(*t))
+                    return fail(error,"Text backgrounds and margins require project version 7.");
     if(version<6)
         for(const auto &layer:m.layers)if(hasBezier(layer))
             return fail(error,"Editable Bezier curves require project version 6.");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
 #include <QApplication>
+#include <QLineF>
 #include <QTemporaryDir>
 #include <QSet>
 #include <QFile>
@@ -1568,6 +1569,72 @@ static int test_presets() {
 }
 
 struct TestCase { const char *name; int (*run)(); };
+static int test_text_background_and_order(){
+    using namespace rebuild;
+    Document doc(400,280);
+    TextSettings first;first.content="AAA";first.fontSize=36;first.position={100,110};
+    first.backgroundColor=Qt::red;first.marginX=20;first.marginY=12;
+    CHECK(doc.addTextLayer("Text",first));
+    const auto bounds=doc.textBounds(1);CHECK(bounds.width()>40&&bounds.height()>24);
+    const QPoint sample(qRound(bounds.left()+6),qRound(bounds.center().y()));
+    const auto pixel=[&]{return doc.projection().pixelColor(sample);};
+    CHECK(pixel().red()>200&&pixel().blue()<50&&pixel().alpha()>240);
+    const auto red=doc.projection();
+    TextSettings second=first;second.backgroundColor=Qt::blue;
+    const auto blue=doc.previewTextObject(1,-1,second);
+    CHECK(!blue.isNull()&&blue!=red&&doc.projection()==red&&doc.textObjectCount(1)==1);
+    CHECK(doc.addTextObject(1,second)&&doc.projection()==blue);
+    CHECK(pixel().blue()>200&&pixel().red()<50);
+    const int before=doc.historyIndex();
+    CHECK(!doc.moveVectorObject(1,0,0)&&!doc.moveVectorObject(1,-1,1)&&doc.historyIndex()==before);
+    // Move an unselected object. Selection follows the blue object's identity.
+    CHECK(doc.moveVectorObject(1,0,1)&&doc.historyIndex()==before+1);
+    CHECK(doc.selectedTextObject(1)==0&&doc.textLayer(1)->backgroundColor==QColor(Qt::blue));
+    CHECK(pixel().red()>200&&pixel().blue()<50&&doc.textObjectAt(1,sample)==1);
+    const auto redOnTop=doc.projection();
+    CHECK(doc.undo()&&doc.projection()==blue&&doc.selectedTextObject(1)==1);
+    CHECK(doc.redo()&&doc.projection()==redOnTop&&doc.selectedTextObject(1)==0);
+    // Mixed path and text ordering shares the same vector stack.
+    GeometrySettings path;path.shape=DrawingShape::Rectangle;path.start=sample-QPoint(4,4);path.end=sample+QPoint(4,4);
+    path.fill=Qt::green;path.stroke=Qt::transparent;path.strokeWidth=0;
+    CHECK(doc.addGeometryObjects(1,{path},"Vector")&&doc.selectedTextObject(1)==2);
+    CHECK(pixel().green()>180&&pixel().red()<50);
+    CHECK(doc.moveVectorObject(1,2,0)&&doc.selectedTextObject(1)==0&&doc.geometryObject(1,0));
+    CHECK(pixel().red()>200&&doc.textObject(1,2)->backgroundColor==QColor(Qt::red));
+    CHECK(doc.selectTextObject(1,2));
+    auto updated=*doc.textLayer(1);updated.backgroundColor=QColor(255,255,0,180);updated.marginX=26;updated.marginY=16;
+    const auto beforeStyle=doc.projection();
+    const auto preview=doc.previewTextObject(1,2,updated);
+    CHECK(!preview.isNull()&&preview!=beforeStyle&&doc.projection()==beforeStyle);
+    CHECK(doc.setTextLayer(1,updated)&&doc.projection()==preview);
+    const auto beforeMove=doc.textBounds(1);
+    const auto transformed=doc.previewTextTransform(1,{50,40},1.15,1.15,30);
+    CHECK(!transformed.isNull()&&transformed!=preview&&doc.projection()==preview);
+    CHECK(doc.transformTextLayer(1,{50,40},1.15,1.15,30)&&doc.projection()==transformed);
+    CHECK(QLineF(doc.textBounds(1).center(),beforeMove.center()).length()>30);
+    CHECK(doc.textLayer(1)->backgroundColor==updated.backgroundColor&&doc.textLayer(1)->marginX==26);
+    CHECK(doc.undo()&&doc.projection()==preview);CHECK(doc.redo()&&doc.projection()==transformed);
+    // Persist editable settings, object order, affine geometry and pixel cache.
+    QTemporaryDir dir;CHECK(dir.isValid());const auto file=dir.filePath("caption.rebuild");
+    CHECK(doc.saveProject(file));QFile source(file);CHECK(source.open(QIODevice::ReadOnly));
+    auto bytes=source.readAll();source.close();CHECK(bytes.size()>12&&bytes.at(11)==7);
+    auto restored=Document::openProject(file);
+    CHECK(restored&&restored->projection()==transformed&&restored->textObjectCount(1)==3&&restored->geometryObject(1,0));
+    const auto saved=restored->textObject(1,2);
+    CHECK(saved&&saved->backgroundColor==updated.backgroundColor&&saved->marginX==26&&saved->marginY==16);
+    CHECK(restored->selectTextObject(1,2));
+    auto noBackground=*saved;noBackground.backgroundColor=Qt::transparent;
+    CHECK(restored->setTextLayer(1,noBackground)&&restored->projection()!=transformed);
+    CHECK(restored->undo()&&restored->projection()==transformed);
+    auto invalid=*saved;invalid.marginX=-1;
+    CHECK(!restored->setTextLayer(1,invalid)&&restored->projection()==transformed);
+    // A version downgrade must not silently lose the editable background.
+    bytes[11]=6;QFile old(dir.filePath("wrong-version.rebuild"));CHECK(old.open(QIODevice::WriteOnly));
+    CHECK(old.write(bytes)==bytes.size());old.close();
+    CHECK(!Document::openProject(old.fileName()));
+    return EXIT_SUCCESS;
+}
+
 static const TestCase cases[] = {
     {"layers",test_layers},
     {"selection",test_selection},
@@ -1579,6 +1646,7 @@ static const TestCase cases[] = {
     {"history",test_history},
     {"text",test_text},
     {"vector_objects",test_vector_objects},
+    {"text_background_order",test_text_background_and_order},
     {"vector_geometry",test_vector_geometry},
     {"vector_panels",test_vector_panels},
     {"vector_bezier",test_vector_bezier},

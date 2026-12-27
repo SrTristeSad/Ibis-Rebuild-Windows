@@ -104,12 +104,15 @@ aprovação dos fluxos de uso pelo criador.
   como alvo apenas o objeto selecionado. A duplicação usa uma cópia
   editável de seu estilo e um pequeno deslocamento visual.
   A edição não-modal na tela tem prévia do motor nativo, abas Fonte,
-  Aparência e Parágrafo, pesos de fonte e Aplicar/Cancelar. O painel
+  Aparência, Parágrafo e Fundo, pesos de fonte e Aplicar/Cancelar. O painel
   procura ficar do lado oposto ao ponto de inserção e se ajusta ao
   redimensionamento; controles internos rolam se faltarem espaço.
   A troca de ferramenta, a edição de camadas e o salvamento exigem
-  confirmar ou cancelar o rascunho primeiro. Não há ainda escrita
-  vertical, formatação por trecho, fundo/margens nem ordem de objetos.
+  confirmar ou cancelar o rascunho primeiro. Fundo oferece cor com alfa e
+  margens horizontais/verticais, com prévia nativa e transformação conjunta.
+  O menu contextual Ordem move o objeto dentro da camada vetorial (um nível
+  ou para os extremos), com desfazer/refazer. Não há ainda escrita
+  vertical nem formatação por trecho.
 - Duplicar camadas preserva pixels, propriedades e objetos de texto
   editáveis independentes. Limpar pixels respeita a seleção e bloqueio alfa;
   há modos de mesclagem adicionais do motor, com labels em português.

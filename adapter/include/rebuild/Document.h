@@ -57,6 +57,11 @@ struct TextSettings {
     qreal shearX = 0;
     bool mirrorX = false;
     bool mirrorY = false;
+    // Optional native rectangle behind the glyphs. Margins are local pixels;
+    // they transform with the text and do not affect line spacing.
+    QColor backgroundColor = Qt::transparent;
+    qreal marginX = 0;
+    qreal marginY = 0;
 };
 struct Brush {
     QColor color = Qt::black;
@@ -216,6 +221,9 @@ public:
     int selectedTextObject(int layer) const;
     int textObjectAt(int layer, QPointF position, qreal tolerance=0) const;
     bool selectTextObject(int layer, int object);
+    // Final stacking index (bottom to top); preserves the selected object.
+    // One undoable transaction for either text or a vector path.
+    bool moveVectorObject(int layer, int from, int to);
     std::optional<TextSettings> textObject(int layer, int object) const;
     bool addTextObject(int layer, const TextSettings &text);
     std::optional<GeometrySettings> geometryObject(int layer,int object) const;

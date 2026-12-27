@@ -1,11 +1,11 @@
-# Rebuild project format v1/v2
+# Rebuild project format v1–v7
 
 Recommended extension: `.rebuild`. This is an independent format, not KRA,
 PSD or ibisPaint's project format. All multibyte envelope integers are
 unsigned 32-bit big-endian.
 
 1. Eight magic bytes: ASCII `RBLDPRJ` followed by NUL.
-2. Version integer: 1 (standard text) or 2 (affine text extension).
+2. Version integer: 1–7; the writer selects the minimum version needed.
 3. Manifest chunk: length, 32-byte SHA-256 of payload, UTF-8 JSON payload.
 4. One pixel chunk per manifest layer in bottom-to-top order: length,
    32-byte SHA-256 of payload, zlib-compressed payload. Empty rectangles
@@ -68,3 +68,14 @@ and `curveClosed` is a boolean. Open curves require 2–128 anchors; closed
 curves require 3–128. The affine transform retains all anchors and
 tangents through moves, rotations and scaling. Older versions remain
 readable; files containing curves require version 6.
+
+## Version 7: text background and margins
+
+Text objects may carry optional `backgroundColor` (#AARRGGBB), `marginX`
+and `marginY` (finite local text-space units, 0–512). Missing fields
+default to transparent and zero. The background is a native rectangular
+path enclosing the text outline and margins; it shares the text affine
+transform and is rendered immediately before its text. Object order is
+stored by the existing ordered collection. Version 7 is required when
+any text uses non-default background or margins, including in mixed
+layers containing curves. Versions 1–6 remain readable.

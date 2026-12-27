@@ -303,6 +303,8 @@ struct EditorWindow::Ui {
     QWidget *textEditor=nullptr;
     QComboBox *textObjects=nullptr,*textContextObjects=nullptr;
     QPushButton *newText=nullptr,*contextEditText=nullptr,*contextMoveText=nullptr,*contextDuplicateText=nullptr,*contextDeleteText=nullptr;
+    QPushButton *contextOrderText=nullptr;
+    QAction *objectForward=nullptr,*objectBackward=nullptr,*objectFront=nullptr,*objectBack=nullptr;
     QPointF textAnchor;
     bool placingText=false;
     QPushButton *deleteText=nullptr,*selectInterior=nullptr;
@@ -548,6 +550,25 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->contextEditText=button("Editar","contextEditText");ui->contextMoveText=button("Transformar","contextMoveText");
     ui->contextDuplicateText=button("Duplicar","contextDuplicateText");ui->contextDeleteText=button("Excluir","contextDeleteText");
     for(auto *b:{ui->contextEditText,ui->contextMoveText,ui->contextDuplicateText,ui->contextDeleteText})textLayout->addWidget(b);
+    ui->contextOrderText=button("Ordem","contextOrderText");textLayout->addWidget(ui->contextOrderText);
+    auto *objectOrder=new QMenu(ui->contextOrderText);ui->contextOrderText->setMenu(objectOrder);
+    auto bindOrder=[this,objectOrder](const QString &label,const char *name,int offset,bool edge){
+        auto *a=objectOrder->addAction(label);a->setObjectName(name);
+        connect(a,&QAction::triggered,this,[this,offset,edge]{
+            if(ui->textEditor)return;resetTextPlacement();
+            const int layer=ui->document->activeLayer(),from=ui->document->selectedTextObject(layer);
+            if(!ui->document->textObject(layer,from))return;
+            const int last=ui->document->textObjectCount(layer)-1;
+            const int to=edge?(offset>0?last:0):qBound(0,from+offset,last);
+            if(from!=to&&ui->document->moveVectorObject(layer,from,to))changed();
+            ui->canvas->setFocus();
+        });
+        return a;
+    };
+    ui->objectFront=bindOrder("Trazer à frente","objectBringFront",1,true);
+    ui->objectForward=bindOrder("Subir um objeto","objectMoveForward",1,false);
+    ui->objectBackward=bindOrder("Descer um objeto","objectMoveBackward",-1,false);
+    ui->objectBack=bindOrder("Enviar para trás","objectSendBack",-1,true);
     connect(ui->newText,&QPushButton::toggled,this,[this](bool armed){if(armed)armTextPlacement();else resetTextPlacement();});
     connect(ui->textContextObjects,qOverload<int>(&QComboBox::activated),this,[this](int row){
         if(ui->textEditor||row<0)return;
@@ -948,7 +969,8 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     action(file,"Novo",QKeySequence::New,[this]{newProject();});
     action(file,"Abrir projeto",QKeySequence::Open,[this]{openProject();});
     action(file,"Abrir imagem",{},[this]{openImage();});
-    action(file,"Salvar projeto",QKeySequence::Save,[this]{saveProject();});
+    auto *saveAction=action(file,"Salvar projeto",QKeySequence::Save,[this]{saveProject();});
+    saveAction->setParent(this);saveAction->setObjectName("saveProjectAction");
     action(file,"Salvar como",QKeySequence::SaveAs,[this]{saveProject(true);});
     action(file,"Exportar imagem",QKeySequence("Ctrl+Shift+E"),[this]{exportImage();});
     action(file,"Importar como camada",{},[this]{if(ui->textEditor){warn("Aplique ou cancele o texto primeiro.");return;}auto p=QFileDialog::getOpenFileName(this,"Importar camada",{},"Imagens (*.png *.jpg *.jpeg *.webp *.psd)");if(p.isEmpty())return;QString e;QStringList w;if(ui->document->importImageLayer(p,{},&e,&w)){changed();if(!w.isEmpty())warn(w.join("\n"));}else warn(e);});
@@ -1097,6 +1119,12 @@ void EditorWindow::refreshTextActions(){
     ui->textContextObjects->setEnabled(ready&&ui->textContextObjects->count()>0);
     const bool selected=ready&&ui->document->textObject(layer,object).has_value();
     for(auto *b:{ui->contextEditText,ui->contextMoveText,ui->contextDuplicateText,ui->contextDeleteText})b->setEnabled(selected);
+    const int last=ui->document->textObjectCount(layer)-1;
+    ui->contextOrderText->setEnabled(selected&&last>0);
+    ui->objectFront->setEnabled(selected&&object<last);
+    ui->objectForward->setEnabled(ui->objectFront->isEnabled());
+    ui->objectBack->setEnabled(selected&&object>0);
+    ui->objectBackward->setEnabled(ui->objectBack->isEnabled());
 }
 void EditorWindow::positionTextEditor(){
     if(!ui->textEditor||!ui->canvas)return;
@@ -1210,6 +1238,25 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
     auto *spacing=new QDoubleSpinBox;spacing->setObjectName("textLetterSpacing");spacing->setRange(-128,128);spacing->setValue(initial.letterSpacing);spacing->setSuffix(" px");
     auto *line=new QDoubleSpinBox;line->setObjectName("textLineSpacing");line->setRange(0.5,4);line->setSingleStep(0.1);line->setValue(initial.lineSpacing);
     paragraphLayout->addRow("Alinhamento",align);paragraphLayout->addRow("Espaçamento",spacing);paragraphLayout->addRow("Entrelinhas",line);
+
+    auto *backgroundPage=new QWidget;auto *backgroundLayout=new QFormLayout(backgroundPage);
+    backgroundLayout->setContentsMargins(6,6,6,6);backgroundLayout->setSpacing(4);
+    tabs->addTab(backgroundPage,"Fundo");
+    auto *backgroundEnabled=new QCheckBox("Mostrar fundo");backgroundEnabled->setObjectName("textBackgroundEnabled");
+    backgroundEnabled->setChecked(initial.backgroundColor.alpha()>0);
+    auto backgroundColor=std::make_shared<QColor>(initial.backgroundColor.alpha()>0?initial.backgroundColor:QColor(Qt::white));
+    auto *background=button("Cor do fundo","textBackgroundColor");background->setIcon(swatch(*backgroundColor));
+    background->setEnabled(backgroundEnabled->isChecked());
+    connect(backgroundEnabled,&QCheckBox::toggled,background,&QPushButton::setEnabled);
+    connect(background,&QPushButton::clicked,panel,[this,background,backgroundColor]{
+        const auto chosen=QColorDialog::getColor(*backgroundColor,this,"Cor do fundo",QColorDialog::ShowAlphaChannel|QColorDialog::DontUseNativeDialog);
+        if(chosen.isValid()){*backgroundColor=chosen;background->setIcon(swatch(chosen));}
+    });
+    auto *marginX=new QDoubleSpinBox; marginX->setObjectName("textMarginX");marginX->setRange(0,512);marginX->setValue(initial.marginX);marginX->setSuffix(" px");
+    auto *marginY=new QDoubleSpinBox; marginY->setObjectName("textMarginY");marginY->setRange(0,512);marginY->setValue(initial.marginY);marginY->setSuffix(" px");
+    auto *backgroundRow=new QHBoxLayout;backgroundRow->addWidget(backgroundEnabled);backgroundRow->addWidget(background);
+    backgroundLayout->addRow(backgroundRow);
+    backgroundLayout->addRow("Margem horizontal",marginX);backgroundLayout->addRow("Margem vertical",marginY);
     auto *actions=new QHBoxLayout;layout->addLayout(actions);
     auto *cancel=button("Cancelar","cancelTextObject"),*apply=button("Aplicar","applyTextObject");
     actions->addStretch();actions->addWidget(cancel);actions->addWidget(apply);
@@ -1228,6 +1275,8 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
         result.italic=italic->isChecked();result.color=colors->first;result.outlineColor=colors->second;
         result.outlineWidth=width->value();result.alignment=rebuild::TextAlignment(align->currentIndex());
         result.letterSpacing=spacing->value();result.lineSpacing=line->value();
+        result.backgroundColor=backgroundEnabled->isChecked()?*backgroundColor:QColor(Qt::transparent);
+        result.marginX=marginX->value();result.marginY=marginY->value();
         return result;
     };
     auto *previewTimer=new QTimer(panel);previewTimer->setSingleShot(true);previewTimer->setInterval(160);
@@ -1239,10 +1288,11 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
     const auto schedule=[=]{previewTimer->start();};
     connect(input,&QTextEdit::textChanged,panel,schedule);
     connect(font,&QComboBox::currentTextChanged,panel,schedule);
-    for(auto *control:{size,width,spacing,line})connect(control,qOverload<double>(&QDoubleSpinBox::valueChanged),panel,schedule);
+    for(auto *control:{size,width,spacing,line,marginX,marginY})connect(control,qOverload<double>(&QDoubleSpinBox::valueChanged),panel,schedule);
     connect(weight,qOverload<int>(&QComboBox::currentIndexChanged),panel,schedule);connect(italic,&QCheckBox::toggled,panel,schedule);
     connect(align,qOverload<int>(&QComboBox::currentIndexChanged),panel,schedule);
     connect(fill,&QPushButton::clicked,panel,schedule);connect(outline,&QPushButton::clicked,panel,schedule);
+    connect(background,&QPushButton::clicked,panel,schedule);connect(backgroundEnabled,&QCheckBox::toggled,panel,schedule);
     connect(apply,&QPushButton::clicked,panel,[=]{
         if(ui->textEditor!=panel||ui->document->activeLayer()!=index){closeTextEditor();return;}
         const auto result=settings();

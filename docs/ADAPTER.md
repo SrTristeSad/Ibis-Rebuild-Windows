@@ -140,7 +140,12 @@ and position/rotation/nonuniform scale are supported.
 `textBounds` and the layer's `text` flag let a future interface identify
 and directly edit the selected object. `addVectorLayer`, `addTextObject`,
 `removeTextObject`, `textObjectAt` and `selectTextObject` manage the collection;
-`previewTextObject` renders temporary native previews without changing history. Text metadata follows the native
+`previewTextObject` renders temporary native previews without changing history.
+`TextSettings` supports an optional native path background and local X/Y
+margins. The background shares the text transform and object identity.
+`moveVectorObject` reorders any object within its vector layer, preserving
+selection identity and recording a history transaction. The v7 format
+retains these settings while reading earlier versions. Text metadata follows the native
 layer identity during reordering and is discarded on deletion.
 A bounded, freshly rendered projection cache is stored in a native
 KisPaintLayer (not a Krita UI-dependent KisShapeLayer). It therefore works

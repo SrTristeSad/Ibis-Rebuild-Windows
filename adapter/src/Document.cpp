@@ -129,6 +129,7 @@ bool clipLine(const QPointF &p, const QPointF &d, const QRectF &bounds,
 struct TextEntry {
     VectorObjectSettings settings;
     QSharedPointer<KoShape> shape;
+    QSharedPointer<KoShape> background;
     QRectF bounds;
 };
 struct VectorEntry {
@@ -144,7 +145,7 @@ bool validText(const TextSettings &t) {
     if (t.content.size()>4096 || t.fontFamily.trimmed().isEmpty() ||
         t.fontFamily.size()>256 || !finitePoint(t.position) ||
         qAbs(t.position.x())>65536 || qAbs(t.position.y())>65536 ||
-        !t.color.isValid() || !t.outlineColor.isValid() ||
+        !t.color.isValid() || !t.outlineColor.isValid() || !t.backgroundColor.isValid() ||
         t.fontWeight<100 || t.fontWeight>900) return false;
     const auto within=[](qreal v,qreal lo,qreal hi) {
         return qIsFinite(v) && v>=lo && v<=hi;
@@ -152,7 +153,8 @@ bool validText(const TextSettings &t) {
     if (!within(t.fontSize,1,512) || !within(t.outlineWidth,0,64) ||
         !within(t.letterSpacing,-128,128) || !within(t.lineSpacing,0.5,4) ||
         !within(t.scaleX,0.05,8) || !within(t.scaleY,0.05,8) ||
-        !within(t.shearX,-16,16) || !within(t.rotation,-36000,36000)) return false;
+        !within(t.shearX,-16,16) || !within(t.rotation,-36000,36000) ||
+        !within(t.marginX,0,512) || !within(t.marginY,0,512)) return false;
     switch (t.alignment) {
     case TextAlignment::Left: case TextAlignment::Center: case TextAlignment::Right: break;
     default: return false;
@@ -229,6 +231,21 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
     if (t.content.trimmed().isEmpty()) return prepared;
     shape->relayout();
     prepared.entry.bounds=shape->boundingRect();
+    if(t.backgroundColor.alpha()>0) {
+        // outlineRect is in local text coordinates; the color rectangle
+        // must undergo precisely the same affine transformation as the text.
+        const auto local=shape->outlineRect();
+        if(!local.isEmpty()){
+            const qreal mx=t.marginX+t.outlineWidth/2,my=t.marginY+t.outlineWidth/2;
+            const auto rectangle=local.adjusted(-mx,-my,mx,my);
+            QPainterPath path;path.addRect(rectangle);
+            QSharedPointer<KoPathShape> background(KoPathShape::createShapeFromPainterPath(path));
+            background->setBackground(QSharedPointer<KoColorBackground>::create(t.backgroundColor));
+            background->setTransformation(textMatrix(t));
+            prepared.entry.background=background;
+            prepared.entry.bounds=prepared.entry.bounds.united(background->boundingRect());
+        }
+    }
     const QRectF bounds=prepared.entry.bounds;
     if (!finitePoint(bounds.topLeft()) || !finitePoint(bounds.bottomRight())) return std::nullopt;
     return prepared;
@@ -291,6 +308,11 @@ std::optional<PreparedText> prepareVector(const VectorEntry &vector,const QRect 
     painter.setClipRect(prepared.area);
     for (const auto &object:vector.objects) {
         if (object.bounds.isEmpty()) continue;
+        if(object.background){
+            painter.save();
+            KoShapeManager::renderSingleShape(object.background.data(),painter);
+            painter.restore();
+        }
         painter.save();
         KoShapeManager::renderSingleShape(object.shape.data(),painter);
         painter.restore();
@@ -1104,6 +1126,16 @@ bool Document::selectTextObject(int index,int object) {
     if (!isTextLayer(index) || object< -1 || object>=textObjectCount(index)) return false;
     d->texts[d->layers[index].data()].selected=object;
     return true;
+}
+bool Document::moveVectorObject(int index,int from,int to) {
+    if(!isTextLayer(index)||!d->layers[index]->isEditable(true)||from==to||
+       from<0||to<0||from>=textObjectCount(index)||to>=textObjectCount(index))return false;
+    auto vector=d->texts.value(d->layers[index].data());
+    vector.objects.move(from,to);
+    if(vector.selected==from)vector.selected=to;
+    else if(from<vector.selected&&vector.selected<=to)--vector.selected;
+    else if(to<=vector.selected&&vector.selected<from)++vector.selected;
+    return d->editVector(index,vector,"Reorder vector object");
 }
 std::optional<TextSettings> Document::textLayer(int index) const {
     return textObject(index,selectedTextObject(index));
