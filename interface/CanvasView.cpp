@@ -103,7 +103,7 @@ void CanvasView::paintEvent(QPaintEvent *) {
         const auto rect=QRectF(start,last).normalized();
         if(gestureShape==SelectionShape::Ellipse) p.drawEllipse(rect);
         else if(gestureShape==SelectionShape::Lasso) p.drawPolygon(QPolygonF(lasso),Qt::OddEvenFill);
-        else p.drawRect(rect);
+        else if(gestureShape==SelectionShape::Rectangle) p.drawRect(rect);
     } else if(!samples.isEmpty() && (gestureTool==Tool::Brush||gestureTool==Tool::Eraser)) {
         QColor c=gestureBrush.eraser?QColor("#777777"):gestureBrush.color;
         c.setAlphaF(0.60*gestureBrush.opacity/100.0);
@@ -217,6 +217,9 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     dragging=true; gestureTool=tool; gestureBrush=brush; gestureBrush.eraser=tool==Tool::Eraser;
     gesturePreset=preset; gestureStabilization=stabilization; samples.clear(); clock.start();
     gestureShape=selectionShape; lasso.clear();
+    gestureSelectionSettings=selectionSettings;
+    gestureSelectionTolerance=selectionTolerance;
+    gestureSelectionSampleMerged=selectionSampleMerged;
     if(tool==Tool::Select && gestureShape==SelectionShape::Lasso) lasso.append(start);
     if(tool==Tool::Brush||tool==Tool::Eraser) addSample(pos,pressure);
     update();
@@ -248,9 +251,19 @@ void CanvasView::end(QPointF pos,qreal pressure) {
     bool ok=false;
     if(layer==doc->activeLayer()) {
         if(gestureTool==Tool::Select) {
-            if(gestureShape==SelectionShape::Ellipse) ok=doc->selectEllipse(QRectF(start,last).normalized());
-            else if(gestureShape==SelectionShape::Lasso) ok=doc->selectPolygon(lasso);
-            else ok=doc->selectRectangle(QRect(start.toPoint(),last.toPoint()).normalized());
+            const QPoint seed(qFloor(start.x()),qFloor(start.y()));
+            switch(gestureShape) {
+            case SelectionShape::Ellipse:
+                ok=doc->selectEllipse(QRectF(start,last).normalized(),gestureSelectionSettings);break;
+            case SelectionShape::Lasso:
+                ok=doc->selectPolygon(lasso,gestureSelectionSettings);break;
+            case SelectionShape::MagicWand:
+                ok=doc->selectContiguous(seed,gestureSelectionTolerance,gestureSelectionSampleMerged,gestureSelectionSettings);break;
+            case SelectionShape::SimilarColor:
+                ok=doc->selectSimilarColor(seed,gestureSelectionTolerance,gestureSelectionSampleMerged,gestureSelectionSettings);break;
+            case SelectionShape::Rectangle:
+                ok=doc->selectRectangle(QRect(start.toPoint(),last.toPoint()).normalized(),gestureSelectionSettings);break;
+            }
         } else if(gestureTool==Tool::Move) {
             if(delta.isNull()&&qFuzzyCompare(factor,1.0)&&qFuzzyIsNull(angle)) {update();return;}
             if(auto text=doc->textLayer(layer)) {

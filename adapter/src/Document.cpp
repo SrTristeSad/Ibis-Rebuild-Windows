@@ -30,6 +30,7 @@
 #include <functional>
 #include <kis_selection.h>
 #include <kis_pixel_selection.h>
+#include <kis_selection_filters.h>
 #include <kis_default_bounds.h>
 #include <KisImageResolutionProxy.h>
 #include <kis_pointer_utils.h>
@@ -465,6 +466,58 @@ struct Document::Impl {
     KisSelectionSP newSelection() const {
         return new KisSelection(new KisDefaultBounds(image), toQShared(new KisImageResolutionProxy(image)));
     }
+    bool acceptsSelectionOptions(const SelectionOptions &options) const {
+        if (options.featherPixels<0 || options.featherPixels>64) return false;
+        switch (options.combine) {
+        case SelectionCombine::Replace:
+        case SelectionCombine::Add: return true;
+        case SelectionCombine::Subtract:
+        case SelectionCombine::Intersect: return bool(selection);
+        }
+        return false;
+    }
+    // All selection creation paths converge here. Existing history masks
+    // are immutable: combine only on a deep copy, never the original.
+    bool commitSelection(KisSelectionSP candidate, const QString &label,
+                         const SelectionOptions &options, bool colorMask=false) {
+        const QRect canvas=image->bounds();
+        auto mask=candidate->pixelSelection();
+        const QRect area=mask->selectedExactRect().intersected(canvas);
+        if (area.isEmpty()) return false;
+        if (options.featherPixels>0) {
+            const int radius=options.featherPixels;
+            KisFeatherSelectionFilter filter(radius);
+            filter.process(mask,area.adjusted(-radius,-radius,radius,radius).intersected(canvas));
+        } else if (colorMask && options.antialias) {
+            KisAntiAliasSelectionFilter filter;
+            filter.process(mask,area.adjusted(-1,-1,1,1).intersected(canvas));
+        }
+        mask->crop(canvas);
+        mask->invalidateOutlineCache();
+        candidate->updateProjection();
+        const auto before=selection;
+        QString description=label;
+        if (before && options.combine!=SelectionCombine::Replace) {
+            KisSelectionSP combined=new KisSelection(*before);
+            auto target=combined->pixelSelection();
+            switch (options.combine) {
+            case SelectionCombine::Add:
+                target->applySelection(mask,SELECTION_ADD); description+=" (add)"; break;
+            case SelectionCombine::Subtract:
+                target->applySelection(mask,SELECTION_SUBTRACT); description+=" (subtract)"; break;
+            case SelectionCombine::Intersect:
+                target->applySelection(mask,SELECTION_INTERSECT); description+=" (intersect)"; break;
+            case SelectionCombine::Replace: break;
+            }
+            target->crop(canvas);
+            target->invalidateOutlineCache();
+            combined->updateProjection();
+            candidate=combined;
+        }
+        selection=candidate; // Empty combined masks stay active.
+        recordSelection(description,before);
+        return true;
+    }
     explicit Impl(int width, int height) {
         if (width < 1 || height < 1 || width > 8192 || height > 8192)
             throw std::invalid_argument("Invalid canvas dimensions");
@@ -717,19 +770,17 @@ bool Document::setLayerClipping(int index, bool enabled) {
     return true;
 }
 bool Document::hasSelection() const { return bool(d->selection); }
-bool Document::selectRectangle(const QRect &rect) {
-    if (!rect.isValid()) return false;
+bool Document::selectRectangle(const QRect &rect, const SelectionOptions &options) {
+    if (!rect.isValid() || !d->acceptsSelectionOptions(options)) return false;
     const QRect bounded = rect.intersected(d->image->bounds());
     if (bounded.isEmpty()) return false;
     d->image->waitForDone();
-    const auto before=d->selection;
-    d->selection = d->newSelection();
-    d->selection->pixelSelection()->select(bounded);
-    d->selection->updateProjection();
-    d->recordSelection("Select rectangle",before);
-    return true;
+    auto selected=d->newSelection();
+    selected->pixelSelection()->select(bounded);
+    return d->commitSelection(selected,"Select rectangle",options);
 }
-bool Document::selectPath(const QPainterPath &path, const QString &label) {
+bool Document::selectPath(const QPainterPath &path, const QString &label, const SelectionOptions &options) {
+    if (!d->acceptsSelectionOptions(options)) return false;
     QPainterPath canvas; canvas.addRect(QRectF(d->image->bounds()));
     const QPainterPath clipped=path.intersected(canvas);
     if (clipped.isEmpty()) return false;
@@ -738,35 +789,68 @@ bool Document::selectPath(const QPainterPath &path, const QString &label) {
     auto pixels=selected->pixelSelection();
     KisPainter painter(pixels);
     painter.setPaintColor(KoColor(Qt::black,pixels->colorSpace()));
-    painter.setAntiAliasPolygonFill(true);
+    painter.setAntiAliasPolygonFill(options.antialias && options.featherPixels==0);
     painter.setFillStyle(KisPainter::FillStyleForegroundColor);
     painter.setStrokeStyle(KisPainter::StrokeStyleNone);
     painter.fillPainterPath(clipped);
     painter.end();
-    pixels->invalidateOutlineCache();
-    selected->updateProjection();
-    if (selected->selectedExactRect().intersected(d->image->bounds()).isEmpty()) return false;
-    const auto before=d->selection;
-    d->selection=selected;
-    d->recordSelection(label,before);
-    return true;
+    return d->commitSelection(selected,label,options);
 }
-bool Document::selectEllipse(const QRectF &rect) {
+bool Document::selectEllipse(const QRectF &rect, const SelectionOptions &options) {
     if (!rect.isValid() || !qIsFinite(rect.x()) || !qIsFinite(rect.y()) ||
         !qIsFinite(rect.width()) || !qIsFinite(rect.height()) ||
         qAbs(rect.x())>32768 || qAbs(rect.y())>32768 ||
         rect.width()>65536 || rect.height()>65536) return false;
     QPainterPath path; path.addEllipse(rect);
-    return selectPath(path,"Select ellipse");
+    return selectPath(path,"Select ellipse",options);
 }
-bool Document::selectPolygon(const QVector<QPointF> &points) {
+bool Document::selectPolygon(const QVector<QPointF> &points, const SelectionOptions &options) {
     if (points.size()<3 || points.size()>8192) return false;
     for (const auto &point:points)
         if (!qIsFinite(point.x()) || !qIsFinite(point.y()) ||
             qAbs(point.x())>32768 || qAbs(point.y())>32768) return false;
     QPainterPath path; path.setFillRule(Qt::OddEvenFill);
     path.addPolygon(QPolygonF(points)); path.closeSubpath();
-    return selectPath(path,"Select lasso");
+    return selectPath(path,"Select lasso",options);
+}
+bool Document::selectContiguous(const QPoint &seed, int tolerance, bool sampleMerged,
+                                const SelectionOptions &options) {
+    return selectColorInternal(seed,tolerance,sampleMerged,options,true);
+}
+bool Document::selectSimilarColor(const QPoint &seed, int tolerance, bool sampleMerged,
+                                  const SelectionOptions &options) {
+    return selectColorInternal(seed,tolerance,sampleMerged,options,false);
+}
+bool Document::selectColorInternal(const QPoint &seed, int tolerance, bool sampleMerged,
+                                   const SelectionOptions &options, bool contiguous) {
+    if (!d->image->bounds().contains(seed) || tolerance<0 || tolerance>255 ||
+        !d->valid(d->active) || !d->acceptsSelectionOptions(options)) return false;
+    d->image->waitForDone();
+    KisPaintDeviceSP reference=sampleMerged ? d->image->projection() : d->layers[d->active]->paintDevice();
+    if (!reference) return false;
+    KisSelectionSP candidate=d->newSelection();
+    auto mask=candidate->pixelSelection();
+    KisFillPainter painter;
+    painter.setFillThreshold(tolerance);
+    painter.setOpacitySpread(100);
+    painter.setWidth(size().width());
+    painter.setHeight(size().height());
+    // Do not use the previous mask as a search boundary: the combination
+    // operation takes place afterward and can include new areas.
+    painter.setUseSelectionAsBoundary(false);
+    if (contiguous) {
+        painter.createFloodSelection(mask,seed.x(),seed.y(),reference,{});
+    } else {
+        painter.createSimilarColorsSelection(mask,reference->pixel(seed),reference,d->image->bounds(),{});
+    }
+    return d->commitSelection(candidate,contiguous?"Magic wand":"Select similar color",options,true);
+}
+bool Document::featherSelection(int radius) {
+    if (!d->selection || radius<1 || radius>64 || selectionBounds().isEmpty()) return false;
+    d->image->waitForDone();
+    KisSelectionSP candidate=new KisSelection(*d->selection);
+    SelectionOptions options; options.featherPixels=radius;
+    return d->commitSelection(candidate,"Feather selection",options);
 }
 QPainterPath Document::selectionOutline() const {
     QPainterPath path;

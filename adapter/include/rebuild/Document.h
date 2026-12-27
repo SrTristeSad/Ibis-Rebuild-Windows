@@ -24,6 +24,13 @@ struct Layer {
     bool text = false; // Editable text, not a paintable raster layer.
 };
 enum class TextAlignment { Left, Center, Right };
+// Selection options belong to each operation, not global document state.
+enum class SelectionCombine { Replace, Add, Subtract, Intersect };
+struct SelectionOptions {
+    SelectionCombine combine = SelectionCombine::Replace;
+    bool antialias = true;
+    int featherPixels = 0; // 0 = disabled; 1–64 = native Gaussian feather.
+};
 // One editable text object per layer. Size and outline are in canvas pixels;
 // position anchors the first baseline, rotation is clockwise.
 struct TextSettings {
@@ -158,9 +165,17 @@ public:
     QStringList blendModes() const;
     // No selection means unrestricted painting; an empty mask means no pixels.
     bool hasSelection() const;
-    bool selectRectangle(const QRect &rect);
-    bool selectEllipse(const QRectF &rect);
-    bool selectPolygon(const QVector<QPointF> &points);
+    // Subtract/intersect require an existing mask. Adding without one starts a new mask.
+    bool selectRectangle(const QRect &rect, const SelectionOptions &options = {});
+    bool selectEllipse(const QRectF &rect, const SelectionOptions &options = {});
+    bool selectPolygon(const QVector<QPointF> &points, const SelectionOptions &options = {});
+    // Contiguous (magic wand) or all similar colors, using native color-difference policies.
+    bool selectContiguous(const QPoint &seed, int tolerance, bool sampleMerged,
+                          const SelectionOptions &options = {});
+    bool selectSimilarColor(const QPoint &seed, int tolerance, bool sampleMerged,
+                            const SelectionOptions &options = {});
+    // Smooth the existing mask in place as a separate, undoable operation.
+    bool featherSelection(int radius);
     QPainterPath selectionOutline() const;
     void selectAll();
     void clearSelection();
@@ -224,7 +239,9 @@ public:
     static bool hasRecovery(const QString &projectPath);
     static bool discardRecovery(const QString &projectPath, QString *error = nullptr);
 private:
-    bool selectPath(const QPainterPath &path, const QString &label);
+    bool selectPath(const QPainterPath &path, const QString &label, const SelectionOptions &options);
+    bool selectColorInternal(const QPoint &seed, int tolerance, bool sampleMerged,
+                             const SelectionOptions &options, bool contiguous);
     bool transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
                                     qreal clockwiseDegrees, QImage *preview);
     struct Impl;

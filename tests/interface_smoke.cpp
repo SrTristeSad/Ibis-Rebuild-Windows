@@ -7,6 +7,7 @@
 #include <QEventLoop>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QInputDialog>
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QKeyEvent>
@@ -145,5 +146,55 @@ int main(int argc,char **argv){
     mouse(canvas,QEvent::MouseMove,map({220,290}),Qt::NoButton,Qt::LeftButton);
     mouse(canvas,QEvent::MouseButtonRelease,map({200,200}),Qt::LeftButton,Qt::NoButton);
     CHECK(history->currentRow()==rasterHistory+4);
+    auto *combine=window.findChild<QComboBox*>("selectionCombine");
+    auto *aa=window.findChild<QCheckBox*>("selectionAntialias");
+    auto *radius=window.findChild<QSpinBox*>("selectionFeather");
+    auto *tolerance=window.findChild<QSpinBox*>("selectionTolerance");
+    auto *merged=window.findChild<QCheckBox*>("selectionSampleMerged");
+    auto *clear=window.findChild<QPushButton*>("clearSelection");
+    auto *soften=window.findChild<QPushButton*>("featherCurrentSelection");
+    CHECK(combine&&aa&&radius&&tolerance&&merged&&clear&&soften);
+    CHECK(combine->isVisible()&&aa->isVisible()&&radius->isVisible()&&!tolerance->isVisible());
+    shape->setCurrentIndex(0);aa->setChecked(false);
+    stroke(canvas,{180,180},{220,220});
+    CHECK(canvas->transformBounds().contains(QPointF(200,200)));
+    combine->setCurrentIndex(1);
+    stroke(canvas,{380,180},{420,220});
+    CHECK(canvas->transformBounds().contains(QPointF(200,200)));
+    CHECK(canvas->transformBounds().contains(QPointF(400,200)));
+    combine->setCurrentIndex(2);
+    stroke(canvas,{170,170},{230,230});
+    CHECK(!canvas->transformBounds().contains(QPointF(200,200)));
+    CHECK(canvas->transformBounds().contains(QPointF(400,200)));
+    undo->click();CHECK(canvas->transformBounds().contains(QPointF(200,200)));
+    redo->click();CHECK(!canvas->transformBounds().contains(QPointF(200,200)));
+    combine->setCurrentIndex(0);radius->setValue(6);
+    stroke(canvas,{180,180},{220,220});
+    CHECK(canvas->transformBounds().left()<180);
+    CHECK(canvas->transformBounds().right()>221);
+    radius->setValue(0);
+    bool softened=false;
+    QTimer::singleShot(0,&window,[&]{
+        auto *dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        if(dialog){softened=true;dialog->setIntValue(3);dialog->accept();}
+    });
+    QTimer::singleShot(2500,&window,[&]{if(auto *d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();});
+    const int beforeSoftening=history->currentRow();soften->click();
+    CHECK(softened&&history->currentRow()==beforeSoftening+1);
+
+    clear->click();add->click();brush->click();size->setValue(24);
+    stroke(canvas,{180,180},{200,180});
+    stroke(canvas,{380,180},{400,180});
+    select->click();shape->setCurrentIndex(3);
+    CHECK(tolerance->isVisible()&&merged->isVisible());
+    tolerance->setValue(0);merged->setChecked(false);
+    stroke(canvas,{190,180},{190,180});
+    CHECK(canvas->transformBounds().contains(QPointF(190,180)));
+    CHECK(!canvas->transformBounds().contains(QPointF(390,180)));
+    shape->setCurrentIndex(4);
+    stroke(canvas,{190,180},{190,180});
+    CHECK(canvas->transformBounds().contains(QPointF(190,180)));
+    CHECK(canvas->transformBounds().contains(QPointF(390,180)));
+    brush->click();CHECK(!combine->isVisible()&&!tolerance->isVisible());
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }

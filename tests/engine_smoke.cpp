@@ -140,6 +140,103 @@ static int test_selection() {
     CHECK(shapes.invertSelection());
     CHECK(shapes.selectionCoverage(QPoint(4,4))==0);
     CHECK(shapes.selectionCoverage(QPoint(48,48))==255);
+
+    using rebuild::SelectionCombine;
+    rebuild::SelectionOptions settings;
+    settings.antialias=false;
+    rebuild::Document combinations(64,64);
+    settings.combine=SelectionCombine::Subtract;
+    CHECK(!combinations.selectRectangle(QRect(0,0,8,8),settings));
+    CHECK(!combinations.hasSelection());
+    settings.combine=SelectionCombine::Add;
+    CHECK(combinations.selectRectangle(QRect(8,8,16,16),settings));
+    CHECK(combinations.selectEllipse(QRectF(32,32,16,16),settings));
+    CHECK(combinations.selectionCoverage(QPoint(16,16))==255);
+    CHECK(combinations.selectionCoverage(QPoint(40,40))==255);
+    CHECK(combinations.selectionCoverage(QPoint(28,28))==0);
+    settings.combine=SelectionCombine::Subtract;
+    CHECK(combinations.selectRectangle(QRect(8,8,16,16),settings));
+    CHECK(combinations.selectionCoverage(QPoint(16,16))==0);
+    CHECK(combinations.selectionCoverage(QPoint(40,40))==255);
+    CHECK(combinations.undo() && combinations.selectionCoverage(QPoint(16,16))==255);
+    CHECK(combinations.redo() && combinations.selectionCoverage(QPoint(16,16))==0);
+    settings.combine=SelectionCombine::Intersect;
+    CHECK(combinations.selectPolygon({{34,34},{46,34},{34,46}},settings));
+    CHECK(combinations.selectionCoverage(QPoint(36,36))==255);
+    CHECK(combinations.selectionCoverage(QPoint(44,44))==0);
+    CHECK(combinations.selectRectangle(QRect(0,0,2,2),settings));
+    CHECK(combinations.hasSelection() && combinations.selectionBounds().isEmpty());
+    CHECK(combinations.undo() && combinations.selectionCoverage(QPoint(36,36))==255);
+
+    // Feather is a native fractional mask, survives project save/load, and
+    // is undoable without modifying any layer pixels.
+    settings.combine=SelectionCombine::Replace;
+    settings.featherPixels=4;
+    const QImage blank=combinations.projection();
+    CHECK(combinations.selectRectangle(QRect(16,16,24,24),settings));
+    const int partial=combinations.selectionCoverage(QPoint(15,28));
+    CHECK(partial>0 && partial<255);
+    CHECK(combinations.selectionCoverage(QPoint(28,28))==255);
+    CHECK(combinations.selectionCoverage(QPoint(4,4))==0);
+    CHECK(combinations.projection()==blank);
+    CHECK(combinations.featherSelection(3));
+    CHECK(combinations.undo() && combinations.selectionCoverage(QPoint(15,28))==partial);
+    const int edgeHistory=combinations.historyIndex();
+    CHECK(!combinations.featherSelection(0) && !combinations.featherSelection(65));
+    settings.featherPixels=65;
+    CHECK(!combinations.selectRectangle(QRect(0,0,10,10),settings));
+    CHECK(combinations.historyIndex()==edgeHistory);
+    QTemporaryDir selectionTemp; CHECK(selectionTemp.isValid());
+    CHECK(combinations.saveProject(selectionTemp.filePath("soft.rebuild")));
+    auto softReopened=rebuild::Document::openProject(selectionTemp.filePath("soft.rebuild"));
+    CHECK(softReopened && softReopened->selectionCoverage(QPoint(15,28))==partial);
+    CHECK(softReopened->selectionCoverage(QPoint(28,28))==255);
+
+    // Two disconnected regions of the same color. A native flood
+    // selection selects only one, while similar colors find both.
+    rebuild::Document colors(64,64);
+    CHECK(colors.selectRectangle(QRect(4,4,12,12)) && colors.fill(Qt::red));
+    CHECK(colors.selectRectangle(QRect(40,4,12,12)) && colors.fill(Qt::red));
+    CHECK(colors.selectRectangle(QRect(24,4,12,12)) && colors.fill(Qt::blue));
+    colors.clearSelection();
+    settings.featherPixels=0;
+    const auto painted=colors.projection();
+    CHECK(colors.selectContiguous(QPoint(8,8),0,false,settings));
+    CHECK(colors.selectionCoverage(QPoint(8,8))==255);
+    CHECK(colors.selectionCoverage(QPoint(44,8))==0);
+    CHECK(colors.selectionCoverage(QPoint(28,8))==0);
+    CHECK(colors.selectSimilarColor(QPoint(8,8),0,false,settings));
+    CHECK(colors.selectionCoverage(QPoint(8,8))==255);
+    CHECK(colors.selectionCoverage(QPoint(44,8))==255);
+    CHECK(colors.selectionCoverage(QPoint(28,8))==0);
+    CHECK(colors.undo() && colors.selectionCoverage(QPoint(44,8))==0);
+    CHECK(colors.redo() && colors.selectionCoverage(QPoint(44,8))==255);
+    CHECK(colors.projection()==painted);
+    settings.combine=SelectionCombine::Subtract;
+    CHECK(colors.selectContiguous(QPoint(8,8),0,false,settings));
+    CHECK(colors.selectionCoverage(QPoint(8,8))==0);
+    CHECK(colors.selectionCoverage(QPoint(44,8))==255);
+    settings.combine=SelectionCombine::Replace;
+    CHECK(colors.selectSimilarColor(QPoint(8,8),255,false,settings));
+    CHECK(colors.selectionBounds()==QRect(0,0,64,64));
+    const int colorHistory=colors.historyIndex();
+    CHECK(!colors.selectContiguous(QPoint(-1,0),0,false,settings));
+    CHECK(!colors.selectSimilarColor(QPoint(8,8),256,false,settings));
+    CHECK(colors.historyIndex()==colorHistory);
+    colors.clearSelection();
+    CHECK(colors.addLayer("Overlay"));
+    // The active layer is blank, unlike the merged composition.
+    CHECK(colors.selectSimilarColor(QPoint(8,8),0,false,settings));
+    CHECK(colors.selectionBounds()==QRect(0,0,64,64));
+    CHECK(colors.selectSimilarColor(QPoint(8,8),0,true,settings));
+    CHECK(colors.selectionCoverage(QPoint(8,8))==255);
+    CHECK(colors.selectionCoverage(QPoint(44,8))==255);
+    CHECK(colors.selectionCoverage(QPoint(28,8))==0);
+    CHECK(colors.selectionCoverage(QPoint(60,60))==0);
+    settings.antialias=true;
+    CHECK(colors.selectContiguous(QPoint(8,8),0,true,settings));
+    CHECK(colors.selectionCoverage(QPoint(8,8))==255);
+    CHECK(colors.selectionCoverage(QPoint(44,8))==0);
     return EXIT_SUCCESS;
 }
 

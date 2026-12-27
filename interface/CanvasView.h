@@ -13,7 +13,7 @@ class QPainter;
 class CanvasView final : public QWidget {
 public:
     enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan };
-    enum class SelectionShape { Rectangle, Ellipse, Lasso };
+    enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor };
     void setSelectionShape(SelectionShape shape);
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
     explicit CanvasView(QWidget *parent=nullptr);
@@ -35,6 +35,9 @@ public:
     int stabilization=0;
     int threshold=0;
     bool sampleMerged=true;
+    rebuild::SelectionOptions selectionSettings;
+    int selectionTolerance=0;
+    bool selectionSampleMerged=true;
     std::function<void()> changed;
     std::function<void(QColor)> picked;
     std::function<void(QPointF)> textRequested;
@@ -69,6 +72,9 @@ private:
     QTimer previewTimer;
     SelectionShape selectionShape=SelectionShape::Rectangle, gestureShape=SelectionShape::Rectangle;
     QVector<QPointF> lasso;
+    rebuild::SelectionOptions gestureSelectionSettings;
+    int gestureSelectionTolerance=0;
+    bool gestureSelectionSampleMerged=true;
     Tool tool=Tool::Brush, gestureTool=Tool::Brush;
     rebuild::Brush gestureBrush;
     QString gesturePreset;

@@ -25,8 +25,14 @@ histórico à direita.
   rotação. Mover abre alças de escala uniforme e rotação diretamente na
   tela, além de arrastar o centro. Texto continua editável e cada gesto
   confirmado produz uma operação de histórico.
-- Seleção retangular, elíptica e laço livre com máscaras nativas e contorno
-  real, inversão, seleção total e cancelamento. Alças de movimento, escala e
+- Seleção retangular, elíptica, laço livre, varinha mágica (região contígua)
+  e cores similares (tela inteira), com máscaras nativas e contorno real.
+  Tolerância 0–255 e amostragem na camada atual ou imagem composta.
+  Substituir, adicionar, subtrair e intersectar máscaras; seleção total,
+  inversão e cancelamento. Antisserrilhado configurável e suavização
+  gaussiana de 1–64 px durante a criação ou sobre a seleção existente.
+  Todas as operações confirmadas são reversíveis pelo histórico.
+  Alças de movimento, escala e
   rotação têm prévia nativa dos pixels sobre a composição (até 4 megapixels).
   A prévia usa uma cópia temporária, sem gravar histórico; Esc cancela o
   gesto antes da confirmação. Texto e telas maiores usam apenas a caixa
@@ -42,8 +48,8 @@ histórico à direita.
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
 Ainda faltam escala não uniforme por alças, prévia renderizada de texto,
-prévia econômica em telas grandes, seleção por cores e operações de
-adição/subtração de máscaras, gerenciamento mais avançado de pincéis, pintura incremental nativa durante
+prévia econômica em telas grandes, ferramenta poligonal por cliques,
+gerenciamento mais avançado de pincéis, pintura incremental nativa durante
 o gesto, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
 
@@ -52,6 +58,7 @@ interação gráfica offscreen (`rebuild-ui-smoke`). O teste abre a janela,
 faz um traço por eventos de ponteiro, desfaz/refaz, cria e recorta camadas,
 seleciona/inverte e cria texto por meio do diálogo. Também movimenta,
 redimensiona e gira texto, transforma a seleção raster com prévia,
-testa elipse e laço, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
+testa elipse, laço, varinha mágica, cores similares, combinação de máscaras
+e suavização, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
 uma captura PNG da janela após as transformações de texto. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.

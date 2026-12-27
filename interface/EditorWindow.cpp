@@ -167,15 +167,55 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(merged,&QCheckBox::toggled,this,[this](bool v){ui->canvas->sampleMerged=v;});
     auto *fill=button("Preencher");bucketLayout->addWidget(fill);
     connect(fill,&QPushButton::clicked,this,[this]{if(ui->document->fill(ui->canvas->brush.color,ui->canvas->brush.opacity))changed();else warn("Camada não pode ser preenchida.");});
-    ui->selectionOptions=new QWidget;auto *selectLayout=new QHBoxLayout(ui->selectionOptions);selectLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->selectionOptions);
+    ui->selectionOptions=new QWidget;
+    auto *selectionLayout=new QVBoxLayout(ui->selectionOptions);
+    selectionLayout->setContentsMargins(0,0,0,0);selectionLayout->setSpacing(4);
+    optionsLayout->addWidget(ui->selectionOptions);
+    auto *selectionConfig=new QWidget;auto *configLayout=new QHBoxLayout(selectionConfig);
+    configLayout->setContentsMargins(0,0,0,0);selectionLayout->addWidget(selectionConfig);
     auto *shape=new QComboBox;shape->setObjectName("selectionShape");
-    shape->addItems({"Retângulo","Elipse","Laço"});shape->setToolTip("Forma da seleção");
-    selectLayout->addWidget(shape);
-    connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int i){
+    shape->addItems({"Retângulo","Elipse","Laço","Varinha mágica","Cores similares"});
+    shape->setToolTip("Tipo de seleção");configLayout->addWidget(shape);
+    auto *combine=new QComboBox;combine->setObjectName("selectionCombine");
+    combine->addItems({"Substituir","Adicionar","Subtrair","Intersectar"});
+    combine->setToolTip("Como combinar com a seleção atual");configLayout->addWidget(combine);
+    auto *antialias=new QCheckBox("Antisserrilhado");antialias->setObjectName("selectionAntialias");antialias->setChecked(true);
+    antialias->setToolTip("Suavizar o serrilhado das bordas de seleções livres e por cor");
+    configLayout->addWidget(antialias);
+    auto *feather=spin(0,64,0," px");feather->setObjectName("selectionFeather");
+    feather->setToolTip("Raio de suavização gaussiana da próxima seleção");
+    configLayout->addWidget(new QLabel("Desvanecer"));configLayout->addWidget(feather);
+    configLayout->addStretch();
+    auto *colorConfig=new QWidget;auto *colorLayout=new QHBoxLayout(colorConfig);
+    colorLayout->setContentsMargins(0,0,0,0);selectionLayout->addWidget(colorConfig);
+    auto *colorTolerance=spin(0,255,0);colorTolerance->setObjectName("selectionTolerance");
+    auto *colorMerged=new QCheckBox("Todas as camadas");colorMerged->setObjectName("selectionSampleMerged");colorMerged->setChecked(true);
+    colorLayout->addWidget(new QLabel("Tolerância de cor"));colorLayout->addWidget(colorTolerance);
+    colorLayout->addWidget(colorMerged);colorLayout->addStretch();colorConfig->hide();
+    connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,colorConfig](int i){
         ui->canvas->setSelectionShape(static_cast<CanvasView::SelectionShape>(i));
+        colorConfig->setVisible(ui->tool==Tool::Select&&i>=int(CanvasView::SelectionShape::MagicWand));
     });
+    connect(combine,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int i){
+        ui->canvas->cancelGesture();
+        ui->canvas->selectionSettings.combine=static_cast<rebuild::SelectionCombine>(i);
+    });
+    connect(antialias,&QCheckBox::toggled,this,[this](bool v){ui->canvas->selectionSettings.antialias=v;});
+    connect(feather,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->selectionSettings.featherPixels=v;});
+    connect(colorTolerance,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->selectionTolerance=v;});
+    connect(colorMerged,&QCheckBox::toggled,this,[this](bool v){ui->canvas->selectionSampleMerged=v;});
+    auto *selectLayout=new QHBoxLayout;selectionLayout->addLayout(selectLayout);
     auto *all=button("Tudo","selectAll"),*invert=button("Inverter","invertSelection"),*clear=button("Limpar","clearSelection"),*transform=button("Transformar");
-    for(auto *b:{all,invert,clear,transform})selectLayout->addWidget(b);
+    auto *soften=button("Suavizar…","featherCurrentSelection");
+    soften->setToolTip("Suavizar as bordas da seleção existente");
+    for(auto *b:{all,invert,clear,transform,soften})selectLayout->addWidget(b);
+    selectLayout->addStretch();
+    connect(soften,&QPushButton::clicked,this,[this]{
+        if(!ui->document->hasSelection()||ui->document->selectionBounds().isEmpty()){warn("Faça uma seleção primeiro.");return;}
+        bool accepted=false;
+        const int radius=QInputDialog::getInt(this,"Suavizar seleção","Raio em pixels",4,1,64,1,&accepted);
+        if(accepted){if(ui->document->featherSelection(radius))changed();else warn("Não foi possível suavizar a seleção.");}
+    });
     connect(all,&QPushButton::clicked,this,[this]{ui->document->selectAll();changed();});
     connect(invert,&QPushButton::clicked,this,[this]{if(ui->document->invertSelection())changed();else warn("Faça uma seleção primeiro.");});
     connect(clear,&QPushButton::clicked,this,[this]{ui->document->clearSelection();changed();});
@@ -217,12 +257,13 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->canvas=new CanvasView;body->addWidget(ui->canvas,1);ui->canvas->changed=[this]{changed();};
     ui->canvas->picked=[this](QColor c){if(c.isValid())setColor(c);};
     ui->canvas->textRequested=[this](QPointF p){editTextAt(p);};ui->canvas->rejected=[this](QString m){warn(m);};
-    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape](int id){
+    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig](int id){
         ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);
         ui->brushOptions->setVisible(ui->tool==Tool::Brush||ui->tool==Tool::Eraser);
         ui->bucketOptions->setVisible(ui->tool==Tool::Bucket||ui->tool==Tool::Picker);
         ui->selectionOptions->setVisible(ui->tool==Tool::Select||ui->tool==Tool::Move);
-        shape->setVisible(ui->tool==Tool::Select);
+        selectionConfig->setVisible(ui->tool==Tool::Select);
+        colorConfig->setVisible(ui->tool==Tool::Select&&shape->currentIndex()>=int(CanvasView::SelectionShape::MagicWand));
         ui->textOptions->setVisible(ui->tool==Tool::Text);
         if(ui->tool==Tool::Move) statusBar()->showMessage("Arraste o centro para mover, os cantos para escalar e o círculo para girar.",5000);
         else statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);
