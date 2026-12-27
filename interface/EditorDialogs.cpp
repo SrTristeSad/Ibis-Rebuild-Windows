@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "EditorDialogs.h"
 #include <QDialog>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QInputDialog>
+#include <QMessageBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QVBoxLayout>
@@ -29,6 +33,22 @@ QDialogButtonBox *buttons(QDialog &dialog) {
 }
 }
 namespace editor {
+bool exportDrawing(QWidget *parent,const rebuild::Document &document,const QString &suggestedName){
+    QString filter;
+    const auto path=QFileDialog::getSaveFileName(parent,"Exportar imagem",suggestedName,"PNG (*.png);;JPEG (*.jpg);;WebP (*.webp);;PSD (*.psd)",&filter,QFileDialog::DontUseNativeDialog);
+    if(path.isEmpty())return false;
+    rebuild::ImageExportOptions options;QString extension=".png";
+    if(filter.startsWith("JPEG")){options.format=rebuild::ImageFormat::Jpeg;extension=".jpg";}
+    else if(filter.startsWith("WebP")){options.format=rebuild::ImageFormat::WebP;extension=".webp";}
+    else if(filter.startsWith("PSD")){options.format=rebuild::ImageFormat::Psd;extension=".psd";}
+    if(options.format==rebuild::ImageFormat::Jpeg){bool ok=false;options.quality=QInputDialog::getInt(parent,"JPEG","Qualidade",90,1,100,1,&ok);if(!ok)return false;}
+    const QString target=path.endsWith(extension,Qt::CaseInsensitive)?path:path+extension;
+    if(target!=path&&QFileInfo::exists(target)&&QMessageBox::question(parent,"Substituir imagem","Já existe um arquivo com este nome. Substituir?",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return false;
+    QString error;QStringList warnings;
+    if(!document.exportImage(target,options,&error,&warnings)){QMessageBox::warning(parent,"Falha ao exportar",error);return false;}
+    if(!warnings.isEmpty())QMessageBox::information(parent,"Exportação concluída",warnings.join("\n"));
+    return true;
+}
 std::optional<rebuild::FilterRequest> chooseFilter(QWidget *parent,rebuild::Document &doc,const std::function<void(const QImage&)> &preview) {
     const auto filters=doc.filters();if(filters.isEmpty())return {};
     QDialog dialog(parent);dialog.setWindowTitle("Filtros e efeitos");dialog.resize(350,300);

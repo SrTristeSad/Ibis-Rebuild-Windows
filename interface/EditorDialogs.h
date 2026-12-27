@@ -5,6 +5,7 @@
 #include <functional>
 class QWidget;
 namespace editor {
+bool exportDrawing(QWidget *parent,const rebuild::Document &document,const QString &suggestedName={});
 std::optional<rebuild::FilterRequest> chooseFilter(QWidget *parent,rebuild::Document &doc,
                                         const std::function<void(const QImage&)> &preview);
 std::optional<rebuild::GuideSettings> editGuide(QWidget *parent,QSize size,rebuild::GuideSettings guide);

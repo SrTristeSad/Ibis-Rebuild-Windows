@@ -3,6 +3,7 @@
 #include "CanvasView.h"
 #include "GalleryPage.h"
 #include <QMessageBox>
+#include <QFileDialog>
 #include <QIcon>
 #include <QDir>
 #include <QApplication>
@@ -183,12 +184,130 @@ static int galleryTest(){
     CHECK(QFile::remove(managed));
     std::fprintf(stderr,"PASS gallery\n");return 0;
 }
+static int galleryManagementTest(){
+    QTemporaryDir temp;CHECK(temp.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
+    const QString original=temp.filePath("Original.rebuild"),other=temp.filePath("Outra.rebuild");
+    {
+        rebuild::Document doc(192,144);rebuild::TextSettings text;text.content="Primeiro";
+        CHECK(doc.addTextLayer("Vetorial",text));text.content="Segundo";text.position={18,80};
+        CHECK(doc.addTextObject(1,text));QString error;CHECK(doc.saveProject(original,&error));CHECK(doc.saveRecovery(original,&error));
+        editor::GalleryPage::remember(original,doc.projection(),{});
+        rebuild::Document second(128,96);CHECK(second.saveProject(other,&error));editor::GalleryPage::remember(other,second.projection(),{});
+    }
+    auto bytes=[](const QString &path){QFile file(path);if(!file.open(QIODevice::ReadOnly))return QByteArray();return file.readAll();};
+    const auto saved=bytes(original);CHECK(!saved.isEmpty());
+    auto settle=[](){QEventLoop loop;QTimer::singleShot(80,&loop,&QEventLoop::quit);loop.exec();QApplication::processEvents();};
+    auto window=std::make_unique<EditorWindow>();window->show();settle();
+    auto *list=window->findChild<QListWidget*>("galleryList");
+    auto *rename=window->findChild<QAction*>("galleryRename"),*duplicate=window->findChild<QAction*>("galleryDuplicate");
+    auto *trash=window->findChild<QAction*>("galleryTrash"),*restore=window->findChild<QAction*>("galleryRestore");
+    auto *toggle=window->findChild<QPushButton*>("galleryTrashToggle");
+    auto *view=window->findChild<QPushButton*>("galleryView"),*exportButton=window->findChild<QPushButton*>("galleryExport");
+    auto *resume=window->findChild<QPushButton*>("galleryClose"),*gallery=window->findChild<QPushButton*>("projectGallery");
+    auto *canvas=static_cast<CanvasView*>(window->findChild<QWidget*>("drawingCanvas"));
+    auto *history=window->findChild<QListWidget*>("historyList");
+    CHECK(list&&rename&&duplicate&&trash&&restore&&toggle&&view&&exportButton&&resume&&gallery&&canvas&&history);
+    auto pick=[&](const QString &name){auto found=list->findItems(name,Qt::MatchExactly);if(found.size()!=1)return false;list->clearSelection();list->setCurrentItem(found.first());return true;};
+    auto textInput=[&](const QString &value){
+        QTimer::singleShot(0,window.get(),[value]{
+            auto *dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+            if(dialog){dialog->setTextValue(value);dialog->accept();}
+        });
+    };
+    CHECK(pick("Original")&&rename->isEnabled());textInput("Capítulo final");rename->trigger();
+    CHECK(pick("Capítulo final")&&QFileInfo::exists(original)&&bytes(original)==saved);
+    duplicate->trigger();
+    CHECK(list->count()==3&&pick("Capítulo final — cópia"));
+    const auto copied=list->currentItem()->data(Qt::UserRole).toString();
+    CHECK(copied!=original&&QFileInfo(copied).isFile()&&bytes(copied)==saved&&!rebuild::Document::hasRecovery(copied));
+    {
+        auto doc=rebuild::Document::openProject(copied);CHECK(doc&&doc->textObjectCount(1)==2);
+        auto text=doc->textObject(1,0).value();text.content="Cópia independente";
+        CHECK(doc->selectTextObject(1,0)&&doc->setTextLayer(1,text)&&doc->saveProject(copied));
+        CHECK(bytes(original)==saved);
+    }
+    // The library is reversible: neither source nor recovery is deleted.
+    const auto selectAlso=list->findItems("Capítulo final",Qt::MatchExactly);
+    CHECK(selectAlso.size()==1);selectAlso.first()->setSelected(true);
+    CHECK(trash->isEnabled()&&list->selectedItems().size()==2);
+    bool confirmed=false;
+    QTimer::singleShot(0,window.get(),[&]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){confirmed=true;box->button(QMessageBox::Yes)->click();}});
+    trash->trigger();CHECK(confirmed&&list->count()==1&&QFileInfo::exists(copied)&&bytes(original)==saved&&rebuild::Document::hasRecovery(original));
+    toggle->click();CHECK(list->count()==2&&!view->isEnabled());
+    window.reset();window=std::make_unique<EditorWindow>();window->show();settle();
+    list=window->findChild<QListWidget*>("galleryList");
+    toggle=window->findChild<QPushButton*>("galleryTrashToggle");restore=window->findChild<QAction*>("galleryRestore");
+    CHECK(list->count()==1);toggle->click();CHECK(list->count()==2);
+    list->selectAll();CHECK(restore->isEnabled());restore->trigger();CHECK(list->count()==0);
+    toggle->click();CHECK(list->count()==3&&pick("Capítulo final"));
+    // Rename a virtual folder including descendants and project membership.
+    auto *make=window->findChild<QPushButton*>("galleryNewFolder"),*move=window->findChild<QPushButton*>("galleryMove"),*open=window->findChild<QPushButton*>("galleryOpenSelected"),*up=window->findChild<QPushButton*>("galleryUp");
+    rename=window->findChild<QAction*>("galleryRename");
+    CHECK(make&&move&&open&&up&&rename);
+    textInput("Coleção");make->click();CHECK(pick("Coleção"));open->click();
+    textInput("Páginas");make->click();up->click();CHECK(pick("Capítulo final"));
+    textInput("Coleção/Páginas");move->click();CHECK(pick("Coleção"));
+    textInput("Quadrinhos");rename->trigger();CHECK(pick("Quadrinhos"));open->click();
+    CHECK(pick("Páginas"));open->click();CHECK(list->count()==1&&pick("Capítulo final"));
+    up->click();up->click();
+    // Preview/exchange/export operate on the saved document and never replace
+    // an unsaved editor session or change the original project byte stream.
+    resume=window->findChild<QPushButton*>("galleryClose");gallery=window->findChild<QPushButton*>("projectGallery");
+    canvas=static_cast<CanvasView*>(window->findChild<QWidget*>("drawingCanvas"));history=window->findChild<QListWidget*>("historyList");
+    view=window->findChild<QPushButton*>("galleryView");exportButton=window->findChild<QPushButton*>("galleryExport");
+    CHECK(resume&&gallery&&canvas&&history&&view&&exportButton);
+    resume->click();settle();stroke(canvas,{20,30},{120,130});const int undo=history->currentRow();CHECK(undo==1);
+    gallery->click();settle();CHECK(window->findChild<QLabel*>("gallerySession")->text().contains("não salvas"));
+    CHECK(pick("Outra")&&view->isEnabled());
+    const QString exported=temp.filePath("visualizacao.png"),direct=temp.filePath("direto.png");
+    const QString capture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    bool navigation=false,realSize=false,exportDialog=false,closed=false;
+    QTimer::singleShot(0,window.get(),[&]{
+        auto *viewer=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!viewer||viewer->objectName()!="galleryViewer"){if(viewer)viewer->reject();return;}
+        auto *prev=viewer->findChild<QPushButton*>("galleryPrevious"),*next=viewer->findChild<QPushButton*>("galleryNext"),*zoom=viewer->findChild<QPushButton*>("galleryViewerZoom");
+        auto *art=viewer->findChild<QLabel*>("galleryViewerArt"),*title=viewer->findChild<QLabel*>("galleryViewerTitle");
+        auto *exportPic=viewer->findChild<QPushButton*>("galleryViewerExport"),*back=viewer->findChild<QPushButton*>("galleryViewerClose");
+        if(prev&&next&&zoom&&art&&title&&exportPic&&back){
+            // Both visible projects are in the root; navigation changes the loaded source.
+            const QString before=title->text();
+            if(prev->isEnabled())prev->click();else next->click();
+            navigation=title->text()!=before;
+            settle();if(!capture.isEmpty())viewer->grab().save(QFileInfo(capture).absolutePath()+"/gallery-viewer.png","PNG");
+            if(prev->isEnabled())prev->click();else next->click();
+            // Return specifically to Outra (128×96).
+            if(!title->text().contains("Outra")){
+                if(next->isEnabled())next->click();else if(prev->isEnabled())prev->click();
+            }
+            zoom->click();realSize=art->pixmap().size()==QSize(128,96);
+            zoom->click();settle();
+            QTimer::singleShot(0,viewer,[&]{
+                if(auto *dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())){
+                    dialog->selectNameFilter("PNG (*.png)");dialog->selectFile(exported);exportDialog=true;static_cast<QDialog*>(dialog)->accept();
+                }
+            });
+            exportPic->click();back->click();closed=true;
+        }else viewer->reject();
+    });
+    view->click();CHECK(navigation&&realSize&&exportDialog&&closed&&QImage(exported).size()==QSize(128,96));
+    CHECK(pick("Outra")&&exportButton->isEnabled());
+    bool directDialog=false;
+    QTimer::singleShot(0,window.get(),[&]{if(auto *dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())){dialog->selectNameFilter("PNG (*.png)");dialog->selectFile(direct);directDialog=true;static_cast<QDialog*>(dialog)->accept();}});
+    exportButton->click();CHECK(directDialog&&QImage(direct).size()==QSize(128,96));
+    CHECK(bytes(original)==saved&&rebuild::Document::hasRecovery(original));
+    resume->click();settle();CHECK(history->currentRow()==undo&&canvas->isVisible());
+    CHECK(QFile::remove(copied));
+    std::fprintf(stderr,"PASS gallery_management\n");return 0;
+}
 int main(int argc,char **argv){
     std::fprintf(stderr,"REBUILD_SMOKE_ENTERED_MAIN\n");std::fflush(stderr);
-    if(argc==2&&std::strcmp(argv[1],"--list")==0){std::puts("workspace gallery");return 0;}
+    if(argc==2&&std::strcmp(argv[1],"--list")==0){std::puts("workspace gallery gallery_management");return 0;}
     QApplication app(argc,argv);app.setOrganizationName("RebuildStudio");app.setApplicationName("RebuildStudioUiTest");
     QStandardPaths::setTestModeEnabled(true);
     if(argc==2&&std::strcmp(argv[1],"gallery")==0)return galleryTest();
+    if(argc==2&&std::strcmp(argv[1],"gallery_management")==0)return galleryManagementTest();
     EditorWindow window(false);window.show();QApplication::processEvents();
     auto *canvas=static_cast<CanvasView*>(window.findChild<QWidget*>("drawingCanvas"));
     auto *layers=window.findChild<QListWidget*>("layerList");auto *history=window.findChild<QListWidget*>("historyList");

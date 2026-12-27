@@ -909,7 +909,7 @@ void EditorWindow::refresh(){
     }
     ui->history->setCurrentRow(ui->document->historyIndex());
     ui->undo->setEnabled(ui->document->canUndo());ui->redo->setEnabled(ui->document->canRedo());
-    const QString name=ui->path.isEmpty()?"Sem título":QFileInfo(ui->path).fileName();
+    const QString name=ui->path.isEmpty()?"Sem título":editor::GalleryPage::displayName(ui->path);
     setWindowTitle(name+(ui->dirty?" *":"")+" — Rebuild Studio");
     ui->info->setText(QString("%1 × %2  ·  %3 camadas").arg(ui->document->size().width()).arg(ui->document->size().height()).arg(layers.size()));
     ui->layerToggle->setText(QString("Camadas · %1").arg(layers.size()));
@@ -1388,8 +1388,8 @@ void EditorWindow::rememberProject(){
     editor::GalleryPage::remember(ui->path,ui->document->projection(),ui->gallery->folder());
 }
 void EditorWindow::showGallery(){
-    const QString name=ui->path.isEmpty()?QStringLiteral("Sem título"):QFileInfo(ui->path).completeBaseName();
-    ui->gallery->reload("Sessão aberta: "+name+(ui->dirty?" • alterações não salvas":"")+(ui->textEditor?" • texto em edição":""));
+    const QString name=ui->path.isEmpty()?QStringLiteral("Sem título"):editor::GalleryPage::displayName(ui->path);
+    ui->gallery->reload("Sessão aberta: "+name+(ui->dirty?" • alterações não salvas":"")+(ui->textEditor?" • texto em edição":""),ui->path);
     ui->pages->setCurrentWidget(ui->gallery);
     menuBar()->hide();statusBar()->hide();
     setWindowTitle("Biblioteca — Rebuild Studio");
@@ -1398,7 +1398,7 @@ void EditorWindow::showEditor(){
     ui->pages->setCurrentWidget(ui->workspacePage);
     menuBar()->show();statusBar()->show();
     if(ui->textEditor)ui->textEditor->findChild<QTextEdit*>("canvasTextInput")->setFocus();else ui->canvas->setFocus();
-    const QString name=ui->path.isEmpty()?QStringLiteral("Sem título"):QFileInfo(ui->path).completeBaseName();
+    const QString name=ui->path.isEmpty()?QStringLiteral("Sem título"):editor::GalleryPage::displayName(ui->path);
     setWindowTitle(name+(ui->dirty?" *":"")+" — Rebuild Studio");
 }
 bool EditorWindow::adoptNewDocument(std::unique_ptr<rebuild::Document> document,bool dirty){
@@ -1423,18 +1423,8 @@ void EditorWindow::openImage(){
     if(adoptNewDocument(std::move(doc),true)&&!warnings.isEmpty())warn(warnings.join("\n"));
 }
 void EditorWindow::exportImage(){
-    QString filter;const auto path=QFileDialog::getSaveFileName(this,"Exportar imagem",{},"PNG (*.png);;JPEG (*.jpg);;WebP (*.webp);;PSD (*.psd)",&filter);
-    if(path.isEmpty())return;
-    rebuild::ImageExportOptions options;QString extension=".png";
-    if(filter.startsWith("JPEG")){options.format=rebuild::ImageFormat::Jpeg;extension=".jpg";}
-    else if(filter.startsWith("WebP")){options.format=rebuild::ImageFormat::WebP;extension=".webp";}
-    else if(filter.startsWith("PSD")){options.format=rebuild::ImageFormat::Psd;extension=".psd";}
-    if(options.format==rebuild::ImageFormat::Jpeg){bool ok=false;options.quality=QInputDialog::getInt(this,"JPEG","Qualidade",90,1,100,1,&ok);if(!ok)return;}
-    const QString target=path.endsWith(extension,Qt::CaseInsensitive)?path:path+extension;
-    QString error;QStringList warnings;
-    if(!ui->document->exportImage(target,options,&error,&warnings))QMessageBox::warning(this,"Falha ao exportar",error);
-    else if(!warnings.isEmpty())QMessageBox::information(this,"Exportação concluída",warnings.join("\n"));
-    else statusBar()->showMessage("Imagem exportada.",4000);
+    if(editor::exportDrawing(this,*ui->document,ui->path.isEmpty()?QStringLiteral("Sem título"):editor::GalleryPage::displayName(ui->path)))
+        statusBar()->showMessage("Imagem exportada.",4000);
 }
 void EditorWindow::newProject(){
     QDialog d(this);d.setObjectName("newCanvasDialog");d.setWindowTitle("Novo desenho");auto *form=new QFormLayout(&d);

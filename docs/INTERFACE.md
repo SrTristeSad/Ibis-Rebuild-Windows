@@ -107,9 +107,16 @@ aprovação dos fluxos de uso pelo criador.
   externas. O histórico restaura a seleção e a camada.
 - Biblioteca em tela cheia, aberta na inicialização, separada do editor: projetos
   locais com miniaturas persistentes (sem limite artificial de 24 recentes),
-  pastas aninhadas, seleção múltipla para mover entre pastas, prévia e detalhes
-  básicos. As pastas são virtuais: organizam referências, não movem nem excluem
-  arquivos no disco. Arquivos ausentes permanecem identificáveis. Os desenhos
+  pastas aninhadas, seleção múltipla para mover entre pastas, prévia e detalhes.
+  O menu Organizar renomeia títulos/pastas, duplica um ou mais projetos como
+  arquivos .rebuild independentes e permite enviar/restaurar referências da
+  lixeira. As pastas e a lixeira são virtuais: não movem nem excluem arquivos
+  ou sidecars no disco; o projeto aberto não pode ser ocultado. A renomeação
+  altera o título da biblioteca, não o nome físico do arquivo. Arquivos ausentes
+  permanecem identificáveis. A visualização ampliada usa a projeção nativa
+  do projeto salvo, navega pelas obras da pasta, permite ajustar/tamanho real,
+  editar e exportar PNG/JPEG/WebP/PSD sem trocar a sessão atual. Duplicação,
+  visualização e exportação usam a última versão salva, não rascunhos abertos. Os desenhos
   novos/importados pela biblioteca são salvos em Projects no AppData do usuário
   antes de substituir a sessão atual. O editor continua disponível pelo botão
   «Continuar desenho»; retornar à biblioteca mantém a sessão, incluindo histórico,
@@ -161,7 +168,7 @@ aprovação dos fluxos de uso pelo criador.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam máscaras permanentes por quadro, inserção/exclusão de nós em curvas existentes, duplicação, renomeação, lixeira recuperável, visualização ampliada, exportação a partir da biblioteca, DPI persistente e recuperação de sessões nunca salvas, alças de tangente e malha de densidade configurável, prévia econômica em telas
+Ainda faltam máscaras permanentes por quadro, inserção/exclusão de nós em curvas existentes, tempo de produção/estatísticas na biblioteca, exclusão definitiva opcional com confirmação (a lixeira atual é não destrutiva), DPI persistente e recuperação de sessões nunca salvas, alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 
