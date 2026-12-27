@@ -568,10 +568,10 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     for(auto *b:{add,rename,del,ui->raise,ui->lower})row->addWidget(b);
     add->setToolTip("Nova camada de pintura");del->setToolTip("Excluir camada");ui->raise->setToolTip("Subir camada");ui->lower->setToolTip("Descer camada");
     auto *layerActions=new QHBoxLayout;layerLayout->addLayout(layerActions);
-    auto *duplicate=button("Duplicar","duplicateLayer"),*clear=button("Limpar","clearLayer");
-    layerActions->addWidget(duplicate);layerActions->addWidget(clear);
+    auto *duplicate=button("Duplicar","duplicateLayer"),*clearPixelsButton=button("Limpar","clearLayer");
+    layerActions->addWidget(duplicate);layerActions->addWidget(clearPixelsButton);
     connect(duplicate,&QPushButton::clicked,this,[this]{if(ui->document->duplicateLayer(ui->document->activeLayer()))changed();else warn("Não foi possível duplicar a camada.");});
-    connect(clear,&QPushButton::clicked,this,[this]{if(ui->document->clearLayerPixels(ui->document->activeLayer()))changed();else warn("Selecione uma camada raster sem bloqueio alfa.");});
+    connect(clearPixelsButton,&QPushButton::clicked,this,[this]{if(ui->document->clearLayerPixels(ui->document->activeLayer()))changed();else warn("Selecione uma camada raster sem bloqueio alfa.");});
     auto *vectorAdd=button("+ Vetorial","addVectorLayer");layerLayout->addWidget(vectorAdd);
     connect(vectorAdd,&QPushButton::clicked,this,[this]{
         if(ui->document->addVectorLayer("Vetorial"))changed();
@@ -633,7 +633,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     action(layer,"Nova camada de pintura",{},[add]{add->click();});
     action(layer,"Nova camada vetorial",{},[vectorAdd]{vectorAdd->click();});
     action(layer,"Duplicar camada",{},[duplicate]{duplicate->click();});
-    action(layer,"Limpar pixels",{},[clear]{clear->click();});
+    action(layer,"Limpar pixels",{},[clearPixelsButton]{clearPixelsButton->click();});
     action(layer,"Novo texto",{},[this]{editTextAt(QPointF(24,48),true);});
     action(layer,"Rasterizar texto",{},[this]{if(!ui->document->isTextLayer(ui->document->activeLayer()))return;
         if(QMessageBox::question(this,"Rasterizar","O texto deixará de ser editável. Continuar?")==QMessageBox::Yes && ui->document->rasterizeTextLayer(ui->document->activeLayer()))changed();});
