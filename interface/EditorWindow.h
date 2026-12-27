@@ -14,7 +14,7 @@ protected:
 private:
     struct Ui;
     std::unique_ptr<Ui> ui;
-    void refresh();
+    void refresh(bool rebuildLayerRows=true);
     void changed();
     void setColor(QColor color);
     void editVectorObject();

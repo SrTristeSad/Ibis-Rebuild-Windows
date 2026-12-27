@@ -2,6 +2,7 @@
 #include "EditorWindow.h"
 #include "CanvasView.h"
 #include "GalleryPage.h"
+#include "LayerList.h"
 #include <QMessageBox>
 #include <QFileDialog>
 #include <QIcon>
@@ -301,13 +302,106 @@ static int galleryManagementTest(){
     CHECK(QFile::remove(copied));
     std::fprintf(stderr,"PASS gallery_management\n");return 0;
 }
+static int layerPanelTest(){
+    EditorWindow window(false);window.show();
+    auto settle=[](){QEventLoop loop;QTimer::singleShot(80,&loop,&QEventLoop::quit);loop.exec();QApplication::processEvents();};
+    settle();
+    auto *canvas=static_cast<CanvasView*>(window.findChild<QWidget*>("drawingCanvas"));
+    auto *layers=static_cast<LayerList*>(window.findChild<QListWidget*>("layerList"));
+    auto *history=window.findChild<QListWidget*>("historyList");
+    auto *show=window.findChild<QPushButton*>("toggleLayers"),*add=window.findChild<QPushButton*>("addLayer");
+    auto *vector=window.findChild<QPushButton*>("addVectorLayer"),*undo=window.findChild<QPushButton*>("undoButton");
+    auto *slider=window.findChild<QSlider*>("layerOpacitySlider");auto *spin=window.findChild<QSpinBox*>("layerOpacity");
+    auto *mode=window.findChild<QComboBox*>("blendMode");auto *alpha=window.findChild<QCheckBox*>("alphaLock"),*clip=window.findChild<QCheckBox*>("layerClip");
+    auto *duplicate=window.findChild<QAction*>("layerDuplicateAction"),*clear=window.findChild<QAction*>("layerClearAction");
+    auto *rasterize=window.findChild<QAction*>("layerRasterizeAction");
+    CHECK(canvas&&layers&&history&&show&&add&&vector&&undo&&slider&&spin&&mode&&alpha&&clip&&duplicate&&clear&&rasterize);
+    show->click();settle();CHECK(layers->isVisible()&&slider->isVisible());
+    const auto base=layers->item(0)->data(LayerList::NameRole).toString();
+    auto sample=[&](QPointF doc){
+        const auto position=(canvas->canvasRect().topLeft()+doc*canvas->zoom()).toPoint();
+        return canvas->grab().toImage().pixelColor(position);
+    };
+    canvas->brush.color=Qt::black;stroke(canvas,{80,100},{180,100});
+    CHECK(sample({130,100}).lightness()<40);
+    add->click();const auto paint=layers->item(0)->data(LayerList::NameRole).toString();
+    canvas->brush.color=Qt::red;stroke(canvas,{260,260},{360,260});
+    vector->click();settle();CHECK(layers->count()==3&&layers->currentRow()==0);
+    const auto vectorName=layers->item(0)->data(LayerList::NameRole).toString();
+    CHECK(layers->item(0)->data(LayerList::FlagsRole).toString().contains("Vetor")&&rasterize->isEnabled()&&!clear->isEnabled());
+    auto pointer=[&](QEvent::Type type,QPoint pos,Qt::MouseButton button,Qt::MouseButtons buttons){
+        QMouseEvent e(type,QPointF(pos),QPointF(layers->viewport()->mapToGlobal(pos)),button,buttons,Qt::NoModifier);
+        QApplication::sendEvent(layers->viewport(),&e);
+    };
+    auto clickRow=[&](QPoint pos){
+        pointer(QEvent::MouseButtonPress,pos,Qt::LeftButton,Qt::LeftButton);
+        pointer(QEvent::MouseButtonRelease,pos,Qt::LeftButton,Qt::NoButton);settle();
+    };
+    auto eye=[&](int row){return LayerList::visibilityRect(layers->visualItemRect(layers->item(row))).center();};
+    auto grip=[&](int row){return LayerList::gripRect(layers->visualItemRect(layers->item(row))).center();};
+    auto name=[&](int row){return layers->item(row)->data(LayerList::NameRole).toString();};
+    auto visible=[&](int row){return layers->item(row)->data(LayerList::VisibleRole).toBool();};
+    auto flags=[&](int row){return layers->item(row)->data(LayerList::FlagsRole).toString();};
+    int before=history->currentRow();const auto oldCanvas=canvas->canvasRect();
+    const QPoint hide=eye(2);CHECK(layers->viewport()->rect().contains(hide));
+    clickRow(hide);
+    CHECK(!visible(2)&&layers->currentRow()==0&&history->currentRow()==before+1);
+    CHECK(sample({130,100}).lightness()>120&&canvas->canvasRect()==oldCanvas);
+    undo->click();settle();CHECK(visible(2)&&sample({130,100}).lightness()<40);
+    // Move an unselected layer through the actual grip. Native order and
+    // active layer identity must agree; escape cancels without an edit.
+    before=history->currentRow();
+    auto from=grip(2),to=grip(0);
+    pointer(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton);
+    pointer(QEvent::MouseMove,to,Qt::NoButton,Qt::LeftButton);
+    QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(layers,&escape);
+    pointer(QEvent::MouseButtonRelease,to,Qt::LeftButton,Qt::NoButton);
+    CHECK(history->currentRow()==before&&name(2)==base);
+    pointer(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton);
+    pointer(QEvent::MouseMove,to,Qt::NoButton,Qt::LeftButton);
+    pointer(QEvent::MouseButtonRelease,to,Qt::LeftButton,Qt::NoButton);settle();
+    CHECK(name(0)==base&&name(1)==vectorName&&name(2)==paint&&layers->currentRow()==1&&history->currentRow()==before+1);
+    undo->click();settle();CHECK(name(0)==vectorName&&name(2)==base&&layers->currentRow()==0);
+    // Selection itself does not enter the history.
+    before=history->currentRow();
+    clickRow(layers->visualItemRect(layers->item(1)).center());
+    CHECK(layers->currentRow()==1&&history->currentRow()==before&&!rasterize->isEnabled()&&clear->isEnabled());
+    slider->setSliderDown(true);slider->setValue(80);slider->setValue(60);slider->setValue(37);
+    CHECK(spin->value()==37&&history->currentRow()==before);
+    slider->setSliderDown(false);settle();
+    CHECK(history->currentRow()==before+1&&layers->item(1)->data(LayerList::SummaryRole).toString().startsWith("37%"));
+    undo->click();settle();CHECK(spin->value()==100&&slider->value()==100);
+    mode->setCurrentIndex(mode->findData("multiply"));settle();
+    CHECK(layers->item(1)->data(LayerList::SummaryRole).toString().contains("Multiplicar"));
+    alpha->setChecked(true);clip->setChecked(true);settle();
+    CHECK(flags(1).contains("Alfa")&&flags(1).contains("Recorte")&&!clear->isEnabled());
+    const QString capture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    if(!capture.isEmpty())CHECK(window.grab().save(QFileInfo(capture).absolutePath()+"/workspace-layers.png","PNG"));
+    before=layers->count();duplicate->trigger();settle();CHECK(layers->count()==before+1);
+    undo->click();settle();CHECK(layers->count()==before);
+    // Scroll a longer stack and toggle a lower row without jumping to the
+    // active layer or changing selection.
+    for(int i=0;i<9;++i)add->click();
+    settle();CHECK(layers->count()==12);
+    layers->scrollToBottom();settle();const int scrollbar=layers->verticalScrollBar()->value();
+    CHECK(scrollbar>0&&layers->viewport()->rect().contains(eye(11)));
+    const auto selected=layers->currentItem()->data(LayerList::NameRole).toString();
+    const bool wasVisible=visible(11);before=history->currentRow();clickRow(eye(11));
+    CHECK(visible(11)!=wasVisible&&layers->currentItem()->data(LayerList::NameRole).toString()==selected&&history->currentRow()==before+1);
+    CHECK(layers->verticalScrollBar()->value()==scrollbar);
+    window.resize(800,540);settle();
+    CHECK(window.width()<=820&&layers->width()>170);
+    if(!capture.isEmpty())CHECK(window.grab().save(QFileInfo(capture).absolutePath()+"/workspace-layers-small.png","PNG"));
+    std::fprintf(stderr,"PASS layer_panel\n");return 0;
+}
 int main(int argc,char **argv){
     std::fprintf(stderr,"REBUILD_SMOKE_ENTERED_MAIN\n");std::fflush(stderr);
-    if(argc==2&&std::strcmp(argv[1],"--list")==0){std::puts("workspace gallery gallery_management");return 0;}
+    if(argc==2&&std::strcmp(argv[1],"--list")==0){std::puts("workspace gallery gallery_management layer_panel");return 0;}
     QApplication app(argc,argv);app.setOrganizationName("RebuildStudio");app.setApplicationName("RebuildStudioUiTest");
     QStandardPaths::setTestModeEnabled(true);
     if(argc==2&&std::strcmp(argv[1],"gallery")==0)return galleryTest();
     if(argc==2&&std::strcmp(argv[1],"gallery_management")==0)return galleryManagementTest();
+    if(argc==2&&std::strcmp(argv[1],"layer_panel")==0)return layerPanelTest();
     EditorWindow window(false);window.show();QApplication::processEvents();
     auto *canvas=static_cast<CanvasView*>(window.findChild<QWidget*>("drawingCanvas"));
     auto *layers=window.findChild<QListWidget*>("layerList");auto *history=window.findChild<QListWidget*>("historyList");

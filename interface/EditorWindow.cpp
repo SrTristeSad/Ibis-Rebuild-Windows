@@ -3,6 +3,7 @@
 #include "CanvasView.h"
 #include "EditorDialogs.h"
 #include "GalleryPage.h"
+#include "LayerList.h"
 #include <QStackedWidget>
 #include <QApplication>
 #include <QEventLoop>
@@ -212,6 +213,15 @@ QIcon layerIcon(const QImage &image) {
     }
     p.end();return QIcon(pix);
 }
+QString blendLabel(const QString &mode){
+    static const QMap<QString,QString> names{{"normal","Normal"},{"multiply","Multiplicar"},{"screen","Tela"},{"overlay","Sobrepor"},
+            {"darken","Escurecer"},{"lighten","Clarear"},{"dodge","Clareamento de cor"},{"burn","Queima de cor"},
+            {"linear_burn","Queima linear"},{"linear_dodge","Adicionar (luz linear)"},{"subtract","Subtrair"},{"divide","Dividir"},
+            {"diff","Diferença"},{"exclusion","Exclusão"},{"hard_light","Luz forte"},{"soft_light","Luz suave"},
+            {"vivid_light","Luz vívida"},{"linear light","Luz linear"},{"pin_light","Luz pontual"},
+            {"hue","Matiz"},{"saturation","Saturação"},{"color","Cor"},{"luminize","Luminosidade"}};
+    return names.value(mode,mode);
+}
 // Original monochrome tool glyphs; the same actions retain text labels.
 QIcon toolIcon(Tool tool) {
     QPixmap pix(48,48);pix.fill(Qt::transparent);
@@ -277,9 +287,13 @@ struct EditorWindow::Ui {
     editor::GalleryPage *gallery=nullptr;
     Tool tool=Tool::Brush;
     QButtonGroup *tools=nullptr;
-    QListWidget *layers=nullptr,*history=nullptr;
+    LayerList *layers=nullptr;
+    QListWidget *history=nullptr;
     QCheckBox *visible=nullptr,*alpha=nullptr,*clip=nullptr,*cloneMerged=nullptr;
     QSpinBox *layerOpacity=nullptr;
+    QSlider *layerOpacitySlider=nullptr;
+    QAction *raiseAction=nullptr,*lowerAction=nullptr,*clearAction=nullptr,*rasterizeAction=nullptr;
+    QPushButton *clearLayer=nullptr;
     QComboBox *blend=nullptr,*colors=nullptr;
     QPushButton *color=nullptr,*preset=nullptr,*cloneOrigin=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr,*layerToggle=nullptr;
     QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr,*gradientOptions=nullptr,*panelOptions=nullptr,*nodeOptions=nullptr,*curveOptions=nullptr;
@@ -755,20 +769,47 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     layerScroll->setWidgetResizable(true);layerScroll->setFrameShape(QFrame::NoFrame);
     layerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     layerScroll->setWidget(layerPage);tabs->addTab(layerScroll,"Camadas");
-    ui->layers=new QListWidget;ui->layers->setObjectName("layerList");ui->layers->setIconSize(QSize(44,44));ui->layers->setMinimumHeight(120);
-    ui->layers->setWordWrap(true);ui->layers->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    ui->layers=new LayerList;ui->layers->setObjectName("layerList");ui->layers->setIconSize(QSize(44,44));ui->layers->setMinimumHeight(120);
+    ui->layers->setWordWrap(false);
+    ui->layers->setToolTip("Clique no olho para mostrar/ocultar. Arraste a alça à direita para reordenar.");
     layerLayout->addWidget(ui->layers,1);
-    auto *row=new QHBoxLayout;layerLayout->addLayout(row);
-    auto *add=button("+","addLayer"),*rename=button("Nome"),*del=button("−","removeLayer");ui->remove=del;
+    auto *row=new QHBoxLayout;row->setSpacing(4);layerLayout->addLayout(row);
+    auto *add=button("+ Pintura","addLayer"),*rename=button("Nome","renameLayer"),*del=button("−","removeLayer");ui->remove=del;
+    auto *vectorAdd=button("+ Vetor","addVectorLayer"),*more=button("⋯","layerMore");
     ui->raise=button("↑","raiseLayer");ui->lower=button("↓","lowerLayer");
-    for(auto *b:{add,rename,del,ui->raise,ui->lower})row->addWidget(b);
-    add->setToolTip("Nova camada de pintura");del->setToolTip("Excluir camada");ui->raise->setToolTip("Subir camada");ui->lower->setToolTip("Descer camada");
-    auto *layerActions=new QHBoxLayout;layerLayout->addLayout(layerActions);
-    auto *duplicate=button("Duplicar","duplicateLayer"),*clearPixelsButton=button("Limpar","clearLayer");
-    layerActions->addWidget(duplicate);layerActions->addWidget(clearPixelsButton);
+    auto *duplicate=button("Duplicar","duplicateLayer"),*clearPixelsButton=button("Limpar","clearLayer");ui->clearLayer=clearPixelsButton;
+    // Keep the same command handlers for older callers/shortcuts, while
+    // grouping secondary actions in a compact menu and the row context menu.
+    for(auto *b:{rename,ui->raise,ui->lower,duplicate,clearPixelsButton}){b->setParent(layerPage);b->hide();}
+    for(auto *b:{add,vectorAdd,del,more})row->addWidget(b);
+    add->setToolTip("Nova camada de pintura");vectorAdd->setToolTip("Nova camada vetorial");
+    del->setToolTip("Excluir camada selecionada");del->setAccessibleName("Excluir camada");
+    more->setToolTip("Operações da camada selecionada");more->setAccessibleName("Mais operações de camada");
+    auto *layerMenu=new QMenu(more);more->setMenu(layerMenu);
+    auto bindLayerAction=[&](const QString &label,const char *name,QPushButton *target){
+        auto *action=layerMenu->addAction(label);action->setObjectName(name);
+        connect(action,&QAction::triggered,target,&QPushButton::click);return action;
+    };
+    bindLayerAction("Renomear","layerRenameAction",rename);
+    bindLayerAction("Duplicar","layerDuplicateAction",duplicate);
+    ui->raiseAction=bindLayerAction("Subir","layerRaiseAction",ui->raise);
+    ui->lowerAction=bindLayerAction("Descer","layerLowerAction",ui->lower);
+    layerMenu->addSeparator();
+    ui->clearAction=bindLayerAction("Limpar pixels","layerClearAction",clearPixelsButton);
+    ui->rasterizeAction=layerMenu->addAction("Rasterizar vetores…");ui->rasterizeAction->setObjectName("layerRasterizeAction");
+    connect(ui->rasterizeAction,&QAction::triggered,this,[this]{
+        const int i=ui->document->activeLayer();if(!ui->document->isTextLayer(i))return;
+        if(QMessageBox::question(this,"Rasterizar","O texto e as formas deixarão de ser editáveis. Continuar?",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes&&ui->document->rasterizeTextLayer(i))changed();
+    });
+    ui->layers->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(ui->layers,&QListWidget::customContextMenuRequested,this,[this,layerMenu](const QPoint &point){
+        if(auto *hit=ui->layers->itemAt(point)){
+            const int row=ui->layers->row(hit);ui->layers->setCurrentRow(row);
+            layerMenu->popup(ui->layers->viewport()->mapToGlobal(point));
+        }
+    });
     connect(duplicate,&QPushButton::clicked,this,[this]{if(ui->document->duplicateLayer(ui->document->activeLayer()))changed();else warn("Não foi possível duplicar a camada.");});
     connect(clearPixelsButton,&QPushButton::clicked,this,[this]{if(ui->document->clearLayerPixels(ui->document->activeLayer()))changed();else warn("Selecione uma camada raster sem bloqueio alfa.");});
-    auto *vectorAdd=button("+ Vetorial","addVectorLayer");layerLayout->addWidget(vectorAdd);
     connect(vectorAdd,&QPushButton::clicked,this,[this]{
         if(ui->document->addVectorLayer("Vetorial"))changed();
     });
@@ -790,11 +831,17 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(ui->deleteText,&QPushButton::clicked,this,[this]{
         closeTextEditor();const int i=ui->document->activeLayer();
         if(ui->document->removeTextObject(i,ui->document->selectedTextObject(i)))changed();
-    });ui->visible=new QCheckBox("Visível");ui->alpha=new QCheckBox("Bloquear alfa");ui->clip=new QCheckBox("Recortar à camada inferior");
+    });ui->visible=new QCheckBox("Visível");ui->alpha=new QCheckBox("Alfa");ui->clip=new QCheckBox("Recorte");
     ui->visible->setObjectName("layerVisible");ui->alpha->setObjectName("alphaLock");ui->clip->setObjectName("layerClip");
-    layerLayout->addWidget(ui->visible);layerLayout->addWidget(ui->alpha);layerLayout->addWidget(ui->clip);
+    ui->alpha->setToolTip("Bloquear alfa da camada de pintura");ui->clip->setToolTip("Recortar à composição das camadas inferiores");
+    auto *flags=new QHBoxLayout;flags->setSpacing(5);flags->addWidget(ui->visible);flags->addWidget(ui->alpha);flags->addWidget(ui->clip);layerLayout->addLayout(flags);
     auto *properties=new QFormLayout;layerLayout->addLayout(properties);
-    ui->layerOpacity=spin(0,100,100,"%");ui->layerOpacity->setObjectName("layerOpacity");properties->addRow("Opacidade",ui->layerOpacity);
+    ui->layerOpacity=spin(0,100,100,"%");ui->layerOpacity->setObjectName("layerOpacity");ui->layerOpacity->setMaximumWidth(70);
+    ui->layerOpacitySlider=new QSlider(Qt::Horizontal);ui->layerOpacitySlider->setRange(0,100);ui->layerOpacitySlider->setValue(100);
+    ui->layerOpacitySlider->setObjectName("layerOpacitySlider");ui->layerOpacitySlider->setToolTip("Ajustar opacidade; solte para aplicar uma edição no histórico");
+    ui->layerOpacitySlider->setAccessibleName("Opacidade da camada");
+    auto *opacityRow=new QHBoxLayout;opacityRow->addWidget(ui->layerOpacitySlider,1);opacityRow->addWidget(ui->layerOpacity);
+    properties->addRow("Opacidade",opacityRow);
     ui->blend=new QComboBox;ui->blend->setObjectName("blendMode");
     ui->blend->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);ui->blend->setMinimumContentsLength(14);properties->addRow("Mesclagem",ui->blend);
     auto *historyPage=new QWidget;historyPage->setObjectName("historyPage");auto *historyLayout=new QVBoxLayout(historyPage);ui->history=new QListWidget;ui->history->setObjectName("historyList");historyLayout->addWidget(ui->history);
@@ -804,13 +851,42 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(del,&QPushButton::clicked,this,[this]{if(ui->document->removeLayer(ui->document->activeLayer()))changed();else warn("Mantenha pelo menos uma camada de pintura.");});
     connect(ui->raise,&QPushButton::clicked,this,[this]{int i=ui->document->activeLayer();if(ui->document->moveLayer(i,i+1))changed();});
     connect(ui->lower,&QPushButton::clicked,this,[this]{int i=ui->document->activeLayer();if(ui->document->moveLayer(i,i-1))changed();});
-    connect(ui->layers,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->selectLayer(ui->document->layers().size()-1-row))refresh();});
+    ui->layers->toggleVisibility=[this](int row){
+        if(ui->textEditor){warn("Aplique ou cancele o texto antes de alterar camadas.");return;}
+        const auto layers=ui->document->layers();const int index=layers.size()-1-row;
+        if(index>=0&&index<layers.size()&&ui->document->setLayerVisible(index,!layers[index].visible))changed();
+    };
+    ui->layers->moveRow=[this](int from,int to){
+        if(ui->textEditor){warn("Aplique ou cancele o texto antes de alterar camadas.");return;}
+        const int last=ui->document->layers().size()-1;
+        if(from!=to&&ui->document->moveLayer(last-from,last-to))changed();
+    };
+    connect(ui->layers,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->selectLayer(ui->document->layers().size()-1-row))refresh(false);});
     connect(ui->layers,&QListWidget::itemDoubleClicked,this,[this,rename](QListWidgetItem*){if(ui->document->isTextLayer(ui->document->activeLayer()))editVectorObject();else rename->click();});
     connect(ui->textEdit,&QPushButton::clicked,this,[this]{editVectorObject();});
     connect(ui->visible,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerVisible(ui->document->activeLayer(),v))changed();else refresh();});
     connect(ui->alpha,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerAlphaLocked(ui->document->activeLayer(),v))changed();else refresh();});
     connect(ui->clip,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerClipping(ui->document->activeLayer(),v))changed();else refresh();});
-    connect(ui->layerOpacity,&QSpinBox::editingFinished,this,[this]{if(ui->document->layers()[ui->document->activeLayer()].opacity==ui->layerOpacity->value())return;if(ui->document->setLayerOpacity(ui->document->activeLayer(),ui->layerOpacity->value()))changed();else refresh();});
+    const auto commitOpacity=[this](int value){
+        const int index=ui->document->activeLayer();
+        if(ui->document->layers()[index].opacity==value)return;
+        if(ui->textEditor){
+            const QSignalBlocker spinBlock(ui->layerOpacity),sliderBlock(ui->layerOpacitySlider);
+            const int opacity=ui->document->layers()[index].opacity;
+            ui->layerOpacity->setValue(opacity);ui->layerOpacitySlider->setValue(opacity);
+            warn("Aplique ou cancele o texto antes de alterar camadas.");return;
+        }
+        if(ui->document->setLayerOpacity(index,value))changed();else refresh();
+    };
+    connect(ui->layerOpacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int value){
+        const QSignalBlocker block(ui->layerOpacitySlider);ui->layerOpacitySlider->setValue(value);
+    });
+    connect(ui->layerOpacity,&QSpinBox::editingFinished,this,[this,commitOpacity]{commitOpacity(ui->layerOpacity->value());});
+    connect(ui->layerOpacitySlider,&QSlider::valueChanged,this,[this,commitOpacity](int value){
+        {const QSignalBlocker block(ui->layerOpacity);ui->layerOpacity->setValue(value);}
+        if(!ui->layerOpacitySlider->isSliderDown())commitOpacity(value);
+    });
+    connect(ui->layerOpacitySlider,&QSlider::sliderReleased,this,[this,commitOpacity]{commitOpacity(ui->layerOpacitySlider->value());});
     connect(ui->blend,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int i){if(i>=0&&ui->document->setLayerBlend(ui->document->activeLayer(),ui->blend->itemData(i).toString()))changed();else refresh();});
     connect(ui->history,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->goToHistory(row)){changed();}});
     auto *file=menuBar()->addMenu("Arquivo");auto *edit=menuBar()->addMenu("Editar");auto *layer=menuBar()->addMenu("Camada");
@@ -840,8 +916,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     action(layer,"Duplicar camada",{},[duplicate]{duplicate->click();});
     action(layer,"Limpar pixels",{},[clearPixelsButton]{clearPixelsButton->click();});
     action(layer,"Novo texto",{},[this]{editTextAt(QPointF(24,48),true);});
-    action(layer,"Rasterizar vetores",{},[this]{if(!ui->document->isTextLayer(ui->document->activeLayer()))return;
-        if(QMessageBox::question(this,"Rasterizar","O texto deixará de ser editável. Continuar?")==QMessageBox::Yes && ui->document->rasterizeTextLayer(ui->document->activeLayer()))changed();});
+    action(layer,"Rasterizar vetores",{},[this]{ui->rasterizeAction->trigger();});
     auto *zoomOut=button("−"),*zoomIn=button("+"),*fit=button("Ajustar");
     ui->zoomLabel=new QLabel;ui->info=new QLabel;
     statusBar()->addWidget(ui->info,1);statusBar()->addPermanentWidget(zoomOut);statusBar()->addPermanentWidget(ui->zoomLabel);statusBar()->addPermanentWidget(zoomIn);statusBar()->addPermanentWidget(fit);
@@ -854,30 +929,38 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
 }
 void EditorWindow::warn(const QString &message){statusBar()->showMessage(message,9000);}
 void EditorWindow::changed(){ui->dirty=true;refresh();}
-void EditorWindow::refresh(){
+void EditorWindow::refresh(bool rebuildLayerRows){
     closeTextEditor();
-    const QSignalBlocker l(ui->layers),h(ui->history),v(ui->visible),a(ui->alpha),c(ui->clip),o(ui->layerOpacity),b(ui->blend);
+    const QSignalBlocker l(ui->layers),h(ui->history),v(ui->visible),a(ui->alpha),c(ui->clip),o(ui->layerOpacity),b(ui->blend),s(ui->layerOpacitySlider);
     const auto layers=ui->document->layers();const int index=ui->document->activeLayer();
-    ui->layers->clear();
-    for(int i=layers.size()-1;i>=0;--i){
-        const auto &layer=layers[i];
-        auto *item=new QListWidgetItem(layerIcon(ui->document->layerThumbnail(i,QSize(44,44))),
-            (layer.text?QString("V  [%1] ").arg(ui->document->textObjectCount(i)):QString())+layer.name+(layer.visible?QString():QStringLiteral("  (oculta)")),ui->layers);
-        const auto kind=layer.text?QString("Vetorial — %1 objetos").arg(ui->document->textObjectCount(i)):QString("Pintura");
-        const auto details=QString("%1 • %2% • %3").arg(kind).arg(layer.opacity).arg(layer.blend);
-        item->setToolTip(details+"\n"+(layer.text?"Duplo clique para editar o objeto selecionado":"Duplo clique para renomear"));
+    // A selection change need not recreate the item currently handling the mouse event.
+    if(rebuildLayerRows){
+        const bool sameCount=ui->layers->count()==layers.size();
+        const int scroll=ui->layers->verticalScrollBar()->value();
+        ui->layers->resetGesture();ui->layers->clear();
+        for(int i=layers.size()-1;i>=0;--i){
+            const auto &layer=layers[i];
+            auto *item=new QListWidgetItem(layerIcon(ui->document->layerThumbnail(i,QSize(44,44))),
+                (layer.text?QString("V  [%1] ").arg(ui->document->textObjectCount(i)):QString())+layer.name+(layer.visible?QString():QStringLiteral("  (oculta)")),ui->layers);
+            const auto kind=layer.text?QString("Vetorial — %1 objetos").arg(ui->document->textObjectCount(i)):QString("Pintura");
+            const auto details=QString("%1 • %2% • %3").arg(kind).arg(layer.opacity).arg(layer.blend);
+            item->setData(LayerList::NameRole,layer.name);
+            item->setData(LayerList::VisibleRole,layer.visible);
+            item->setData(LayerList::SummaryRole,QString("%1% · %2").arg(layer.opacity).arg(blendLabel(layer.blend)));
+            QStringList flags{layer.text?QString("Vetor · %1 obj.").arg(ui->document->textObjectCount(i)):QStringLiteral("Pintura")};
+            if(layer.alphaLocked)flags.append("Alfa");
+            if(layer.alphaInherited)flags.append("Recorte");
+            item->setData(LayerList::FlagsRole,flags.join(" · "));
+            item->setToolTip(layer.name+"\n"+details+"\n"+flags.join(" · ")+"\n"+(layer.text?"Duplo clique para editar o objeto selecionado":"Duplo clique para renomear"));
+        }
+        ui->layers->setCurrentRow(layers.size()-1-index);
+        ui->layers->doItemsLayout();
+        if(sameCount)ui->layers->verticalScrollBar()->setValue(scroll);else ui->layers->scrollToItem(ui->layers->currentItem());
     }
-    ui->layers->setCurrentRow(layers.size()-1-index);
     const auto &layer=layers[index];ui->visible->setChecked(layer.visible);ui->alpha->setChecked(layer.alphaLocked);
     ui->alpha->setEnabled(!layer.text);ui->clip->setChecked(layer.alphaInherited);ui->clip->setEnabled(index>0);
-    ui->layerOpacity->setValue(layer.opacity);if(ui->blend->count()==0){
-        const QMap<QString,QString> names{{"normal","Normal"},{"multiply","Multiplicar"},{"screen","Tela"},{"overlay","Sobrepor"},
-            {"darken","Escurecer"},{"lighten","Clarear"},{"dodge","Clareamento de cor"},{"burn","Queima de cor"},
-            {"linear_burn","Queima linear"},{"linear_dodge","Adicionar (luz linear)"},{"subtract","Subtrair"},{"divide","Dividir"},
-            {"diff","Diferença"},{"exclusion","Exclusão"},{"hard_light","Luz forte"},{"soft_light","Luz suave"},
-            {"vivid_light","Luz vívida"},{"linear light","Luz linear"},{"pin_light","Luz pontual"},
-            {"hue","Matiz"},{"saturation","Saturação"},{"color","Cor"},{"luminize","Luminosidade"}};
-        for(const auto &mode:ui->document->blendModes())ui->blend->addItem(names.value(mode,mode),mode);
+    ui->layerOpacity->setValue(layer.opacity);ui->layerOpacitySlider->setValue(layer.opacity);if(ui->blend->count()==0){
+        for(const auto &mode:ui->document->blendModes())ui->blend->addItem(blendLabel(mode),mode);
     }
     ui->blend->setCurrentIndex(ui->blend->findData(layer.blend));
     ui->textEdit->setVisible(layer.text);ui->deleteText->setVisible(layer.text);
@@ -902,6 +985,9 @@ void EditorWindow::refresh(){
         ui->selectInterior->setVisible(geometry&&rebuild::Document::geometryClosed(*geometry));
     }ui->raise->setEnabled(index<layers.size()-1);ui->lower->setEnabled(index>0);
     ui->remove->setEnabled(layers.size()>1);
+    ui->raiseAction->setEnabled(ui->raise->isEnabled());ui->lowerAction->setEnabled(ui->lower->isEnabled());
+    ui->clearLayer->setEnabled(!layer.text&&!layer.alphaLocked);ui->clearAction->setEnabled(ui->clearLayer->isEnabled());
+    ui->rasterizeAction->setEnabled(layer.text);
     ui->history->clear();ui->history->addItem("Estado inicial");
     for(const auto &entry:ui->document->history()){
         auto *item=new QListWidgetItem(entry.label,ui->history);

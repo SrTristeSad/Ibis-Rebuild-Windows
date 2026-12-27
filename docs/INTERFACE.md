@@ -83,8 +83,17 @@ aprovação dos fluxos de uso pelo criador.
   pincel facilitam o uso. O estado definitivo só é alterado ao soltar o
   ponteiro.
 - Lista de camadas com miniaturas, visibilidade, ordem, nome, opacidade,
-  mesclagem, recorte e bloqueio alfa. Camadas vetoriais identificadas por V
-  e contagem de objetos. O seletor da camada permite editar e excluir
+  mesclagem, recorte e bloqueio alfa. Cada linha mostra miniatura, nome,
+  modo/percentual, tipo e proteções. O olho altera a visibilidade sem
+  selecionar a camada. A alça à direita reordena por arraste (Esc cancela,
+  rolagem automática nas bordas), preservando a identidade da camada ativa.
+  As ações num menu de contexto e no botão de operações incluem renomear,
+  duplicar, subir/descer, limpar e rasterizar mediante confirmação. Pintura,
+  vetor e exclusão continuam diretos. O slider de opacidade sincroniza o
+  valor numérico e confirma uma operação de histórico ao soltar; a
+  composição só muda na confirmação, não durante o arraste.
+  Camadas vetoriais identificadas pelo tipo e contagem de objetos.
+  O seletor da camada permite editar e excluir
   textos individualmente. A ferramenta Texto cria uma camada vetorial
   automaticamente quando a camada atual é raster; na vetorial, clicar
   no vazio insere outro texto e clicar no existente abre seu editor.
