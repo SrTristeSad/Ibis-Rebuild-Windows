@@ -736,7 +736,7 @@ bool Document::invertSelection() {
     KisSelectionSP bounded=d->newSelection();
     const QRect canvas=d->image->bounds();
     const auto source=inverted->projection();
-    const auto target=bounded->pixelSelection();
+    KisPixelSelectionSP target=bounded->pixelSelection();
     for (int y=canvas.top(); y<=canvas.bottom(); y+=64) {
         const QRect strip(canvas.left(),y,canvas.width(),qMin(64,canvas.bottom()-y+1));
         QByteArray coverage(qsizetype(strip.width())*strip.height(),Qt::Uninitialized);
