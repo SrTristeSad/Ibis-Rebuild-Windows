@@ -13,8 +13,9 @@ class QPainter;
 class CanvasView final : public QWidget {
 public:
     enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan };
-    enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor };
+    enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor, Polygon };
     void setSelectionShape(SelectionShape shape);
+    bool keepProportions=true;
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
     explicit CanvasView(QWidget *parent=nullptr);
     void setDocument(rebuild::Document *document);
@@ -47,6 +48,7 @@ protected:
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
+    void mouseDoubleClickEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
     void mouseReleaseEvent(QMouseEvent *) override;
     void tabletEvent(QTabletEvent *) override;
@@ -61,7 +63,9 @@ private:
     void end(QPointF pos,qreal pressure);
     QPointF bounded(QPointF pos) const;
     void addSample(QPointF pos,qreal pressure);
-    enum class Transform { None, Translate, Scale, Rotate };
+    enum class Transform { None, Translate, Scale, ScaleX, ScaleY, Rotate };
+    void addPolygonPoint(QPointF screen);
+    void finishPolygon();
     Transform hitTransform(QPointF screen) const;
     QTransform pendingTransform() const;
     void drawTransform(QPainter &painter);
@@ -71,7 +75,9 @@ private:
     QPainterPath selectionOutline;
     QTimer previewTimer;
     SelectionShape selectionShape=SelectionShape::Rectangle, gestureShape=SelectionShape::Rectangle;
-    QVector<QPointF> lasso;
+    QVector<QPointF> lasso, polygonPoints;
+    rebuild::SelectionOptions polygonSettings;
+    int polygonLayer=-1;
     rebuild::SelectionOptions gestureSelectionSettings;
     int gestureSelectionTolerance=0;
     bool gestureSelectionSampleMerged=true;
@@ -83,7 +89,8 @@ private:
     Transform transform=Transform::None;
     QRectF frame;
     QPointF delta;
-    qreal factor=1, angle=0, minFactor=0.05, maxFactor=4;
+    qreal factorX=1, factorY=1, angle=0, minFactor=0.05, maxFactor=4;
+    bool gestureKeepProportions=true;
     qreal scale=1;
     QPointF panOffset, start, last, lastScreen, hover;
     bool hoverValid=false;

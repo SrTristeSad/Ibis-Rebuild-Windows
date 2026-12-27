@@ -11,7 +11,8 @@
 namespace rebuild::project {
 namespace {
 const QByteArray Magic("RBLDPRJ\0",8);
-constexpr quint32 Version=1;
+constexpr quint32 LegacyVersion=1;
+constexpr quint32 AffineTextVersion=2;
 constexpr qint64 MaxManifest=4LL*1024*1024;
 constexpr qint64 MaxBlock=270LL*1024*1024;
 
@@ -85,11 +86,15 @@ bool color(const QJsonValue &v,QColor &c) {
     c=QColor(s); return c.isValid();
 }
 QJsonObject encodeText(const TextSettings &t) {
-    return {{"content",t.content},{"fontFamily",t.fontFamily},{"fontSize",t.fontSize},
+    QJsonObject object{{"content",t.content},{"fontFamily",t.fontFamily},{"fontSize",t.fontSize},
             {"color",t.color.name(QColor::HexArgb)},{"outlineColor",t.outlineColor.name(QColor::HexArgb)},
             {"outlineWidth",t.outlineWidth},{"fontWeight",t.fontWeight},{"italic",t.italic},
             {"alignment",int(t.alignment)},{"letterSpacing",t.letterSpacing},{"lineSpacing",t.lineSpacing},
             {"position",point(t.position)},{"rotation",t.rotation},{"scaleX",t.scaleX},{"scaleY",t.scaleY}};
+    if(t.shearX!=0 || t.mirrorX || t.mirrorY) {
+        object["shearX"]=t.shearX;object["mirrorX"]=t.mirrorX;object["mirrorY"]=t.mirrorY;
+    }
+    return object;
 }
 bool decodeText(const QJsonValue &value,TextSettings &t) {
     if (!value.isObject()) return false;
@@ -102,6 +107,10 @@ bool decodeText(const QJsonValue &value,TextSettings &t) {
         || !real(o["lineSpacing"],t.lineSpacing) || !readPoint(o["position"],t.position)
         || !real(o["rotation"],t.rotation) || !real(o["scaleX"],t.scaleX) || !real(o["scaleY"],t.scaleY))
         return false;
+    if (o.contains("shearX") || o.contains("mirrorX") || o.contains("mirrorY")) {
+        if (!real(o["shearX"],t.shearX) || !boolean(o["mirrorX"],t.mirrorX) ||
+            !boolean(o["mirrorY"],t.mirrorY) || qAbs(t.shearX)>16) return false;
+    }
     t.alignment=TextAlignment(alignment); return true;
 }
 QByteArray encodeManifest(const Manifest &m) {
@@ -186,7 +195,11 @@ bool writeManifest(QIODevice &file,const Manifest &m,QString *error) {
     Manifest validated;
     if (data.size()>MaxManifest || !decodeManifest(data,validated))
         return fail(error,"Project exceeds format limits or contains invalid metadata.");
-    if (!writeExact(file,Magic) || !writeU32(file,Version) || !writeChunk(file,data))
+    quint32 version=LegacyVersion;
+    for (const auto &layer:m.layers)
+        if(layer.text && (layer.text->shearX!=0 || layer.text->mirrorX || layer.text->mirrorY))
+            version=AffineTextVersion;
+    if (!writeExact(file,Magic) || !writeU32(file,version) || !writeChunk(file,data))
         return fail(error,"Could not write project header.");
     return true;
 }
@@ -194,9 +207,14 @@ bool readManifest(QIODevice &file,Manifest &m,QString *error) {
     quint32 version=0; QByteArray data;
     if (file.read(Magic.size())!=Magic || !readU32(file,version))
         return fail(error,"Invalid Rebuild project header.");
-    if (version!=Version) return fail(error,"Unsupported Rebuild project version.");
+    if (version!=LegacyVersion && version!=AffineTextVersion)
+        return fail(error,"Unsupported Rebuild project version.");
     if (!readChunk(file,MaxManifest,data) || !decodeManifest(data,m))
         return fail(error,"Damaged or invalid project manifest.");
+    if (version==LegacyVersion)
+        for (const auto &layer:m.layers)
+            if(layer.text && (layer.text->shearX!=0 || layer.text->mirrorX || layer.text->mirrorY))
+                return fail(error,"Affine text requires project version 2.");
     return true;
 }
 bool writePixels(QIODevice &file,const QByteArray &raw,QString *error) {

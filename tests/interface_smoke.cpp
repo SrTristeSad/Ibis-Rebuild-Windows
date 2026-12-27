@@ -14,6 +14,7 @@
 #include <QLineF>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QTextEdit>
 #include <QTimer>
 #include <QStandardPaths>
@@ -97,6 +98,24 @@ int main(int argc,char **argv){
     undo->click();CHECK(history->currentRow()==beforeMove+2);
     CHECK(canvas->transformBounds().width()>canvas->transformBounds().height());
     redo->click();CHECK(history->currentRow()==beforeMove+3);
+    auto *proportions=window.findChild<QCheckBox*>("keepTransformProportions");
+    auto *flipH=window.findChild<QPushButton*>("flipHorizontal");
+    auto *flipV=window.findChild<QPushButton*>("flipVertical");
+    CHECK(proportions&&flipH&&flipV&&proportions->isVisible());
+    // Native text preview before committing the drag.
+    bounds=canvas->transformBounds();
+    const auto textScreen=canvas->canvasRect().topLeft()+bounds.center()*canvas->zoom();
+    mouse(canvas,QEvent::MouseButtonPress,textScreen,Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,textScreen+QPointF(20,15),Qt::NoButton,Qt::LeftButton);
+    QEventLoop textWait;QTimer::singleShot(160,&textWait,&QEventLoop::quit);textWait.exec();
+    CHECK(canvas->hasTransformPreview() && history->currentRow()==beforeMove+3);
+    mouse(canvas,QEvent::MouseButtonRelease,textScreen+QPointF(20,15),Qt::LeftButton,Qt::NoButton);
+    CHECK(history->currentRow()==beforeMove+4 && !canvas->hasTransformPreview());
+    flipH->click();CHECK(history->currentRow()==beforeMove+5);
+    flipV->click();CHECK(history->currentRow()==beforeMove+6);
+    CHECK(layers->item(0)->text().startsWith("T"));
+    undo->click();undo->click();undo->click();
+    CHECK(history->currentRow()==beforeMove+3);
     const QString screenshot=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!screenshot.isEmpty()){QApplication::processEvents();CHECK(window.grab().save(screenshot,"PNG"));}
 
@@ -195,6 +214,50 @@ int main(int argc,char **argv){
     stroke(canvas,{190,180},{190,180});
     CHECK(canvas->transformBounds().contains(QPointF(190,180)));
     CHECK(canvas->transformBounds().contains(QPointF(390,180)));
-    brush->click();CHECK(!combine->isVisible()&&!tolerance->isVisible());
+    // Polygon points are transient until explicitly closed.
+    shape->setCurrentIndex(5);
+    CHECK(!tolerance->isVisible());
+    const int beforePolygon=history->currentRow();
+    stroke(canvas,{180,170},{180,170});
+    stroke(canvas,{430,170},{430,170});
+    stroke(canvas,{430,250},{430,250});
+    CHECK(history->currentRow()==beforePolygon);
+    QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+    QApplication::sendEvent(canvas,&enter);
+    CHECK(history->currentRow()==beforePolygon+1);
+    CHECK(canvas->transformBounds().contains(QPointF(300,200)));
+    stroke(canvas,{180,170},{180,170});
+    stroke(canvas,{430,170},{430,170});
+    QApplication::sendEvent(canvas,&escape);
+    QApplication::sendEvent(canvas,&enter);
+    CHECK(history->currentRow()==beforePolygon+1);
+    move->click();bounds=canvas->transformBounds();
+    const QPointF right(bounds.right(),bounds.center().y());
+    stroke(canvas,right,bounds.center()+QPointF((right.x()-bounds.center().x())*1.3,0));
+    CHECK(history->currentRow()==beforePolygon+2);
+    CHECK(canvas->transformBounds().width()>bounds.width()*1.2);
+    CHECK(qAbs(canvas->transformBounds().height()-bounds.height())<3);
+    proportions->setChecked(false);
+    bounds=canvas->transformBounds();
+    const auto corner=bounds.bottomRight()-bounds.center();
+    stroke(canvas,bounds.bottomRight(),bounds.center()+QPointF(corner.x()*0.8,corner.y()*1.3));
+    CHECK(history->currentRow()==beforePolygon+3);
+    CHECK(canvas->transformBounds().width()<bounds.width()*0.9);
+    CHECK(canvas->transformBounds().height()>bounds.height()*1.2);
+    flipH->click();CHECK(history->currentRow()==beforePolygon+4);
+    flipV->click();CHECK(history->currentRow()==beforePolygon+5);
+    auto *numeric=window.findChild<QPushButton*>("transformNumeric");CHECK(numeric);
+    bool numericEdited=false;
+    QTimer::singleShot(0,&window,[&]{
+        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        auto *sx=dialog->findChild<QDoubleSpinBox*>("transformScaleX");
+        auto *sy=dialog->findChild<QDoubleSpinBox*>("transformScaleY");
+        if(sx&&sy){sx->setValue(1.25);sy->setValue(0.75);numericEdited=true;dialog->accept();}
+        else dialog->reject();
+    });
+    QTimer::singleShot(2500,&window,[&]{if(auto *d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();});
+    numeric->click();CHECK(numericEdited&&history->currentRow()==beforePolygon+6);
+    brush->click();CHECK(!combine->isVisible()&&!tolerance->isVisible()&&!flipH->isVisible());
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }

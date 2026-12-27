@@ -174,7 +174,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *selectionConfig=new QWidget;auto *configLayout=new QHBoxLayout(selectionConfig);
     configLayout->setContentsMargins(0,0,0,0);selectionLayout->addWidget(selectionConfig);
     auto *shape=new QComboBox;shape->setObjectName("selectionShape");
-    shape->addItems({"Retângulo","Elipse","Laço","Varinha mágica","Cores similares"});
+    shape->addItems({"Retângulo","Elipse","Laço","Varinha mágica","Cores similares","Polígono por cliques"});
     shape->setToolTip("Tipo de seleção");configLayout->addWidget(shape);
     auto *combine=new QComboBox;combine->setObjectName("selectionCombine");
     combine->addItems({"Substituir","Adicionar","Subtrair","Intersectar"});
@@ -194,7 +194,8 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     colorLayout->addWidget(colorMerged);colorLayout->addStretch();colorConfig->hide();
     connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,colorConfig](int i){
         ui->canvas->setSelectionShape(static_cast<CanvasView::SelectionShape>(i));
-        colorConfig->setVisible(ui->tool==Tool::Select&&i>=int(CanvasView::SelectionShape::MagicWand));
+        if(i==int(CanvasView::SelectionShape::Polygon)) statusBar()->showMessage("Clique nos vértices; Enter, duplo clique ou o primeiro ponto fecha. Esc cancela.",7000);
+        colorConfig->setVisible(ui->tool==Tool::Select&&(i==int(CanvasView::SelectionShape::MagicWand)||i==int(CanvasView::SelectionShape::SimilarColor)));
     });
     connect(combine,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int i){
         ui->canvas->cancelGesture();
@@ -219,14 +220,43 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(all,&QPushButton::clicked,this,[this]{ui->document->selectAll();changed();});
     connect(invert,&QPushButton::clicked,this,[this]{if(ui->document->invertSelection())changed();else warn("Faça uma seleção primeiro.");});
     connect(clear,&QPushButton::clicked,this,[this]{ui->document->clearSelection();changed();});
-    connect(transform,&QPushButton::clicked,this,[this]{
-        QDialog d(this);d.setWindowTitle("Transformar seleção");auto *form=new QFormLayout(&d);
-        auto *scale=new QDoubleSpinBox;scale->setRange(0.05,4);scale->setValue(1);scale->setDecimals(2);form->addRow("Escala",scale);
-        auto *angle=spin(-360,360,0,"°");form->addRow("Rotação",angle);
+    auto applyTransform=[this](QPointF offset,qreal sx,qreal sy,qreal degrees) {
+        ui->canvas->cancelGesture();
+        const int index=ui->document->activeLayer();
+        const bool ok=ui->document->isTextLayer(index)
+            ?ui->document->transformTextLayer(index,offset,sx,sy,degrees)
+            :ui->document->transformSelection(offset,sx,sy,degrees);
+        if(ok)changed();else warn("Não foi possível transformar a camada ou seleção.");
+    };
+    transform->setObjectName("transformNumeric");
+    connect(transform,&QPushButton::clicked,this,[this,applyTransform]{
+        QDialog d(this);d.setWindowTitle("Transformação numérica");auto *form=new QFormLayout(&d);
+        auto axis=[&](const QString &label,double min,double max,double value) {
+            auto *field=new QDoubleSpinBox;field->setRange(min,max);field->setDecimals(2);field->setValue(value);
+            form->addRow(label,field);return field;
+        };
+        auto *sx=axis("Escala X",0.05,4,1),*sy=axis("Escala Y",0.05,4,1);
+        sx->setObjectName("transformScaleX");sy->setObjectName("transformScaleY");
+        auto *dx=axis("Mover X (px)",-8192,8192,0),*dy=axis("Mover Y (px)",-8192,8192,0);
+        auto *angle=axis("Rotação (°)",-360,360,0);
+        auto *flipX=new QCheckBox("Horizontal"),*flipY=new QCheckBox("Vertical");
+        auto *flips=new QWidget;auto *flipLayout=new QHBoxLayout(flips);flipLayout->setContentsMargins(0,0,0,0);
+        flipLayout->addWidget(flipX);flipLayout->addWidget(flipY);form->addRow("Espelhar",flips);
         auto *actions=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(actions);
         connect(actions,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(actions,&QDialogButtonBox::rejected,&d,&QDialog::reject);
-        if(d.exec()==QDialog::Accepted){if(ui->document->transformSelection({},scale->value(),scale->value(),angle->value()))changed();else warn("Seleção não pode ser transformada.");}
+        if(d.exec()==QDialog::Accepted)
+            applyTransform({dx->value(),dy->value()},sx->value()*(flipX->isChecked()?-1:1),
+                sy->value()*(flipY->isChecked()?-1:1),angle->value());
     });
+    auto *moveConfig=new QWidget;auto *moveLayout=new QHBoxLayout(moveConfig);
+    moveLayout->setContentsMargins(0,0,0,0);selectionLayout->addWidget(moveConfig);
+    auto *proportions=new QCheckBox("Proporção nos cantos");proportions->setObjectName("keepTransformProportions");proportions->setChecked(true);
+    auto *flipH=button("Espelhar H","flipHorizontal"),*flipV=button("Espelhar V","flipVertical");
+    flipH->setToolTip("Espelhar horizontalmente em torno do centro");flipV->setToolTip("Espelhar verticalmente em torno do centro");
+    moveLayout->addWidget(proportions);moveLayout->addWidget(flipH);moveLayout->addWidget(flipV);moveLayout->addStretch();moveConfig->hide();
+    connect(proportions,&QCheckBox::toggled,this,[this](bool v){ui->canvas->cancelGesture();ui->canvas->keepProportions=v;});
+    connect(flipH,&QPushButton::clicked,this,[applyTransform]{applyTransform({},-1,1,0);});
+    connect(flipV,&QPushButton::clicked,this,[applyTransform]{applyTransform({},1,-1,0);});
     ui->textOptions=new QWidget;auto *textLayout=new QHBoxLayout(ui->textOptions);textLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->textOptions);
     auto *newText=button("+ Texto");textLayout->addWidget(newText);
     connect(newText,&QPushButton::clicked,this,[this]{editTextAt(QPointF(24,48),true);});
@@ -257,15 +287,17 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->canvas=new CanvasView;body->addWidget(ui->canvas,1);ui->canvas->changed=[this]{changed();};
     ui->canvas->picked=[this](QColor c){if(c.isValid())setColor(c);};
     ui->canvas->textRequested=[this](QPointF p){editTextAt(p);};ui->canvas->rejected=[this](QString m){warn(m);};
-    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig](int id){
+    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig](int id){
         ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);
         ui->brushOptions->setVisible(ui->tool==Tool::Brush||ui->tool==Tool::Eraser);
         ui->bucketOptions->setVisible(ui->tool==Tool::Bucket||ui->tool==Tool::Picker);
         ui->selectionOptions->setVisible(ui->tool==Tool::Select||ui->tool==Tool::Move);
         selectionConfig->setVisible(ui->tool==Tool::Select);
-        colorConfig->setVisible(ui->tool==Tool::Select&&shape->currentIndex()>=int(CanvasView::SelectionShape::MagicWand));
+        colorConfig->setVisible(ui->tool==Tool::Select&&(shape->currentIndex()==int(CanvasView::SelectionShape::MagicWand)||
+            shape->currentIndex()==int(CanvasView::SelectionShape::SimilarColor)));
+        moveConfig->setVisible(ui->tool==Tool::Move);
         ui->textOptions->setVisible(ui->tool==Tool::Text);
-        if(ui->tool==Tool::Move) statusBar()->showMessage("Arraste o centro para mover, os cantos para escalar e o círculo para girar.",5000);
+        if(ui->tool==Tool::Move) statusBar()->showMessage("Centro move; lados esticam um eixo; cantos escalam; círculo gira.",5000);
         else statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);
     });
     // Tabs keep layers and history reachable without squeezing the canvas.

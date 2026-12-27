@@ -1,11 +1,11 @@
-# Rebuild project format v1
+# Rebuild project format v1/v2
 
 Recommended extension: `.rebuild`. This is an independent format, not KRA,
 PSD or ibisPaint's project format. All multibyte envelope integers are
 unsigned 32-bit big-endian.
 
 1. Eight magic bytes: ASCII `RBLDPRJ` followed by NUL.
-2. Version integer: 1.
+2. Version integer: 1 (standard text) or 2 (affine text extension).
 3. Manifest chunk: length, 32-byte SHA-256 of payload, UTF-8 JSON payload.
 4. One pixel chunk per manifest layer in bottom-to-top order: length,
    32-byte SHA-256 of payload, zlib-compressed payload. Empty rectangles
@@ -21,13 +21,17 @@ alphaLocked, alphaInherited, rect (x,y,width,height), and optionally text.
 Text stores Unicode content, fontFamily, fontSize, color/outlineColor
 (#AARRGGBB), outlineWidth, fontWeight, italic, alignment (0–2),
 letterSpacing, lineSpacing, position (x,y), rotation, scaleX and scaleY.
-Guide stores type (0–4), handles (coordinate pairs), visible and snap.
+Version 2 additionally stores shearX (local horizontal shear coefficient,
+-16 to 16), mirrorX and mirrorY (booleans) when text uses any of these
+components. Readers accept old v1 files; files needing these components
+are written as v2 so older readers cannot silently discard them. Files
+without the extension remain v1. Guide stores type (0–4), handles (coordinate pairs), visible and snap.
 Symmetry stores center, mirrorX, mirrorY and visible.
 
 Pixel blocks contain raw native BGRA8 bytes, row-major, tightly packed, no
 row padding, for the specified rectangle. All rectangles are inside the
 canvas. Pixels outside the canvas, custom color spaces, font files, undo
-history and external resources are not serialized by v1. Blank layers can
+history and external resources are not serialized by v1/v2. Blank layers can
 use rectangle [0,0,0,0]. Transparent pixels in allocated in-canvas tiles are
 retained. No external file references or archive extraction are used.
 

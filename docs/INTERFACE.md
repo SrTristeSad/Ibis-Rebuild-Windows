@@ -22,10 +22,15 @@ histórico à direita.
   mesclagem, recorte e bloqueio alfa; texto identificado por T e editável
   com duplo clique ou botão dedicado.
 - Texto com fonte, cor, contorno, alinhamento, peso, espaçamento, escala e
-  rotação. Mover abre alças de escala uniforme e rotação diretamente na
-  tela, além de arrastar o centro. Texto continua editável e cada gesto
-  confirmado produz uma operação de histórico.
-- Seleção retangular, elíptica, laço livre, varinha mágica (região contígua)
+  rotação. Mover abre alças de escala nos oito pontos, mantendo a proporção
+  nos cantos por padrão e permitindo esticar cada eixo nos lados ou nos
+  cantos livres. Espelhamento e diálogo numérico de translação, escala e
+  rotação funcionam tanto para texto quanto para seleção raster. Texto
+  continua editável inclusive após espelhamento ou estiramento já rotacionado,
+  com a inclinação afim gravada no projeto. Cada gesto confirmado é reversível.
+- Seleção retangular, elíptica, laço livre, polígono por cliques (Enter,
+  duplo clique ou retorno ao primeiro ponto para fechar; Esc cancela),
+  varinha mágica (região contígua)
   e cores similares (tela inteira), com máscaras nativas e contorno real.
   Tolerância 0–255 e amostragem na camada atual ou imagem composta.
   Substituir, adicionar, subtrair e intersectar máscaras; seleção total,
@@ -33,9 +38,9 @@ histórico à direita.
   gaussiana de 1–64 px durante a criação ou sobre a seleção existente.
   Todas as operações confirmadas são reversíveis pelo histórico.
   Alças de movimento, escala e
-  rotação têm prévia nativa dos pixels sobre a composição (até 4 megapixels).
-  A prévia usa uma cópia temporária, sem gravar histórico; Esc cancela o
-  gesto antes da confirmação. Texto e telas maiores usam apenas a caixa
+  rotação têm prévia nativa de pixels e texto editável sobre a composição
+  (até 4 megapixels). A prévia usa uma cópia temporária, sem gravar histórico;
+  Esc cancela o gesto antes da confirmação. Telas maiores usam apenas a caixa
   durante o arraste.
 - Réguas, perspectiva e simetria configuráveis; guias visíveis no canvas.
 - Filtros com parâmetros e prévia temporária no canvas; confirmar aplica
@@ -47,9 +52,8 @@ histórico à direita.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam escala não uniforme por alças, prévia renderizada de texto,
-prévia econômica em telas grandes, ferramenta poligonal por cliques,
-gerenciamento mais avançado de pincéis, pintura incremental nativa durante
+Ainda faltam deformação de perspectiva e malha, prévia econômica em telas
+grandes, gerenciamento mais avançado de pincéis, pintura incremental nativa durante
 o gesto, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
 
@@ -58,7 +62,7 @@ interação gráfica offscreen (`rebuild-ui-smoke`). O teste abre a janela,
 faz um traço por eventos de ponteiro, desfaz/refaz, cria e recorta camadas,
 seleciona/inverte e cria texto por meio do diálogo. Também movimenta,
 redimensiona e gira texto, transforma a seleção raster com prévia,
-testa elipse, laço, varinha mágica, cores similares, combinação de máscaras
-e suavização, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
+testa elipse, laço, polígono, varinha mágica, cores similares, combinação de máscaras,
+espelhamento, escalas independentes, prévia de texto e suavização, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
 uma captura PNG da janela após as transformações de texto. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.

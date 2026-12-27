@@ -49,6 +49,10 @@ struct TextSettings {
     qreal rotation = 0;
     qreal scaleX = 1;
     qreal scaleY = 1;
+    // Local affine components; keep editable text through canvas-axis stretches.
+    qreal shearX = 0;
+    bool mirrorX = false;
+    bool mirrorY = false;
 };
 struct Brush {
     QColor color = Qt::black;
@@ -152,6 +156,12 @@ public:
     std::optional<TextSettings> textLayer(int index) const;
     QRectF textBounds(int index) const;
     bool setTextLayer(int index, const TextSettings &text);
+    // Apply canvas-axis scaling/rotation about the text bounds center.
+    // Negative scales reflect horizontally/vertically; no rasterization.
+    bool transformTextLayer(int index, QPointF translation, qreal scaleX=1,
+                            qreal scaleY=1, qreal clockwiseDegrees=0);
+    QImage previewTextTransform(int index, QPointF translation, qreal scaleX=1,
+                                qreal scaleY=1, qreal clockwiseDegrees=0) const;
     bool rasterizeTextLayer(int index); // Explicit conversion; loses editability.
     bool removeLayer(int index); // Keep at least one paint layer.
     bool moveLayer(int from, int to); // Final index, bottom to top.
@@ -188,7 +198,7 @@ public:
     bool floodFill(const QPoint &seed, const QColor &color, int threshold = 0,
                    bool sampleMerged = false, int opacity = 100);
     // Transform selected pixels and their mask around the selection center.
-    // Positive rotation is clockwise in canvas coordinates.
+    // Positive rotation is clockwise; negative scales reflect across the center.
     bool transformSelection(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
                             qreal clockwiseDegrees = 0);
     // Native merged preview, without changing layer pixels, mask or history.
@@ -242,6 +252,8 @@ private:
     bool selectPath(const QPainterPath &path, const QString &label, const SelectionOptions &options);
     bool selectColorInternal(const QPoint &seed, int tolerance, bool sampleMerged,
                              const SelectionOptions &options, bool contiguous);
+    std::optional<TextSettings> transformedTextSettings(int index, QPointF translation,
+        qreal scaleX, qreal scaleY, qreal clockwiseDegrees) const;
     bool transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
                                     qreal clockwiseDegrees, QImage *preview);
     struct Impl;

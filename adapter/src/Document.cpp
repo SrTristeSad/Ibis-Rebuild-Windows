@@ -133,7 +133,7 @@ bool validText(const TextSettings &t) {
     if (!within(t.fontSize,1,512) || !within(t.outlineWidth,0,64) ||
         !within(t.letterSpacing,-128,128) || !within(t.lineSpacing,0.5,4) ||
         !within(t.scaleX,0.05,8) || !within(t.scaleY,0.05,8) ||
-        !within(t.rotation,-36000,36000)) return false;
+        !within(t.shearX,-16,16) || !within(t.rotation,-36000,36000)) return false;
     switch (t.alignment) {
     case TextAlignment::Left: case TextAlignment::Center: case TextAlignment::Right: break;
     default: return false;
@@ -141,6 +141,27 @@ bool validText(const TextSettings &t) {
     for (const QChar c:t.content)
         if (c.unicode()<32 && c!='\n' && c!='\r' && c!='\t') return false;
     return true;
+}
+QTransform textMatrix(const TextSettings &t) {
+    QTransform transform;
+    transform.translate(t.position.x(),t.position.y());
+    transform.rotate(t.rotation);
+    transform.scale(t.mirrorX?-t.scaleX:t.scaleX,t.mirrorY?-t.scaleY:t.scaleY);
+    transform.shear(t.shearX,0);
+    return transform;
+}
+bool validTransform(QPointF translation, qreal sx, qreal sy, qreal degrees) {
+    return finitePoint(translation) && qIsFinite(sx) && qIsFinite(sy) && qIsFinite(degrees)
+        && qAbs(sx)>=0.05 && qAbs(sx)<=4 && qAbs(sy)>=0.05 && qAbs(sy)<=4
+        && qAbs(translation.x())<=8192 && qAbs(translation.y())<=8192;
+}
+QTransform canvasMatrix(QPointF pivot,QPointF translation,qreal sx,qreal sy,qreal degrees) {
+    QTransform t;
+    t.translate(pivot.x()+translation.x(),pivot.y()+translation.y());
+    t.rotate(std::fmod(degrees,360.0));
+    t.scale(sx,sy);
+    t.translate(-pivot.x(),-pivot.y());
+    return t;
 }
 std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canvas) {
     if (!validText(t)) return std::nullopt;
@@ -184,11 +205,7 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
         KoSvgTextShapeMarkupConverter converter(shape.data());
         if (!converter.convertFromSvg(svg,QString(),QRectF(canvas),72.0)) return std::nullopt;
     }
-    QTransform transform;
-    transform.translate(t.position.x(),t.position.y());
-    transform.rotate(t.rotation);
-    transform.scale(t.scaleX,t.scaleY);
-    shape->setTransformation(transform);
+    shape->setTransformation(textMatrix(t));
     prepared.entry.shape=shape;
     if (t.content.trimmed().isEmpty()) return prepared;
     shape->relayout();
@@ -198,7 +215,7 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
     // Bound the allocation to the canvas and retain the vector even if hidden
     // outside it. Include antialiasing and stroke margins around glyph bounds.
     if (!bounds.isEmpty()) {
-        const qreal margin=2+t.outlineWidth*qMax(t.scaleX,t.scaleY);
+        const qreal margin=2+t.outlineWidth*qMax(t.scaleX*(1+qAbs(t.shearX)),t.scaleY);
         prepared.area=bounds.adjusted(-margin,-margin,margin,margin)
             .intersected(QRectF(canvas)).toAlignedRect().intersected(canvas);
     }
@@ -214,6 +231,13 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
         KoShapeManager::renderSingleShape(shape.data(),painter);
     }
     return prepared;
+}
+QRect replaceTextPixels(KisPaintDeviceSP device,const PreparedText &prepared,const QRect &canvas) {
+    const QRect previous=device->exactBounds().intersected(canvas);
+    device->clear();
+    if (!prepared.area.isEmpty())
+        device->convertFromQImage(prepared.pixels,nullptr,prepared.area.x(),prepared.area.y());
+    return previous.united(prepared.area);
 }
 // Register the native resource types needed by the initial pixel-paintop
 // adapter. All resources stay in the independent application's data path.
@@ -452,12 +476,8 @@ struct Document::Impl {
         image->waitForDone();
         auto node=layers[index];
         auto device=node->paintDevice();
-        const QRect previous=device->exactBounds().intersected(image->bounds());
-        device->clear();
-        if (!prepared.area.isEmpty())
-            device->convertFromQImage(prepared.pixels,nullptr,prepared.area.x(),prepared.area.y());
+        const QRect dirty=replaceTextPixels(device,prepared,image->bounds());
         texts.insert(node.data(),prepared.entry);
-        const QRect dirty=previous.united(prepared.area);
         if (!dirty.isEmpty()) node->setDirty(dirty);
         refresh();
     }
@@ -644,6 +664,53 @@ bool Document::setTextLayer(int index, const TextSettings &text) {
                           [impl,node,after]{impl->texts.insert(node.data(),after);},
                           transaction.endAndTake());
     return true;
+}
+std::optional<TextSettings> Document::transformedTextSettings(int index,QPointF translation,
+    qreal sx,qreal sy,qreal degrees) const {
+    if (!isTextLayer(index) || !d->layers[index]->isEditable(true) ||
+        !validTransform(translation,sx,sy,degrees)) return std::nullopt;
+    auto text=*textLayer(index);
+    const QRectF bounds=textBounds(index);
+    if (bounds.isEmpty()) return std::nullopt;
+    const QTransform matrix=textMatrix(text)*canvasMatrix(bounds.center(),translation,sx,sy,degrees);
+    // Decompose the affine result as translate * rotate * signed scale * local shear.
+    // This preserves canvas-axis scaling even after arbitrary text rotation.
+    const qreal widthScale=std::hypot(matrix.m11(),matrix.m12());
+    if (!qIsFinite(widthScale) || widthScale<1e-8) return std::nullopt;
+    text.mirrorX=text.mirrorX!=(sx<0);
+    const qreal signedX=text.mirrorX?-widthScale:widthScale;
+    const qreal signedY=matrix.determinant()/signedX;
+    text.mirrorY=signedY<0;
+    text.scaleX=widthScale;
+    text.scaleY=qAbs(signedY);
+    text.rotation=qRadiansToDegrees(std::atan2(matrix.m12()/signedX,matrix.m11()/signedX));
+    text.shearX=(matrix.m11()*matrix.m21()+matrix.m12()*matrix.m22())/(widthScale*widthScale);
+    if (qAbs(text.shearX)<1e-12) text.shearX=0;
+    text.position=QPointF(matrix.dx(),matrix.dy());
+    if (!validText(text)) return std::nullopt;
+    return text;
+}
+bool Document::transformTextLayer(int index,QPointF translation,qreal sx,qreal sy,qreal degrees) {
+    const auto text=transformedTextSettings(index,translation,sx,sy,degrees);
+    if (!text) return false;
+    if (translation.isNull() && sx==1 && sy==1 && std::fmod(degrees,360.0)==0) return true;
+    return setTextLayer(index,*text);
+}
+QImage Document::previewTextTransform(int index,QPointF translation,qreal sx,qreal sy,qreal degrees) const {
+    const auto text=transformedTextSettings(index,translation,sx,sy,degrees);
+    if (!text) return {};
+    if (translation.isNull() && sx==1 && sy==1 && std::fmod(degrees,360.0)==0) return projection();
+    const auto prepared=prepareText(*text,d->image->bounds());
+    if (!prepared) return {};
+    d->image->waitForDone();
+    KisImageSP clone=d->image->clone();
+    clone->waitForDone();
+    auto node=clone->rootLayer()->at(index);
+    if (!node || !node->paintDevice()) return {};
+    const QRect dirty=replaceTextPixels(node->paintDevice(),*prepared,clone->bounds());
+    if (!dirty.isEmpty()) node->setDirty(dirty);
+    clone->refreshGraphAsync();clone->waitForDone();
+    return clone->projection()->convertToQImage(nullptr,clone->bounds());
 }
 bool Document::rasterizeTextLayer(int index) {
     if (!isTextLayer(index) || !d->layers[index]->isEditable(true)) return false;
@@ -970,11 +1037,8 @@ QImage Document::previewSelectionTransform(QPointF translation, qreal scaleX, qr
 }
 bool Document::transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
                                           qreal clockwiseDegrees, QImage *preview) {
-    if (!d->paintable(d->active) || !d->selection || !qIsFinite(translation.x())
-        || !qIsFinite(translation.y()) || !qIsFinite(scaleX) || !qIsFinite(scaleY)
-        || !qIsFinite(clockwiseDegrees) || scaleX < 0.05 || scaleX > 4
-        || scaleY < 0.05 || scaleY > 4 || qAbs(translation.x()) > 8192
-        || qAbs(translation.y()) > 8192) return false;
+    if (!d->paintable(d->active) || !d->selection ||
+        !validTransform(translation,scaleX,scaleY,clockwiseDegrees)) return false;
     const QRect source = selectionBounds();
     auto node = d->layers[d->active];
     if (source.isEmpty() || !node->isEditable(true) || node->alphaLocked()) return false;
@@ -1014,6 +1078,12 @@ bool Document::transformSelectionInternal(QPointF translation, qreal scaleX, qre
                                    offset.x(), offset.y(), {}, filter);
     KisTransformWorker maskWorker(transformed->pixelSelection(), scaleX, scaleY, 0, 0, angle,
                                   offset.x(), offset.y(), {}, filter);
+    if (scaleX<0 || scaleY<0) {
+        // The native resampling path handles thin/asymmetric selections too,
+        // instead of the simple mirror shortcut which uses device bounds.
+        pixelWorker.setForceSubPixelTranslation(true);
+        maskWorker.setForceSubPixelTranslation(true);
+    }
     if (!pixelWorker.run() || !maskWorker.run()) return false;
     transformed->pixelSelection()->invalidateOutlineCache();
     transformed->updateProjection();
@@ -1554,7 +1624,7 @@ bool Document::saveProject(const QString &path,QString *error) const {
         const auto node=d->layers[i];
         const auto device=node->paintDevice();
         if (device->pixelSize()!=4 || device->colorSpace()->id()!="RGBA")
-            return project::fail(error,"Only native RGB8 layers are supported in version 1.");
+            return project::fail(error,"Only native RGB8 layers are supported by this project format.");
         project::LayerRecord layer;
         layer.layer=properties[i];
         layer.opacityByte=node->opacity();

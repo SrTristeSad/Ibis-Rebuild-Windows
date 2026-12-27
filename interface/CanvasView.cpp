@@ -22,11 +22,12 @@ CanvasView::CanvasView(QWidget *parent):QWidget(parent) {
     previewTimer.setSingleShot(true);
     previewTimer.setInterval(80);
     connect(&previewTimer,&QTimer::timeout,this,[this]{
-        if(!doc || !dragging || gestureTool!=Tool::Move || layer!=doc->activeLayer()
-           || doc->isTextLayer(layer)) return;
+        if(!doc || !dragging || gestureTool!=Tool::Move || layer!=doc->activeLayer()) return;
         // Keep large projects responsive: use the transform frame alone there.
         if(qint64(doc->size().width())*doc->size().height()>4194304) return;
-        transformPreview=doc->previewSelectionTransform(delta,factor,factor,angle);
+        transformPreview=doc->isTextLayer(layer)
+            ?doc->previewTextTransform(layer,delta,factorX,factorY,angle)
+            :doc->previewSelectionTransform(delta,factorX,factorY,angle);
         update();
     });
 }
@@ -44,6 +45,7 @@ QPointF CanvasView::bounded(QPointF pos) const {
     return {qBound(0.0,p.x(),doc->size().width()-1.0),qBound(0.0,p.y(),doc->size().height()-1.0)};
 }
 void CanvasView::reload(const QImage &preview) {
+    if(dragging || panning || !polygonPoints.isEmpty()) cancelGesture();
     rendered=doc?(preview.isNull()?doc->projection():preview):QImage{};
     selectionOutline=doc?doc->selectionOutline():QPainterPath{};
     update();
@@ -89,13 +91,23 @@ void CanvasView::paintEvent(QPaintEvent *) {
     guide.setColor(QColor(240,150,55,220)); guide.setStyle(Qt::DashLine); p.setPen(guide);
     for(const auto &line:doc->symmetryAxes()) p.drawLine(line);
     if(!selectionOutline.isEmpty()) {
-        const auto outline=transformPreview.isNull()?selectionOutline:pendingTransform().map(selectionOutline);
+        const bool rasterPreview=!transformPreview.isNull()&&!doc->isTextLayer(layer);
+        const auto outline=rasterPreview?pendingTransform().map(selectionOutline):selectionOutline;
         QPen border(Qt::black); border.setCosmetic(true); p.setPen(border); p.setBrush(Qt::NoBrush);
         p.drawPath(outline); border.setColor(Qt::white); border.setStyle(Qt::DashLine); p.setPen(border); p.drawPath(outline);
     }
     if(tool==Tool::Text && doc->isTextLayer(doc->activeLayer())) {
         QPen outline(QColor("#00a8df")); outline.setCosmetic(true); p.setPen(outline); p.setBrush(Qt::NoBrush);
         p.drawRect(doc->textBounds(doc->activeLayer()));
+    }
+    if(tool==Tool::Select && selectionShape==SelectionShape::Polygon && !polygonPoints.isEmpty()) {
+        QPolygonF path(polygonPoints);
+        if(hoverValid&&area.contains(hover)) path.append(bounded(hover));
+        QPen pen(QColor("#008bc5"));pen.setCosmetic(true);pen.setStyle(Qt::DashLine);p.setPen(pen);
+        p.setBrush(QColor(0,150,220,35));
+        if(path.size()>=3) p.drawPolygon(path,Qt::OddEvenFill);else p.drawPolyline(path);
+        p.setBrush(QColor("#f6fafc"));pen.setStyle(Qt::SolidLine);p.setPen(pen);
+        for(const auto &point:polygonPoints) p.drawEllipse(point,3/scale,3/scale);
     }
     if(dragging && gestureTool==Tool::Select) {
         QPen pen(QColor("#008bc5")); pen.setCosmetic(true); pen.setStyle(Qt::DashLine); p.setPen(pen);
@@ -144,12 +156,16 @@ CanvasView::Transform CanvasView::hitTransform(QPointF screen) const {
     if(near(rotationHandle())) return Transform::Rotate;
     for(const auto &point:{bounds.topLeft(),bounds.topRight(),bounds.bottomLeft(),bounds.bottomRight()})
         if(near(point)) return Transform::Scale;
+    if(near(QPointF(bounds.left(),bounds.center().y())) ||
+       near(QPointF(bounds.right(),bounds.center().y()))) return Transform::ScaleX;
+    if(near(QPointF(bounds.center().x(),bounds.top())) ||
+       near(QPointF(bounds.center().x(),bounds.bottom()))) return Transform::ScaleY;
     return bounds.contains(toDocument(screen))?Transform::Translate:Transform::None;
 }
 QTransform CanvasView::pendingTransform() const {
     QTransform t;
     t.translate(frame.center().x()+delta.x(),frame.center().y()+delta.y());
-    t.rotate(angle); t.scale(factor,factor);
+    t.rotate(angle); t.scale(factorX,factorY);
     t.translate(-frame.center().x(),-frame.center().y());
     return t;
 }
@@ -173,6 +189,9 @@ void CanvasView::drawTransform(QPainter &p) {
     p.drawLine(top,rotate);
     p.setBrush(QColor("#f6fafc"));p.drawEllipse(rotate,5,5);
     for(const auto &point:polygon) p.drawRoundedRect(QRectF(point-QPointF(4,4),QSizeF(8,8)),1,1);
+    for(const auto &point:{QPointF(bounds.left(),bounds.center().y()),QPointF(bounds.right(),bounds.center().y()),
+                           QPointF(bounds.center().x(),bounds.top()),QPointF(bounds.center().x(),bounds.bottom())})
+        p.drawRoundedRect(QRectF(screen(point)-QPointF(3,3),QSizeF(6,6)),1,1);
     p.restore();
 }
 void CanvasView::updateCursor(QPointF pos) {
@@ -180,26 +199,51 @@ void CanvasView::updateCursor(QPointF pos) {
     if(tool!=Tool::Move) {setCursor(Qt::CrossCursor);return;}
     switch(hitTransform(pos)) {
     case Transform::Scale: setCursor(Qt::SizeFDiagCursor);break;
+    case Transform::ScaleX: setCursor(Qt::SizeHorCursor);break;
+    case Transform::ScaleY: setCursor(Qt::SizeVerCursor);break;
     case Transform::Rotate: setCursor(Qt::CrossCursor);break;
     case Transform::Translate: setCursor(Qt::SizeAllCursor);break;
     default: setCursor(Qt::ArrowCursor);break;
     }
 }
 void CanvasView::cancelGesture() {
-    dragging=panning=spacePan=false;samples.clear();lasso.clear();transform=Transform::None;
+    dragging=panning=spacePan=false;samples.clear();lasso.clear();polygonPoints.clear();polygonLayer=-1;transform=Transform::None;
     previewTimer.stop();transformPreview={};
-    delta={};factor=1;angle=0;updateCursor(QPointF(-100,-100));update();
+    delta={};factorX=factorY=1;angle=0;updateCursor(QPointF(-100,-100));update();
+}
+void CanvasView::addPolygonPoint(QPointF screen) {
+    if(!doc || !canvasRect().contains(screen)) return;
+    setFocus();hover=screen;hoverValid=true;
+    const QPointF point=bounded(screen);
+    if(!polygonPoints.isEmpty() && polygonLayer!=doc->activeLayer()) polygonPoints.clear();
+    if(polygonPoints.size()>=3 && QLineF(polygonPoints.first(),point).length()*scale<=8) {
+        finishPolygon();return;
+    }
+    if(polygonPoints.isEmpty()) {polygonSettings=selectionSettings;polygonLayer=doc->activeLayer();}
+    if(polygonPoints.size()<8192 && (polygonPoints.isEmpty()||QLineF(polygonPoints.last(),point).length()>0.01))
+        polygonPoints.append(point);
+    update();
+}
+void CanvasView::finishPolygon() {
+    if(!doc || polygonPoints.size()<3) return;
+    const auto points=polygonPoints;polygonPoints.clear();
+    const bool ok=polygonLayer==doc->activeLayer()&&doc->selectPolygon(points,polygonSettings);
+    polygonLayer=-1;reload();
+    if(ok) {if(changed) changed();}
+    else if(rejected) rejected(tr("Não foi possível fechar a seleção poligonal."));
 }
 void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     if(!doc || dragging || panning) return;
     if(pan || spacePan || tool==Tool::Pan) {setFocus(); panning=true; lastScreen=pos; setCursor(Qt::ClosedHandCursor); return;}
+    if(tool==Tool::Select && selectionShape==SelectionShape::Polygon) {addPolygonPoint(pos);return;}
     if(tool==Tool::Move) {
         transform=hitTransform(pos);
         if(transform==Transform::None) {if(rejected) rejected(tr("Selecione pixels ou uma camada de texto e use a caixa de transformação."));return;}
-        frame=transformBounds();delta={};factor=1;angle=0;minFactor=0.05;maxFactor=4;
+        frame=transformBounds();delta={};factorX=factorY=1;angle=0;minFactor=0.05;maxFactor=4;
+        gestureKeepProportions=keepProportions;
         if(const auto text=doc->textLayer(doc->activeLayer())) {
-            minFactor=qMax(0.05/text->scaleX,0.05/text->scaleY);
-            maxFactor=qMin(8/text->scaleX,8/text->scaleY);
+            minFactor=qMax(0.05,qMax(0.05/text->scaleX,0.05/text->scaleY));
+            maxFactor=qMin(4.0,qMin(8/text->scaleX,8/text->scaleY));
         }
         start=last=toDocument(pos);
     } else {
@@ -231,9 +275,14 @@ void CanvasView::move(QPointF pos,qreal pressure) {
     if(gestureTool==Tool::Move) {
         const QPointF initial=start-frame.center(),current=last-frame.center();
         if(transform==Transform::Translate) delta=last-start;
-        if(transform==Transform::Scale) {
+        if(transform==Transform::Scale && gestureKeepProportions) {
             const qreal radius=std::hypot(initial.x(),initial.y());
-            if(radius>0.001) factor=qBound(minFactor,std::hypot(current.x(),current.y())/radius,maxFactor);
+            if(radius>0.001) factorX=factorY=qBound(minFactor,std::hypot(current.x(),current.y())/radius,maxFactor);
+        } else {
+            if((transform==Transform::Scale||transform==Transform::ScaleX)&&qAbs(initial.x())>0.001)
+                factorX=qBound(0.05,current.x()/initial.x(),4.0);
+            if((transform==Transform::Scale||transform==Transform::ScaleY)&&qAbs(initial.y())>0.001)
+                factorY=qBound(0.05,current.y()/initial.y(),4.0);
         }
         if(transform==Transform::Rotate && std::hypot(current.x(),current.y())>0.001)
             angle=std::remainder(qRadiansToDegrees(std::atan2(current.y(),current.x())-std::atan2(initial.y(),initial.x())),360.0);
@@ -263,15 +312,12 @@ void CanvasView::end(QPointF pos,qreal pressure) {
                 ok=doc->selectSimilarColor(seed,gestureSelectionTolerance,gestureSelectionSampleMerged,gestureSelectionSettings);break;
             case SelectionShape::Rectangle:
                 ok=doc->selectRectangle(QRect(start.toPoint(),last.toPoint()).normalized(),gestureSelectionSettings);break;
+            case SelectionShape::Polygon: break; // committed separately via clicks
             }
         } else if(gestureTool==Tool::Move) {
-            if(delta.isNull()&&qFuzzyCompare(factor,1.0)&&qFuzzyIsNull(angle)) {update();return;}
-            if(auto text=doc->textLayer(layer)) {
-                text->position=pendingTransform().map(text->position);
-                text->scaleX*=factor;text->scaleY*=factor;
-                text->rotation=std::remainder(text->rotation+angle,360.0);
-                ok=doc->setTextLayer(layer,*text);
-            } else ok=doc->transformSelection(delta,factor,factor,angle);
+            if(delta.isNull()&&qFuzzyCompare(factorX,1.0)&&qFuzzyCompare(factorY,1.0)&&qFuzzyIsNull(angle)) {update();return;}
+            if(doc->isTextLayer(layer)) ok=doc->transformTextLayer(layer,delta,factorX,factorY,angle);
+            else ok=doc->transformSelection(delta,factorX,factorY,angle);
         } else if(!samples.isEmpty()) {
             if(!gesturePreset.isEmpty()) ok=doc->strokePreset(gesturePreset,samples,gestureBrush,gestureStabilization);
             else {
@@ -286,6 +332,14 @@ void CanvasView::end(QPointF pos,qreal pressure) {
 }
 void CanvasView::mousePressEvent(QMouseEvent *e) {
     if(e->button()==Qt::MiddleButton||e->button()==Qt::LeftButton) {begin(e->position(),1,e->button()==Qt::MiddleButton);e->accept();}
+}
+void CanvasView::mouseDoubleClickEvent(QMouseEvent *e) {
+    if(tool==Tool::Select && selectionShape==SelectionShape::Polygon && e->button()==Qt::LeftButton) {
+        if(polygonPoints.size()>=3) finishPolygon();
+        else addPolygonPoint(e->position());
+        e->accept();return;
+    }
+    QWidget::mouseDoubleClickEvent(e);
 }
 void CanvasView::mouseMoveEvent(QMouseEvent *e) {move(e->position(),1);}
 void CanvasView::mouseReleaseEvent(QMouseEvent *e) {
@@ -310,6 +364,9 @@ void CanvasView::wheelEvent(QWheelEvent *e) {
 
 void CanvasView::keyPressEvent(QKeyEvent *e) {
     if(e->key()==Qt::Key_Escape) {cancelGesture();e->accept();return;}
+    if((e->key()==Qt::Key_Return||e->key()==Qt::Key_Enter) && !polygonPoints.isEmpty()) {
+        finishPolygon();e->accept();return;
+    }
     if(e->key()==Qt::Key_Space&&!dragging&&!e->isAutoRepeat()) {
         spacePan=true;setCursor(Qt::OpenHandCursor);e->accept();return;
     }

@@ -318,6 +318,39 @@ static int test_transform() {
     CHECK(!transformed.transformSelection(QPointF(1,1)));
     transformed.clearSelection();
     CHECK(!transformed.transformSelection(QPointF(1,1)));
+
+    rebuild::Document flips(64,64);
+    CHECK(flips.selectRectangle(QRect(10,12,6,6)) && flips.fill(Qt::red));
+    CHECK(flips.selectRectangle(QRect(24,24,6,6)) && flips.fill(Qt::blue));
+    CHECK(flips.selectRectangle(QRect(8,10,24,24)));
+    const auto unflipped=flips.projection();
+    const int flipHistory=flips.historyIndex();
+    const auto hPreview=flips.previewSelectionTransform({},-1,1);
+    CHECK(!hPreview.isNull() && hPreview!=unflipped);
+    CHECK(flips.projection()==unflipped && flips.historyIndex()==flipHistory);
+    CHECK(flips.transformSelection({},-1,1));
+    CHECK(flips.projection()==hPreview);
+    CHECK(flips.sampleColor(QPoint(26,14),false).red()>200);
+    CHECK(flips.sampleColor(QPoint(12,26),false).blue()>200);
+    CHECK(flips.transformSelection({},1,-1));
+    CHECK(flips.sampleColor(QPoint(26,28),false).red()>200);
+    CHECK(flips.sampleColor(QPoint(12,16),false).blue()>200);
+    CHECK(flips.undo() && flips.projection()==hPreview);
+    CHECK(flips.undo() && flips.projection()==unflipped);
+    CHECK(flips.redo() && flips.projection()==hPreview);
+    const auto beforeStretch=flips.selectionBounds();
+    const auto stretchPreview=flips.previewSelectionTransform({},1.5,0.75);
+    CHECK(!stretchPreview.isNull() && flips.transformSelection({},1.5,0.75));
+    CHECK(flips.projection()==stretchPreview);
+    CHECK(flips.selectionBounds().width()>beforeStretch.width());
+    CHECK(flips.selectionBounds().height()<beforeStretch.height());
+
+    rebuild::Document thin(32,32);
+    CHECK(thin.selectRectangle(QRect(10,5,1,3)) && thin.fill(Qt::red));
+    CHECK(thin.selectRectangle(QRect(10,5,1,16)));
+    CHECK(thin.transformSelection({},1,-1));
+    CHECK(thin.sampleColor(QPoint(10,19),false).red()>200);
+    CHECK(thin.sampleColor(QPoint(10,6),false).alpha()==0);
     return EXIT_SUCCESS;
 }
 
@@ -564,6 +597,47 @@ static int test_text() {
     CHECK(typography.undo() && typography.isTextLayer(2));
     CHECK(typography.textLayer(2)->content==text.content);
     CHECK(typography.redo() && !typography.isTextLayer(2));
+
+    rebuild::Document affine(320,240);
+    rebuild::TextSettings rotated;
+    rotated.content="Editable";
+    rotated.position={140,100};rotated.fontSize=26;rotated.rotation=28;
+    CHECK(affine.addTextLayer("Affine text",rotated));
+    const auto textBefore=affine.projection();
+    const int affineHistory=affine.historyIndex();
+    const auto affinePreview=affine.previewTextTransform(1,{12,8},1.5,0.75,15);
+    CHECK(!affinePreview.isNull() && affinePreview!=textBefore);
+    CHECK(affine.projection()==textBefore && affine.historyIndex()==affineHistory);
+    CHECK(affine.textLayer(1)->rotation==28 && affine.textLayer(1)->shearX==0);
+    CHECK(affine.transformTextLayer(1,{12,8},1.5,0.75,15));
+    CHECK(affine.projection()==affinePreview);
+    CHECK(affine.isTextLayer(1) && affine.textLayer(1)->content==rotated.content);
+    CHECK(qAbs(affine.textLayer(1)->shearX)>0.01);
+    const auto mirroredPreview=affine.previewTextTransform(1,{},-1,1);
+    CHECK(!mirroredPreview.isNull() && mirroredPreview!=affinePreview);
+    CHECK(affine.transformTextLayer(1,{},-1,1));
+    CHECK(affine.projection()==mirroredPreview && affine.textLayer(1)->mirrorX);
+    CHECK(affine.undo() && affine.projection()==affinePreview && !affine.textLayer(1)->mirrorX);
+    CHECK(affine.redo() && affine.projection()==mirroredPreview && affine.textLayer(1)->mirrorX);
+    CHECK(affine.transformTextLayer(1,{},1,-1) && affine.textLayer(1)->mirrorY);
+    CHECK(!affine.transformTextLayer(1,{},0,1));
+    CHECK(affine.previewTextTransform(0,{},1,1).isNull());
+    QTemporaryDir affineDir;CHECK(affineDir.isValid());
+    const auto path=affineDir.filePath("affine.rebuild");
+    CHECK(affine.saveProject(path));
+    QFile saved(path);CHECK(saved.open(QIODevice::ReadOnly));
+    const QByteArray affineBytes=saved.readAll();saved.close();
+    CHECK(affineBytes.size()>12 && affineBytes.at(11)==2);
+    auto loaded=rebuild::Document::openProject(path);
+    CHECK(loaded && loaded->isTextLayer(1) && loaded->projection()==affine.projection());
+    CHECK(loaded->textLayer(1)->mirrorX && loaded->textLayer(1)->mirrorY);
+    CHECK(qAbs(loaded->textLayer(1)->shearX-affine.textLayer(1)->shearX)<1e-9);
+    auto editable=*loaded->textLayer(1);editable.content="Still editable";
+    CHECK(loaded->setTextLayer(1,editable) && loaded->isTextLayer(1));
+    QByteArray badVersion=affineBytes;badVersion[11]=1;
+    QFile bad(affineDir.filePath("wrong-version.rebuild"));CHECK(bad.open(QIODevice::WriteOnly));
+    CHECK(bad.write(badVersion)==badVersion.size());bad.close();
+    CHECK(!rebuild::Document::openProject(bad.fileName()));
     return EXIT_SUCCESS;
 }
 
@@ -716,7 +790,7 @@ static int test_project() {
     CHECK(savedFile.open(QIODevice::ReadOnly));
     const QByteArray savedBytes=savedFile.readAll();
     savedFile.close();
-    CHECK(savedBytes.size()>100);
+    CHECK(savedBytes.size()>100 && savedBytes.at(11)==1);
     const auto invalidPath=projectDir.filePath("Invalid.rebuild");
     auto rejectFile=[&](const QByteArray &data) {
         QFile f(invalidPath);
@@ -729,7 +803,7 @@ static int test_project() {
     corrupted[corrupted.size()-1]=char(corrupted.at(corrupted.size()-1)^1);
     CHECK(rejectFile(corrupted));
     QByteArray unknownVersion=savedBytes;
-    unknownVersion[11]=2;
+    unknownVersion[11]=3;
     CHECK(rejectFile(unknownVersion));
     CHECK(rejectFile(savedBytes+QByteArray("extra")));
     CHECK(rebuild::Document::discardRecovery(projectPath,&projectError));
