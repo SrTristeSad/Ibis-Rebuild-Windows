@@ -93,8 +93,12 @@ int main(int argc,char **argv){
         if(input&&buttons){input->setPlainText("Texto de teste");dialogEdited=true;buttons->button(QDialogButtonBox::Ok)->click();}
         else dialog->reject();
     });
-    QTimer::singleShot(2500,&window,[&]{if(auto *d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();});
-    stroke(canvas,{320,180},{320,180});
+    // A modal watchdog must not survive its own dialog: otherwise a later
+    // slow resource load can deliver the stale timeout to an unrelated editor.
+    QTimer dialogWatchdog;dialogWatchdog.setSingleShot(true);
+    QObject::connect(&dialogWatchdog,&QTimer::timeout,&window,[&]{if(auto *d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();});
+    dialogWatchdog.start(2500);
+    stroke(canvas,{320,180},{320,180});dialogWatchdog.stop();
     CHECK(dialogEdited&&layers->count()==3&&layers->item(0)->text().startsWith("T"));
     CHECK(window.findChild<QPushButton*>("editText")->isVisible());
     auto *move=window.findChild<QPushButton*>("toolMove");
@@ -220,8 +224,8 @@ int main(int argc,char **argv){
         auto *dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
         if(dialog){softened=true;dialog->setIntValue(3);dialog->accept();}
     });
-    QTimer::singleShot(2500,&window,[&]{if(auto *d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();});
-    const int beforeSoftening=history->currentRow();soften->click();
+    dialogWatchdog.start(2500);
+    const int beforeSoftening=history->currentRow();soften->click();dialogWatchdog.stop();
     CHECK(softened&&history->currentRow()==beforeSoftening+1);
 
     clear->click();add->click();brush->click();size->setValue(24);
@@ -279,8 +283,8 @@ int main(int argc,char **argv){
         if(sx&&sy){sx->setValue(1.25);sy->setValue(0.75);numericEdited=true;dialog->accept();}
         else dialog->reject();
     });
-    QTimer::singleShot(2500,&window,[&]{if(auto *d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();});
-    numeric->click();CHECK(numericEdited&&history->currentRow()==beforePolygon+6);
+    dialogWatchdog.start(2500);
+    numeric->click();dialogWatchdog.stop();CHECK(numericEdited&&history->currentRow()==beforePolygon+6);
     auto *mode=window.findChild<QComboBox*>("moveMode");
     auto *applyDeform=window.findChild<QPushButton*>("applyDeformation");
     auto *cancelDeform=window.findChild<QPushButton*>("cancelDeformation");
