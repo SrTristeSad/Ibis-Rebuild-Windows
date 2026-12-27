@@ -51,6 +51,17 @@ QPushButton *button(const QString &text,const QString &name={}) {
     auto *b=new QPushButton(text);if(!name.isEmpty())b->setObjectName(name);return b;
 }
 QIcon swatch(const QColor &color) {QPixmap p(22,22);p.fill(color);return QIcon(p);}
+QIcon layerIcon(const QImage &image) {
+    QPixmap pix(44,44);pix.fill(QColor("#f5f5f5"));
+    QPainter p(&pix);
+    for(int y=0;y<44;y+=6)for(int x=0;x<44;x+=6)
+        if((x/6+y/6)%2)p.fillRect(x,y,6,6,QColor("#cdd2d7"));
+    if(!image.isNull()) {
+        const QImage thumbnail=image.scaled(44,44,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        p.drawImage(QPoint((44-thumbnail.width())/2,(44-thumbnail.height())/2),thumbnail);
+    }
+    p.end();return QIcon(pix);
+}
 // Original monochrome tool glyphs; the same actions retain text labels.
 QIcon toolIcon(Tool tool) {
     QPixmap pix(48,48);pix.fill(Qt::transparent);
@@ -106,7 +117,8 @@ EditorWindow::EditorWindow():ui(std::make_unique<Ui>()) {
     // Original neutral workspace, prioritizing canvas area and context controls.
     setStyleSheet(R"(
 QMainWindow { background:#303640; }
-QWidget#workspace, QWidget#sidePanel, QWidget#toolRail, QWidget#contextBar { background:#303640; color:#e8ebef; }
+QWidget#workspace, QWidget#sidePanel, QWidget#toolRail, QWidget#contextBar,
+QWidget#layerPage, QWidget#historyPage { background:#303640; color:#e8ebef; }
 QLabel { color:#e8ebef; } QMenuBar { background:#303640; color:#e8ebef; }
 QMenuBar::item:selected { background:#485868; } QMenu { background:#f2f4f5; color:#18222d; }
 QPushButton, QToolButton { background:#414a57; color:#f1f4f7; border:1px solid #505b69; border-radius:5px; padding:6px; }
@@ -117,6 +129,10 @@ QListWidget { background:#252b34; color:#e6edf2; border:1px solid #4b5461; borde
 QListWidget::item:selected { background:#275d72; color:white; }
 QTabBar::tab { background:#424c59; color:#e6edf2; padding:7px 12px; }
 QTabBar::tab:selected { background:#167a91; }
+QTabWidget::pane { background:#303640; border:1px solid #505b69; border-radius:4px; }
+QWidget#layerPage QComboBox, QWidget#layerPage QSpinBox, QWidget#contextBar QComboBox,
+QWidget#workspace QSpinBox { background:#252b34; color:#f0f3f6; border:1px solid #596373; border-radius:3px; padding:3px; }
+QWidget#layerPage QCheckBox:disabled { color:#87939f; }
 QCheckBox { color:#e6edf2; } QStatusBar { color:#dce6eb; background:#303640; }
 QDialog QLabel, QDialog QCheckBox { color:#26313c; }
 )");
@@ -213,7 +229,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         ui->canvas->cancelGesture();rail->setVisible(!enabled);panel->setVisible(!enabled);ui->canvas->setFocus();
     });
     auto *tabs=new QTabWidget;side->addWidget(tabs,1);
-    auto *layerPage=new QWidget;auto *layerLayout=new QVBoxLayout(layerPage);layerLayout->setContentsMargins(5,5,5,5);tabs->addTab(layerPage,"Camadas");
+    auto *layerPage=new QWidget;layerPage->setObjectName("layerPage");auto *layerLayout=new QVBoxLayout(layerPage);layerLayout->setContentsMargins(5,5,5,5);tabs->addTab(layerPage,"Camadas");
     ui->layers=new QListWidget;ui->layers->setObjectName("layerList");ui->layers->setIconSize(QSize(44,44));layerLayout->addWidget(ui->layers,1);
     auto *row=new QHBoxLayout;layerLayout->addLayout(row);
     auto *add=button("+","addLayer"),*rename=button("Nome"),*del=button("−","removeLayer");ui->remove=del;
@@ -226,7 +242,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *properties=new QFormLayout;layerLayout->addLayout(properties);
     ui->layerOpacity=spin(0,100,100,"%");ui->layerOpacity->setObjectName("layerOpacity");properties->addRow("Opacidade",ui->layerOpacity);
     ui->blend=new QComboBox;ui->blend->setObjectName("blendMode");properties->addRow("Mesclagem",ui->blend);
-    auto *historyPage=new QWidget;auto *historyLayout=new QVBoxLayout(historyPage);ui->history=new QListWidget;ui->history->setObjectName("historyList");historyLayout->addWidget(ui->history);
+    auto *historyPage=new QWidget;historyPage->setObjectName("historyPage");auto *historyLayout=new QVBoxLayout(historyPage);ui->history=new QListWidget;ui->history->setObjectName("historyList");historyLayout->addWidget(ui->history);
     tabs->addTab(historyPage,"Histórico");
     connect(add,&QPushButton::clicked,this,[this]{if(ui->document->addLayer(QString("Camada %1").arg(ui->document->layers().size()+1)))changed();});
     connect(rename,&QPushButton::clicked,this,[this]{int i=ui->document->activeLayer();bool ok=false;auto n=QInputDialog::getText(this,"Renomear camada","Nome",QLineEdit::Normal,ui->document->layers()[i].name,&ok);if(ok){if(ui->document->renameLayer(i,n))changed();else warn("Nome inválido.");}});
@@ -278,7 +294,7 @@ void EditorWindow::refresh(){
     ui->layers->clear();
     for(int i=layers.size()-1;i>=0;--i){
         const auto &layer=layers[i];
-        auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(ui->document->layerThumbnail(i,QSize(44,44)))),
+        auto *item=new QListWidgetItem(layerIcon(ui->document->layerThumbnail(i,QSize(44,44))),
             (layer.text?QStringLiteral("T  "):QString())+layer.name+(layer.visible?QString():QStringLiteral("  (oculta)")),ui->layers);
         item->setToolTip(layer.text?"Duplo clique para editar o texto":"Duplo clique para renomear");
     }
