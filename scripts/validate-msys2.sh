@@ -54,4 +54,37 @@ cmake --build build --target rebuild-engine-smoke --parallel 2 2>&1 | tee "$root
 exe="$(find build -name rebuild-engine-smoke.exe -type f -print -quit)"
 test -s "$exe"
 cp "$exe" "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe"
-QT_QPA_PLATFORM=offscreen timeout 180s "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe" 2>&1 | tee "$root/artifacts/engine-smoke.txt"
+# Get the actual Windows process result; MSYS timeout previously only
+# returned a generic error with no diagnostic output.
+run_smoke() {
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+        -File "$(cygpath -w "$root/scripts/run-windows-smoke.ps1")" \
+        -Executable "$(cygpath -w "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe")" \
+        -Log "$(cygpath -w "$1")"
+}
+if run_smoke "$root/artifacts/engine-smoke.txt"; then
+    exit 0
+fi
+# The archived engine may have been linked against older rolling MSYS2
+# libraries. If Windows cannot even enter main(), recompile the exact
+# original native libraries and required plugin modules in this same runner.
+# Do not retry or conceal a functional assertion failure.
+if grep -q 'REBUILD_SMOKE_ENTERED_MAIN' "$root/artifacts/engine-smoke.txt"; then
+    exit 1
+fi
+echo 'Archived engine failed before main; rebuilding native libraries from the pinned source.'
+cmake -S source -B build -DREBUILD_VALIDATE_INSTALLED=OFF 2>&1 | tee "$root/artifacts/source-configure.txt"
+cmake --build build --target rebuild-native-validation --parallel 4 2>&1 | tee "$root/artifacts/source-build.txt"
+# All native shared libraries were built against the same current Qt/KF
+# toolchain. Use only the matching, freshly built plugin modules for tests;
+# the installed archive provides the original resource bundles.
+find build/bin -maxdepth 1 -type f -iname '*.dll' -exec cp -f '{}' "$MINGW_PREFIX/bin/" ';'
+mkdir -p "$work/native-plugins"
+while IFS= read -r dll; do
+    dll="${dll%$'\r'}"
+    [[ -n "$dll" ]] || continue
+    cp -f "$(cygpath -u "$dll")" "$work/native-plugins/"
+done < build/rebuild-validation-plugins.txt
+export KRITA_PLUGIN_PATH="$(cygpath -m "$work/native-plugins")"
+cp -f build/bin/rebuild-engine-smoke.exe "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe"
+run_smoke "$root/artifacts/source-engine-smoke.txt"

@@ -7,9 +7,15 @@
 #include <QStandardPaths>
 #include <QDebug>
 #include <cstdlib>
-#define CHECK(x) do { if (!(x)) { qCritical() << "Failed:" << #x; return EXIT_FAILURE; } } while (0)
+#include <cstdio>
+#include <exception>
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::fflush(stderr); return EXIT_FAILURE; } } while (0)
 int main(int argc,char **argv) {
+    std::fprintf(stderr, "REBUILD_SMOKE_ENTERED_MAIN\n");
+    std::fflush(stderr);
     QApplication app(argc,argv);
+    std::fprintf(stderr, "Qt application initialized\n");
+    std::fflush(stderr);
     app.setApplicationName(QStringLiteral("RebuildStudioTest"));
     QStandardPaths::setTestModeEnabled(true);
     rebuild::Document doc(64,64);

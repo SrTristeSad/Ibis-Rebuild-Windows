@@ -47,3 +47,11 @@ implementations, not a complete replacement for every Krita tool mode.
 
 Follow the Windows job and its adapter-build/engine-smoke artifacts for actual
 compiler/runtime status. No passing Windows job is inferred from static checks.
+
+The next Windows run compiled every adapter translation unit and linked
+the smoke executable successfully, but execution exited without diagnostics.
+The runner now records the actual Windows process exit code and unbuffered
+assertions. If the archived binary cannot enter main, the same job rebuilds
+the pinned source libraries and required native plugin targets with the
+installed toolchain. No editor executable or unrelated assistant plugins
+are compiled by this fallback. The final smoke test must actually pass.
