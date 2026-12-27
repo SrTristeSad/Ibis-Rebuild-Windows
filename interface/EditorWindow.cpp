@@ -39,6 +39,9 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QPixmap>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPolygonF>
 #include <QIcon>
 #include <QKeySequence>
 
@@ -48,6 +51,35 @@ QPushButton *button(const QString &text,const QString &name={}) {
     auto *b=new QPushButton(text);if(!name.isEmpty())b->setObjectName(name);return b;
 }
 QIcon swatch(const QColor &color) {QPixmap p(22,22);p.fill(color);return QIcon(p);}
+// Original monochrome tool glyphs; the same actions retain text labels.
+QIcon toolIcon(Tool tool) {
+    QPixmap pix(48,48);pix.fill(Qt::transparent);
+    QPainter p(&pix);p.setRenderHint(QPainter::Antialiasing);p.scale(2,2);
+    QPen pen(QColor("#edf6fa"),1.7,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin);
+    p.setPen(pen);p.setBrush(Qt::NoBrush);
+    switch(tool) {
+    case Tool::Brush:
+        p.drawLine(7,15,19,3);p.drawLine(10,18,22,6);p.drawLine(19,3,22,6);p.drawLine(7,15,10,18);
+        p.drawEllipse(QRectF(2,15,7,7));break;
+    case Tool::Eraser:
+        p.drawPolygon(QPolygonF({{3,15},{13,4},{21,12},{11,22}}));p.drawLine(7,11,15,19);p.drawLine(11,22,22,22);break;
+    case Tool::Bucket:
+        p.drawPolygon(QPolygonF({{3,11},{12,3},{20,11},{11,20}}));p.drawLine(3,11,20,11);p.drawLine(8,3,14,9);p.drawEllipse(QRectF(19,15,3,6));break;
+    case Tool::Picker:
+        p.drawLine(4,20,17,7);p.drawLine(6,22,19,9);p.drawLine(13,6,20,13);p.drawRoundedRect(QRectF(16,2,5,7),2,2);break;
+    case Tool::Select:
+        pen.setStyle(Qt::DashLine);p.setPen(pen);p.drawRoundedRect(QRectF(3,3,18,18),2,2);break;
+    case Tool::Move:
+        p.drawLine(12,2,12,22);p.drawLine(2,12,22,12);
+        p.drawPolyline(QPolygonF({{8,6},{12,2},{16,6}}));p.drawPolyline(QPolygonF({{8,18},{12,22},{16,18}}));
+        p.drawPolyline(QPolygonF({{6,8},{2,12},{6,16}}));p.drawPolyline(QPolygonF({{18,8},{22,12},{18,16}}));break;
+    case Tool::Text:
+        p.drawLine(4,4,20,4);p.drawLine(12,4,12,21);p.drawLine(8,21,16,21);break;
+    case Tool::Pan:
+        p.drawRoundedRect(QRectF(7,7,13,15),4,4);p.drawLine(7,14,3,10);p.drawLine(10,7,10,3);p.drawLine(14,7,14,2);p.drawLine(18,8,18,4);break;
+    }
+    p.end();pix.setDevicePixelRatio(2);return QIcon(pix);
+}
 QSpinBox *spin(int lo,int hi,int value,const QString &suffix={}) {
     auto *s=new QSpinBox;s->setRange(lo,hi);s->setValue(value);s->setSuffix(suffix);return s;
 }
@@ -109,7 +141,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     size->setObjectName("brushSize");brushLayout->addWidget(new QLabel("Tamanho"));brushLayout->addWidget(size);
     brushLayout->addWidget(new QLabel("Opacidade"));brushLayout->addWidget(opacity);
     brushLayout->addWidget(new QLabel("Estabilização"));brushLayout->addWidget(stabilization);
-    connect(size,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.size=v;});
+    connect(size,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.size=v;ui->canvas->update();});
     connect(opacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.opacity=v;});
     connect(stabilization,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->stabilization=v;});
     ui->bucketOptions=new QWidget;auto *bucketLayout=new QHBoxLayout(ui->bucketOptions);bucketLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->bucketOptions);
@@ -138,7 +170,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(newText,&QPushButton::clicked,this,[this]{editTextAt(QPointF(24,48),true);});
     optionsLayout->addStretch();top->addStretch();
     auto *body=new QHBoxLayout;outer->addLayout(body,1);body->setSpacing(6);
-    auto *rail=new QWidget;rail->setObjectName("toolRail");rail->setFixedWidth(112);
+    auto *rail=new QWidget;rail->setObjectName("toolRail");rail->setFixedWidth(132);
     auto *railLayout=new QVBoxLayout(rail);railLayout->setContentsMargins(0,0,0,0);body->addWidget(rail);
     ui->tools=new QButtonGroup(this);ui->tools->setExclusive(true);
     struct ToolItem {Tool tool;const char *label;const char *key;const char *name;};
@@ -147,7 +179,10 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
         {Tool::Text,"Texto","T","toolText"},{Tool::Pan,"Navegar","H","toolPan"}};
     for(const auto &item:items){
-        auto *b=button(QString::fromUtf8(item.label),item.name);b->setCheckable(true);b->setShortcut(QKeySequence(QString::fromLatin1(item.key)));
+        auto *b=button(QString::fromUtf8(item.label),item.name);b->setCheckable(true);
+        b->setIcon(toolIcon(item.tool));b->setIconSize(QSize(18,18));b->setMinimumHeight(34);
+        auto *shortcut=new QAction(this);shortcut->setShortcut(QKeySequence(QString::fromLatin1(item.key)));
+        addAction(shortcut);connect(shortcut,&QAction::triggered,b,&QPushButton::click);
         b->setToolTip(QString("%1 (%2)").arg(QString::fromUtf8(item.label),QString::fromLatin1(item.key)));ui->tools->addButton(b,int(item.tool));railLayout->addWidget(b);
     }
     railLayout->addStretch();
@@ -166,11 +201,17 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         ui->bucketOptions->setVisible(ui->tool==Tool::Bucket||ui->tool==Tool::Picker);
         ui->selectionOptions->setVisible(ui->tool==Tool::Select||ui->tool==Tool::Move);
         ui->textOptions->setVisible(ui->tool==Tool::Text);
-        statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);
+        if(ui->tool==Tool::Move) statusBar()->showMessage("Arraste o centro para mover, os cantos para escalar e o círculo para girar.",5000);
+        else statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);
     });
     // Tabs keep layers and history reachable without squeezing the canvas.
     auto *panel=new QWidget;panel->setObjectName("sidePanel");panel->setMinimumWidth(235);panel->setMaximumWidth(285);
     auto *side=new QVBoxLayout(panel);side->setContentsMargins(0,0,0,0);body->addWidget(panel);
+    auto *focusMode=button("Modo desenho","focusMode");focusMode->setCheckable(true);focusMode->setShortcut(QKeySequence("F11"));
+    focusMode->setToolTip("Ocultar ou mostrar ferramentas e camadas (F11)");top->insertWidget(top->count()-1,focusMode);
+    connect(focusMode,&QPushButton::toggled,this,[this,rail,panel](bool enabled){
+        ui->canvas->cancelGesture();rail->setVisible(!enabled);panel->setVisible(!enabled);ui->canvas->setFocus();
+    });
     auto *tabs=new QTabWidget;side->addWidget(tabs,1);
     auto *layerPage=new QWidget;auto *layerLayout=new QVBoxLayout(layerPage);layerLayout->setContentsMargins(5,5,5,5);tabs->addTab(layerPage,"Camadas");
     ui->layers=new QListWidget;ui->layers->setObjectName("layerList");ui->layers->setIconSize(QSize(44,44));layerLayout->addWidget(ui->layers,1);
@@ -379,4 +420,4 @@ void EditorWindow::newProject(){
     catch(const std::exception &e){QMessageBox::warning(this,"Falha ao criar",QString::fromUtf8(e.what()));}
 }
 void EditorWindow::closeEvent(QCloseEvent *event){if(confirmDiscard())event->accept();else event->ignore();}
-EditorWindow::~EditorWindow()=default;
+EditorWindow::~EditorWindow(){ui->canvas->setDocument(nullptr);}

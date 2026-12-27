@@ -7,6 +7,8 @@
 #include <QDialogButtonBox>
 #include <QListWidget>
 #include <QMouseEvent>
+#include <QKeyEvent>
+#include <QLineF>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTextEdit>
@@ -68,5 +70,62 @@ int main(int argc,char **argv){
     stroke(canvas,{320,180},{320,180});
     CHECK(dialogEdited&&layers->count()==3&&layers->item(0)->text().startsWith("T"));
     CHECK(window.findChild<QPushButton*>("editText")->isVisible());
+    auto *move=window.findChild<QPushButton*>("toolMove");
+    auto *focus=window.findChild<QPushButton*>("focusMode");
+    CHECK(move&&focus);
+    move->click();QApplication::processEvents();
+    auto bounds=canvas->transformBounds();
+    CHECK(!bounds.isEmpty());
+    const int beforeMove=history->currentRow();
+    const QPointF translation(40,30);
+    stroke(canvas,bounds.center(),bounds.center()+translation);
+    CHECK(history->currentRow()==beforeMove+1);
+    CHECK(QLineF(canvas->transformBounds().center(),bounds.center()+translation).length()<3);
+    bounds=canvas->transformBounds();
+    stroke(canvas,bounds.bottomRight(),bounds.center()+(bounds.bottomRight()-bounds.center())*1.5);
+    CHECK(history->currentRow()==beforeMove+2);
+    CHECK(canvas->transformBounds().width()>bounds.width()*1.3);
+    bounds=canvas->transformBounds();
+    const QPointF rotate=canvas->rotationHandle();
+    const QPointF offset=rotate-bounds.center();
+    stroke(canvas,rotate,bounds.center()+QPointF(-offset.y(),offset.x()));
+    CHECK(history->currentRow()==beforeMove+3);
+    CHECK(canvas->transformBounds().height()>canvas->transformBounds().width());
+    undo->click();CHECK(history->currentRow()==beforeMove+2);
+    CHECK(canvas->transformBounds().width()>canvas->transformBounds().height());
+    redo->click();CHECK(history->currentRow()==beforeMove+3);
+    const QString screenshot=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    if(!screenshot.isEmpty()){QApplication::processEvents();CHECK(window.grab().save(screenshot,"PNG"));}
+
+    // Move and resize an existing native raster selection.
+    layers->setCurrentRow(2);select->click();stroke(canvas,{90,85},{195,115});move->click();
+    bounds=canvas->transformBounds();CHECK(bounds.width()>90&&bounds.height()>25);
+    const int rasterHistory=history->currentRow();
+    stroke(canvas,bounds.center(),bounds.center()+QPointF(35,45));
+    CHECK(history->currentRow()==rasterHistory+1);
+    CHECK(QLineF(canvas->transformBounds().center(),bounds.center()+QPointF(35,45)).length()<3);
+    bounds=canvas->transformBounds();stroke(canvas,bounds.bottomRight(),bounds.center()+(bounds.bottomRight()-bounds.center())*1.4);
+    CHECK(history->currentRow()==rasterHistory+2);
+    CHECK(canvas->transformBounds().width()>bounds.width()*1.2);
+    // Escape cancels a pending drag without a history entry.
+    bounds=canvas->transformBounds();
+    const auto screen=canvas->canvasRect().topLeft()+bounds.center()*canvas->zoom();
+    mouse(canvas,QEvent::MouseButtonPress,screen,Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,screen+QPointF(30,30),Qt::NoButton,Qt::LeftButton);
+    QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(canvas,&escape);
+    mouse(canvas,QEvent::MouseButtonRelease,screen+QPointF(30,30),Qt::LeftButton,Qt::NoButton);
+    CHECK(history->currentRow()==rasterHistory+2&&canvas->transformBounds()==bounds);
+    focus->click();QApplication::processEvents();CHECK(!layers->isVisible()&&!brush->isVisible());
+    CHECK(canvas->isVisible());focus->click();QApplication::processEvents();CHECK(layers->isVisible()&&brush->isVisible());
+    // Holding Space pans instead of applying the active tool.
+    brush->click();canvas->setFocus();QApplication::processEvents();
+    QKeyEvent spaceDown(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier);QApplication::sendEvent(canvas,&spaceDown);
+    auto beforePan=canvas->canvasRect().topLeft();const QPointF p=canvas->canvasRect().center();
+    mouse(canvas,QEvent::MouseButtonPress,p,Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,p+QPointF(36,24),Qt::NoButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseButtonRelease,p+QPointF(36,24),Qt::LeftButton,Qt::NoButton);
+    QKeyEvent spaceUp(QEvent::KeyRelease,Qt::Key_Space,Qt::NoModifier);QApplication::sendEvent(canvas,&spaceUp);
+    CHECK(QLineF(canvas->canvasRect().topLeft(),beforePan+QPointF(36,24)).length()<1);
+    CHECK(history->currentRow()==rasterHistory+2);
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }

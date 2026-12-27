@@ -67,6 +67,7 @@ run_smoke() {
         "$(cygpath -m "$1")"
 }
 run_ui_smoke() {
+    REBUILD_UI_SCREENSHOT="$(cygpath -m "$root/artifacts/workspace-preview.png")" \
     "$MINGW_PREFIX/bin/python.exe" "$(cygpath -m "$root/scripts/run-windows-smoke.py")" \
         "$(cygpath -m "$MINGW_PREFIX/bin/rebuild-ui-smoke.exe")" \
         "$(cygpath -m "$1")"

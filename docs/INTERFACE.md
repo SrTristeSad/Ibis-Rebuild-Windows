@@ -14,15 +14,20 @@ histórico à direita.
   opacidade e estabilização. Eventos de tablet fornecem pressão ao motor
   de presets nativos; o pincel básico ainda usa o traço geométrico.
 - Zoom sob o cursor, ajuste à janela, deslocamento com botão central ou
-  ferramenta Navegar. Feedback durante o gesto é temporário; o motor nativo
+  ferramenta Navegar ou Espaço pressionado. Modo desenho (F11) oculta
+  temporariamente os painéis. Ícones próprios e contorno de tamanho do
+  pincel facilitam o uso. Feedback durante o gesto é temporário; o motor nativo
   aplica o traço ao soltar o ponteiro.
 - Lista de camadas com miniaturas, visibilidade, ordem, nome, opacidade,
   mesclagem, recorte e bloqueio alfa; texto identificado por T e editável
   com duplo clique ou botão dedicado.
 - Texto com fonte, cor, contorno, alinhamento, peso, espaçamento, escala e
-  rotação. Arrastar com Mover altera a posição da camada de texto.
+  rotação. Mover abre alças de escala uniforme e rotação diretamente na
+  tela, além de arrastar o centro. Texto continua editável e cada gesto
+  confirmado produz uma operação de histórico.
 - Seleção retangular, inversão, seleção total, cancelamento, movimento e
-  diálogo de escala/rotação; contorno exibido como caixa delimitadora.
+  diálogo de escala/rotação e alças diretas; contorno exibido como caixa
+  delimitadora. Esc cancela o gesto antes da confirmação.
 - Réguas, perspectiva e simetria configuráveis; guias visíveis no canvas.
 - Filtros com parâmetros e prévia temporária no canvas; confirmar aplica
   a operação, cancelar restaura a projeção anterior.
@@ -33,8 +38,9 @@ histórico à direita.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam a edição de texto com alças gráficas de rotação/escala, lasso
-e outras seleções, visualização exata de máscaras não retangulares,
+Ainda faltam escala não uniforme por alças, prévia dos pixels durante a
+transformação (a caixa acompanha o gesto), laço e outras seleções,
+visualização exata de máscaras não retangulares,
 gerenciamento mais avançado de pincéis, pintura incremental nativa durante
 o gesto, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
@@ -42,5 +48,8 @@ mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
 A CI compila `rebuild-studio`, executa a suíte do adaptador e um teste de
 interação gráfica offscreen (`rebuild-ui-smoke`). O teste abre a janela,
 faz um traço por eventos de ponteiro, desfaz/refaz, cria e recorta camadas,
-seleciona/inverte e cria texto por meio do diálogo. Isso não substitui
+seleciona/inverte e cria texto por meio do diálogo. Também movimenta,
+redimensiona e gira texto, transforma a seleção raster, verifica histórico,
+cancelamento, modo desenho e navegação temporária. O relatório também inclui
+uma captura PNG da janela após as transformações de texto. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.

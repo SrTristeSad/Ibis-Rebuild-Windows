@@ -3,8 +3,11 @@
 #include <QWidget>
 #include <QImage>
 #include <QElapsedTimer>
+#include <QTransform>
 #include <rebuild/Document.h>
 #include <functional>
+
+class QPainter;
 
 class CanvasView final : public QWidget {
 public:
@@ -18,6 +21,10 @@ public:
     qreal zoom() const { return scale; }
     QRectF canvasRect() const;
     QPointF toDocument(QPointF position) const;
+    // Bounds of the selected editable object in document coordinates.
+    QRectF transformBounds() const;
+    QPointF rotationHandle() const;
+    void cancelGesture();
 
     rebuild::Brush brush;
     QString preset;
@@ -37,21 +44,35 @@ protected:
     void mouseReleaseEvent(QMouseEvent *) override;
     void tabletEvent(QTabletEvent *) override;
     void wheelEvent(QWheelEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
+    void keyReleaseEvent(QKeyEvent *) override;
+    void focusOutEvent(QFocusEvent *) override;
+    void leaveEvent(QEvent *) override;
 private:
     void begin(QPointF pos,qreal pressure,bool pan=false);
     void move(QPointF pos,qreal pressure);
     void end(QPointF pos,qreal pressure);
     QPointF bounded(QPointF pos) const;
     void addSample(QPointF pos,qreal pressure);
+    enum class Transform { None, Translate, Scale, Rotate };
+    Transform hitTransform(QPointF screen) const;
+    QTransform pendingTransform() const;
+    void drawTransform(QPainter &painter);
+    void updateCursor(QPointF pos);
     rebuild::Document *doc=nullptr;
     QImage rendered;
     Tool tool=Tool::Brush, gestureTool=Tool::Brush;
     rebuild::Brush gestureBrush;
     QString gesturePreset;
     int gestureStabilization=0, layer=-1;
-    bool dragging=false, panning=false, fit=true;
+    bool dragging=false, panning=false, fit=true, spacePan=false;
+    Transform transform=Transform::None;
+    QRectF frame;
+    QPointF delta;
+    qreal factor=1, angle=0, minFactor=0.05, maxFactor=4;
     qreal scale=1;
-    QPointF panOffset, start, last, lastScreen;
+    QPointF panOffset, start, last, lastScreen, hover;
+    bool hoverValid=false;
     QVector<rebuild::StrokeSample> samples;
     QElapsedTimer clock;
 };
