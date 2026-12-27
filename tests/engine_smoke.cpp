@@ -1174,6 +1174,7 @@ static int test_presets() {
     // Additional installed engines must render native strokes, and pixel
     // replacement engines are deliberately excluded from eraser selection.
     QSet<QString> testedEngines, visibleEngines;
+    QString cloneId, markerId;
     for(const auto &entry:brushes) {
         if(entry.engine=="paintbrush"||testedEngines.contains(entry.engine))continue;
         testedEngines.insert(entry.engine);
@@ -1186,9 +1187,18 @@ static int test_presets() {
         CHECK(extra.selectRectangle(QRect(16,16,96,96)));
         const auto before=extra.projection();const int oldHistory=extra.historyIndex();
         nativeBrush.color=Qt::green;nativeBrush.size=20;
+        if(entry.engine=="duplicate") {
+            cloneId=entry.id;
+            CHECK(!extra.beginStroke(entry.id,nativeBrush));
+            CHECK(!extra.setCloneSource({-1,64}));
+            CHECK(extra.setCloneSource({24,64}));
+        }
+        if(entry.engine=="roundmarker")markerId=entry.id;
         CHECK(extra.beginStroke(entry.id,nativeBrush));
-        CHECK(extra.appendStrokeSample({{24,64},0.8,0}));
-        CHECK(extra.appendStrokeSample({{104,64},1,25}));
+        CHECK(extra.appendStrokeSample({{entry.engine=="duplicate"?80.0:24.0,64},0.8,0}));
+        CHECK(extra.appendStrokeSample({{104,64},1,25,18,-12,0,0}));
+        if(entry.engine=="experimentbrush")
+            CHECK(extra.appendStrokeSample({{64,92},1,50}));
         const auto preview=extra.previewStroke();
         CHECK(!preview.isNull()&&extra.projection()==before&&extra.historyIndex()==oldHistory);
         CHECK(extra.finishStroke()&&extra.projection()==preview);
@@ -1199,7 +1209,39 @@ static int test_presets() {
         }
     }
     CHECK(testedEngines.size()>=3&&visibleEngines.size()>=3);
-
+    for(const auto &engine:{"duplicate","filter","roundmarker","experimentbrush","tangentnormal"})
+        CHECK(testedEngines.contains(engine));
+    // These engines have actual shipped presets in the runtime; explicitly
+    // exercise clone and marker semantics when the corresponding resources
+    // are installed. Other optional plugins are discovered dynamically.
+    if(!cloneId.isEmpty()) {
+        rebuild::Document clone(128,128);CHECK(clone.initializeBrushPresets());
+        CHECK(clone.selectRectangle(QRect(0,0,64,128))&&clone.fill(Qt::red));
+        CHECK(clone.selectRectangle(QRect(64,0,64,128))&&clone.fill(Qt::blue));
+        clone.clearSelection();
+        CHECK(clone.setCloneSource({24,64}));
+        CHECK(clone.cloneSource()==QPointF(24,64));
+        const auto before=clone.projection();const int history=clone.historyIndex();
+        nativeBrush.size=28;nativeBrush.opacity=100;
+        CHECK(clone.strokePreset(cloneId,{{{90,64},1,0},{{102,64},1,50}},nativeBrush));
+        CHECK(clone.projection()!=before&&clone.historyIndex()==history+1);
+        const auto copied=clone.sampleColor(QPoint(94,64),false);
+        CHECK(copied.red()>copied.blue());
+        CHECK(clone.undo()&&clone.projection()==before);
+    }
+    if(!markerId.isEmpty()) {
+        rebuild::Document marker(128,128);CHECK(marker.initializeBrushPresets());
+        CHECK(marker.selectRectangle(QRect(0,0,64,128)));
+        nativeBrush.size=30;nativeBrush.opacity=50;nativeBrush.color=Qt::red;
+        CHECK(marker.strokePreset(markerId,{{{24,64},1,0},{{104,64},1,60}},nativeBrush));
+        const auto ink=marker.sampleColor(QPoint(40,64),false);
+        CHECK(ink.red()>200&&ink.alpha()>100&&ink.alpha()<160);
+        CHECK(marker.sampleColor(QPoint(80,64),false).alpha()==0);
+        nativeBrush.eraser=true;nativeBrush.opacity=100;
+        CHECK(marker.strokePreset(markerId,{{{24,64},1,0},{{56,64},1,40}},nativeBrush));
+        CHECK(marker.sampleColor(QPoint(40,64),false).alpha()==0);
+        nativeBrush.eraser=false;
+    }
     // Sparse previews on a large canvas transmit only changed 256px tiles,
     // rather than repeatedly exporting a growing full-stroke rectangle.
     rebuild::Document large(4096,4096);

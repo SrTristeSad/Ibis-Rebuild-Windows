@@ -235,6 +235,10 @@ public:
     // native resource catalog; no UI or Krita window is required.
     bool initializeBrushPresets();
     QVector<NativeBrushPreset> brushPresets(bool favoritesOnly = false) const;
+    QString brushPresetEngine(const QString &id) const;
+    // A transient clone origin on the active raster layer, in image coordinates.
+    bool setCloneSource(QPointF point);
+    std::optional<QPointF> cloneSource() const;
     bool setBrushFavorite(const QString &id, bool favorite);
     QVector<NativeBrushPreset> recentBrushPresets() const;
     bool rememberBrushPreset(const QString &id);

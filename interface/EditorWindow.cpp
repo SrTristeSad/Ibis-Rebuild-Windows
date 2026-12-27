@@ -183,7 +183,7 @@ struct EditorWindow::Ui {
     QCheckBox *visible=nullptr,*alpha=nullptr,*clip=nullptr;
     QSpinBox *layerOpacity=nullptr;
     QComboBox *blend=nullptr,*colors=nullptr;
-    QPushButton *color=nullptr,*preset=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr;
+    QPushButton *color=nullptr,*preset=nullptr,*cloneOrigin=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr;
     QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr;
     QLabel *zoomLabel=nullptr,*info=nullptr;
     QAction *undo=nullptr,*redo=nullptr;
@@ -238,6 +238,10 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *optionsLayout=new QHBoxLayout;outer->addLayout(optionsLayout);
     ui->brushOptions=new QWidget;auto *brushLayout=new QHBoxLayout(ui->brushOptions);brushLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->brushOptions);
     ui->preset=button("Pincel básico","presetButton");brushLayout->addWidget(ui->preset);connect(ui->preset,&QPushButton::clicked,this,&EditorWindow::choosePreset);
+    ui->cloneOrigin=button("Origem","cloneOriginButton");brushLayout->addWidget(ui->cloneOrigin);
+    ui->cloneOrigin->setToolTip("Definir origem do clone (Ctrl+clique)");
+    ui->cloneOrigin->hide();
+    connect(ui->cloneOrigin,&QPushButton::clicked,this,[this]{ui->canvas->armCloneSource();});
     auto *size=spin(1,512,12," px"),*opacity=spin(0,100,100,"%"),*stabilization=spin(0,100,0,"%");
     ui->brushSize=size;ui->brushOpacity=opacity;ui->brushStabilization=stabilization;
     size->setObjectName("brushSize");opacity->setObjectName("brushOpacity");stabilization->setObjectName("brushStabilization");
@@ -537,7 +541,9 @@ void EditorWindow::choosePreset(){
     auto *engine=new QComboBox;engine->setObjectName("brushEngine");engine->addItem("Todos os motores",QString());
     const QMap<QString,QString> engineNames{{"paintbrush","Pixel"},{"colorsmudge","Mistura de cores"},
         {"curvebrush","Curva"},{"gridbrush","Grade"},{"hairybrush","Cerdas"},{"hatchingbrush","Hachura"},
-        {"sketchbrush","Esboço"},{"spraybrush","Spray"},{"particlebrush","Partículas"},{"deformbrush","Deformação"}};
+        {"sketchbrush","Esboço"},{"spraybrush","Spray"},{"particlebrush","Partículas"},{"deformbrush","Deformação"},
+        {"duplicate","Clonagem"},{"filter","Filtro"},{"roundmarker","Marcador rápido"},
+        {"experimentbrush","Forma experimental"},{"tangentnormal","Mapa normal"},{"mypaintbrush","MyPaint"}};
     for(auto it=engineNames.cbegin();it!=engineNames.cend();++it)engine->addItem(it.value(),it.key());
     layout->addWidget(engine);
     auto *list=new QListWidget;list->setObjectName("brushList");list->setIconSize(QSize(52,52));layout->addWidget(list,1);
@@ -733,7 +739,9 @@ void EditorWindow::applyBrushProfile(){
     ui->brushStabilization->setValue(profile.stabilization);
     ui->canvas->brush.size=profile.size;ui->canvas->brush.opacity=profile.opacity;
     ui->canvas->stabilization=profile.stabilization;ui->canvas->preset=profile.id;
-    ui->preset->setText(profile.name);ui->preset->setToolTip(profile.name);
+    const bool clone=ui->tool==Tool::Brush&&ui->document&&ui->document->brushPresetEngine(profile.id)=="duplicate";
+    ui->cloneOrigin->setVisible(clone);
+    ui->preset->setText(profile.name);ui->preset->setToolTip(clone?profile.name+" — Ctrl+clique para definir a origem":profile.name);
     ui->canvas->update();
 }
 void EditorWindow::replaceDocument(std::unique_ptr<rebuild::Document> document,const QString &path,bool dirty){

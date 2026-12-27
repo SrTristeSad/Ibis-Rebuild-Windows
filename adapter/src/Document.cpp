@@ -286,14 +286,22 @@ bool eraserEngine(const QString &engine) {
     // and deform intentionally read/replace pixels instead of erasing.
     return engine=="paintbrush" || engine=="curvebrush" || engine=="gridbrush" ||
            engine=="hairybrush" || engine=="hatchingbrush" || engine=="sketchbrush" ||
-           engine=="spraybrush" || engine=="particlebrush";
+           engine=="spraybrush" || engine=="particlebrush" || engine=="roundmarker";
 }
 bool supportedPreset(const KisPaintOpPresetSP &preset) {
     if (!preset || !preset->valid() || !preset->settings()) return false;
     const auto engine=preset->paintOp().id();
-    return (eraserEngine(engine)||engine=="colorsmudge"||engine=="deformbrush") &&
-        KisPaintOpRegistry::instance()->contains(engine) &&
-        !preset->hasMaskingPreset() && preset->requiredCanvasResources().isEmpty();
+    if (!KisPaintOpRegistry::instance()->contains(engine) || preset->hasMaskingPreset() ||
+        !preset->requiredCanvasResources().isEmpty()) return false;
+    // Pattern-filled shape presets need canvas pattern resources not supplied
+    // by this adapter. A filter brush needs a registered paint-capable filter.
+    if (engine=="experimentbrush") return preset->settings()->getInt("Experiment/fillType",0)==0;
+    if (engine=="filter") {
+        const auto filter=KisFilterRegistry::instance()->value(preset->settings()->getString("Filter/id"));
+        return filter && filter->supportsPainting();
+    }
+    return eraserEngine(engine)||engine=="colorsmudge"||engine=="deformbrush"||
+           engine=="duplicate"||engine=="tangentnormal"||engine=="mypaintbrush";
 }
 QDomDocument brushDefinition(const KisPaintOpSettingsSP &settings) {
     QDomDocument doc;
@@ -596,7 +604,8 @@ struct PendingStroke {
     QVector<StrokeSample> samples;
     KisImageSP image;
     KisNodeSP node;
-    KisPaintDeviceSP work;
+    KisPaintDeviceSP work, isolatedDabs;
+    bool clone=false;
     QRect dirty;
     QRegion changedTiles,dirtyRegion;
     bool noInk=false;
@@ -606,7 +615,10 @@ struct PendingStroke {
     std::optional<KisPaintInformation> previous;
     std::unique_ptr<KisPainter> painter;
     ~PendingStroke() {
-        if (painter) painter->end();
+        if (painter) {
+            if (clone && painter->preset()) painter->preset()->settings()->mouseReleaseEvent();
+            painter->end();
+        }
         painter.reset();
         if (image) image->waitForDone();
     }
@@ -665,6 +677,7 @@ struct Document::Impl {
     int active = -1;
     KisSelectionSP selection;
     QMap<QString, KisPaintOpPresetSP> presets;
+    std::optional<QPointF> cloneAnchor;
     QMap<const KisPaintLayer*,TextEntry> texts;
     KUndo2Stack history;
     std::unique_ptr<PendingStroke> pendingStroke;
@@ -1521,6 +1534,16 @@ bool Document::initializeBrushPresets() {
     d->presets = catalog;
     return !catalog.isEmpty();
 }
+QString Document::brushPresetEngine(const QString &id) const {
+    const auto preset=d->presets.value(id);
+    return preset?preset->paintOp().id():QString{};
+}
+bool Document::setCloneSource(QPointF point) {
+    if(d->pendingStroke||!finitePoint(point)||!QRectF(d->image->bounds()).contains(point))return false;
+    d->cloneAnchor=point;
+    return true;
+}
+std::optional<QPointF> Document::cloneSource() const { return d->cloneAnchor; }
 QVector<NativeBrushPreset> Document::brushPresets(bool favoritesOnly) const {
     QVector<NativeBrushPreset> result;
     const auto favorites = savedFavorites();
@@ -1646,6 +1669,16 @@ QImage Document::previewBrushVariant(const QString &id,const BrushPresetOptions 
     sample.d->presets.insert(id,preset);
     Brush style=brush;style.size=qMin(48.0,style.size);
     style.eraser=false;
+    const auto engine=preset->paintOp().id();
+    if(engine=="duplicate"||engine=="filter") {
+        // Give sampling engines real input instead of a blank preview.
+        for(int x=0;x<320;x+=20) {
+            if(!sample.selectRectangle(QRect(x,0,20,120))||
+               !sample.fill((x/20)%2?QColor("#3466a8"):QColor("#f6b44b"))) return {};
+        }
+        sample.clearSelection();
+        if(engine=="duplicate"&&!sample.setCloneSource({10,60}))return {};
+    }
     QVector<StrokeSample> points;
     for(int i=0;i<=24;++i)
         points.append({QPointF(30+i*10,60+18*std::sin(i*0.26)),0.15+0.85*i/24.,qreal(i*12)});
@@ -1820,7 +1853,9 @@ QVector<QPointF> Document::snapStroke(const QVector<QPointF> &points) const {
 bool Document::beginStroke(const QString &id,const Brush &brush,int stabilization) {
     if (d->pendingStroke || !d->paintable(d->active) || !validBrush(brush) ||
         stabilization<0 || stabilization>100 || (!id.isEmpty()&&!d->presets.contains(id))) return false;
-    if(!id.isEmpty()&&brush.eraser&&!eraserEngine(d->presets.value(id)->paintOp().id()))return false;
+    const auto engine=brushPresetEngine(id);
+    if(brush.eraser&&!id.isEmpty()&&!eraserEngine(engine))return false;
+    if(engine=="duplicate"&&!d->cloneAnchor)return false;
     auto node=d->layers[d->active];
     if (!node->visible() || !node->isEditable(true)) return false;
     auto session=std::make_unique<PendingStroke>();
@@ -1842,19 +1877,37 @@ bool Document::beginStroke(const QString &id,const Brush &brush,int stabilizatio
             // initialized paint op alive until the entire gesture ends.
             preset->settings()->setProperty("PaintOpAction",1);
             preset->settings()->setPaintOpSize(brush.size);
-            preset->settings()->setPaintOpOpacity(brush.opacity/100.0);
-            const QString composite=brush.eraser?COMPOSITE_ERASE:
-                preset->paintOp().id()=="deformbrush"?COMPOSITE_COPY:COMPOSITE_OVER;
+            // Marker writes directly to its paint device; Experiment replaces
+            // its entire shape. Keep their native dabs on a transparent device
+            // and composite their union with selection, opacity and alpha lock.
+            const bool isolated=engine=="roundmarker"||engine=="experimentbrush";
+            if(isolated) session->isolatedDabs=new KisPaintDevice(session->work->colorSpace());
+            const qreal opacity=isolated?1.0:brush.opacity/100.0;
+            preset->settings()->setPaintOpOpacity(opacity);
+            preset->settings()->setEraserMode(brush.eraser&&!isolated);
+            const QString composite=isolated?COMPOSITE_OVER:brush.eraser?COMPOSITE_ERASE:
+                (engine=="deformbrush"||engine=="duplicate"||engine=="filter")?COMPOSITE_COPY:COMPOSITE_OVER;
             preset->settings()->setPaintOpCompositeOp(composite);
-            session->painter=std::make_unique<KisPainter>(session->work,d->selection);
+            if(engine=="duplicate") {
+                // A fixed origin on the active layer, sampled from the
+                // committed image rather than pixels being changed in preview.
+                auto settings=preset->settings();
+                settings->setProperty("Duplicateop/CloneFromProjection",false);
+                settings->setProperty("Duplicateop/MoveSourcePoint",true);
+                settings->setProperty("Duplicateop/ResetSourcePoint",true);
+                settings->mousePressEvent(KisPaintInformation(*d->cloneAnchor,1),Qt::ControlModifier,node);
+                session->clone=true;
+            }
+            session->painter=std::make_unique<KisPainter>(isolated?session->isolatedDabs:session->work,
+                                                         isolated?KisSelectionSP{}:d->selection);
             auto &painter=*session->painter;
             painter.setRunnableStrokeJobsInterface(&session->runner);
             painter.setMirrorInformation(d->symmetry.center,d->symmetry.mirrorX,d->symmetry.mirrorY);
             painter.setPaintColor(KoColor(brush.color,session->work->colorSpace()));
             painter.setBackgroundColor(KoColor(Qt::white,session->work->colorSpace()));
             painter.setCompositeOpId(composite);
-            painter.setOpacityF(brush.opacity/100.0);
-            painter.setChannelFlags(node->channelLockFlags());
+            painter.setOpacityF(opacity);
+            if(!isolated)painter.setChannelFlags(node->channelLockFlags());
             painter.setPaintOpPreset(preset,session->node,session->image);
             if (!painter.paintOp()) return false;
         }
@@ -1899,13 +1952,28 @@ bool Document::renderPendingStroke(bool final) {
             info.setRandomSource(s->random.source());
             info.setPerStrokeRandomSource(s->random.perStrokeSource());
             if (s->previous) s->painter->paintLine(*s->previous,info,&s->distance);
-            else s->painter->paintAt(info,&s->distance);
+            else {
+                if(s->clone)s->painter->preset()->settings()->mousePressEvent(info,Qt::NoModifier,s->node);
+                s->painter->paintAt(info,&s->distance);
+            }
             s->previous.emplace(info);
         }
         if (!drainPreset(*s)) return false;
         for (const auto &rect:s->painter->takeDirtyRegion()) {
             const auto clipped=rect.intersected(d->image->bounds());
             changed |= clipped;frameChanges |= clipped;
+        }
+        if(s->isolatedDabs&&!frameChanges.isEmpty()) {
+            const auto original=d->layers[d->active]->paintDevice();
+            KisPainter composite(s->work,d->selection);
+            composite.setCompositeOpId(s->brush.eraser?COMPOSITE_ERASE:COMPOSITE_OVER);
+            composite.setOpacityF(s->brush.opacity/100.0);
+            composite.setChannelFlags(d->layers[d->active]->channelLockFlags());
+            for(const auto &rect:frameChanges) {
+                KisPainter::copyAreaOptimized(rect.topLeft(),original,s->work,rect);
+                composite.bitBlt(rect.topLeft(),s->isolatedDabs,rect);
+            }
+            composite.end();
         }
     } else {
         // The basic brush is a single filled geometric path: replay its

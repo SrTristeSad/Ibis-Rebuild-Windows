@@ -436,5 +436,34 @@ int main(int argc,char **argv){
     mouse(canvas,QEvent::MouseButtonRelease,nativePoint+QPointF(40,0),Qt::LeftButton,Qt::NoButton);
     CHECK(!canvas->hasStrokePreview()&&history->currentRow()==nativeHistory+1);
     undo->click();CHECK(history->currentRow()==nativeHistory);
+    QApplication::processEvents();
+    // Choose the native clone from its engine category. The contextual
+    // origin button must appear, and setting the source is not an edit.
+    bool cloneSelected=false;
+    QTimer::singleShot(0,&window,[&]{
+        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        auto *engine=dialog->findChild<QComboBox*>("brushEngine");
+        auto *list=dialog->findChild<QListWidget*>("brushList");
+        auto *buttons=dialog->findChild<QDialogButtonBox*>();
+        if(engine&&list&&buttons) {
+            engine->setCurrentIndex(engine->findData("duplicate"));
+            if(list->currentItem()&&!list->currentItem()->data(Qt::UserRole).toString().isEmpty()) {
+                cloneSelected=true;buttons->button(QDialogButtonBox::Ok)->click();return;
+            }
+        }
+        dialog->reject();
+    });
+    presetButton->click();CHECK(cloneSelected);
+    QApplication::processEvents();
+    auto *origin=window.findChild<QPushButton*>("cloneOriginButton");
+    CHECK(origin&&origin->isVisible());
+    const int beforeOrigin=history->currentRow();
+    origin->click();
+    mouse(canvas,QEvent::MouseButtonPress,nativePoint,Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseButtonRelease,nativePoint,Qt::LeftButton,Qt::NoButton);
+    CHECK(history->currentRow()==beforeOrigin&&!canvas->hasStrokePreview());
+    eraser->click();CHECK(!origin->isVisible());
+    brush->click();CHECK(origin->isVisible());
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }

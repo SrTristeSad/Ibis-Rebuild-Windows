@@ -35,6 +35,7 @@ public:
     QRectF transformBounds() const;
     QPointF rotationHandle() const;
     void cancelGesture();
+    void armCloneSource();
 
     rebuild::Brush brush;
     QString preset;
@@ -68,6 +69,8 @@ private:
     void end(QPointF pos,qreal pressure);
     QPointF bounded(QPointF pos) const;
     void addSample(QPointF pos,qreal pressure);
+    bool chooseCloneSource(QPointF pos,Qt::KeyboardModifiers modifiers);
+    bool cloneSourceArmed=false;
     void updateStrokePreview();
     enum class Transform { None, Translate, Scale, ScaleX, ScaleY, Rotate };
     void addPolygonPoint(QPointF screen);

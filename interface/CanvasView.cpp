@@ -36,7 +36,7 @@ CanvasView::CanvasView(QWidget *parent):QWidget(parent) {
     });
 }
 void CanvasView::setDocument(rebuild::Document *document) {
-    cancelGesture(); doc=document; fitCanvas(); reload();
+    cancelGesture(); cloneSourceArmed=false; doc=document; fitCanvas(); reload();
 }
 QRectF CanvasView::canvasRect() const {
     if (!doc) return {};
@@ -58,7 +58,7 @@ void CanvasView::setSelectionShape(SelectionShape shape) {
     cancelGesture(); selectionShape=shape;
 }
 void CanvasView::setTool(Tool value) {
-    cancelGesture(); tool=value;
+    cancelGesture(); cloneSourceArmed=false; tool=value;
     setCursor(tool==Tool::Pan?Qt::OpenHandCursor:tool==Tool::Move?Qt::SizeAllCursor:Qt::CrossCursor); update();
 }
 void CanvasView::setZoom(qreal value) {
@@ -109,6 +109,14 @@ void CanvasView::paintEvent(QPaintEvent *) {
         const auto outline=rasterPreview?pendingTransform().map(selectionOutline):selectionOutline;
         QPen border(Qt::black); border.setCosmetic(true); p.setPen(border); p.setBrush(Qt::NoBrush);
         p.drawPath(outline); border.setColor(Qt::white); border.setStyle(Qt::DashLine); p.setPen(border); p.drawPath(outline);
+    }
+    if(tool==Tool::Brush && doc->brushPresetEngine(preset)=="duplicate" && doc->cloneSource()) {
+        const auto source=*doc->cloneSource();
+        QPen marker(QColor("#00a8df"),2);marker.setCosmetic(true);p.setPen(marker);p.setBrush(Qt::NoBrush);
+        const qreal r=8/scale;
+        p.drawEllipse(source,r,r);
+        p.drawLine(source-QPointF(r*1.5,0),source+QPointF(r*1.5,0));
+        p.drawLine(source-QPointF(0,r*1.5),source+QPointF(0,r*1.5));
     }
     if(tool==Tool::Text && doc->isTextLayer(doc->activeLayer())) {
         QPen outline(QColor("#00a8df")); outline.setCosmetic(true); p.setPen(outline); p.setBrush(Qt::NoBrush);
@@ -374,6 +382,9 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     gestureSelectionSampleMerged=selectionSampleMerged;
     if(tool==Tool::Select && gestureShape==SelectionShape::Lasso) lasso.append(start);
     if(tool==Tool::Brush||tool==Tool::Eraser) {
+        if(tool==Tool::Brush&&doc->brushPresetEngine(preset)=="duplicate"&&!doc->cloneSource()) {
+            cancelGesture();if(rejected)rejected(tr("Defina a origem do clone (Ctrl+clique ou botão Origem)."));return;
+        }
         if(!doc->beginStroke(gesturePreset,gestureBrush,gestureStabilization)){
             cancelGesture();if(rejected)rejected(tr("O pincel não pode ser usado nesta camada."));return;
         }
@@ -451,7 +462,25 @@ void CanvasView::end(QPointF pos,qreal pressure) {
     doc->cancelStroke();strokeSampleCount=0;lasso.clear();reload();
     if(ok) {if(changed) changed();} else if(rejected) rejected(tr("A ferramenta não pode ser usada nesta camada ou seleção."));
 }
+void CanvasView::armCloneSource() {
+    if(!doc||tool!=Tool::Brush||doc->brushPresetEngine(preset)!="duplicate")return;
+    cancelGesture();cloneSourceArmed=true;
+    if(rejected)rejected(tr("Clique na origem que deseja copiar na camada atual."));
+}
+bool CanvasView::chooseCloneSource(QPointF pos,Qt::KeyboardModifiers modifiers) {
+    if(!doc||tool!=Tool::Brush||doc->brushPresetEngine(preset)!="duplicate") {
+        cloneSourceArmed=false;return false;
+    }
+    if(!cloneSourceArmed&&!(modifiers&Qt::ControlModifier))return false;
+    if(dragging||!canvasRect().contains(pos))return true;
+    if(doc->setCloneSource(bounded(pos))) {
+        cloneSourceArmed=false;update();
+        if(rejected)rejected(tr("Origem definida. Pinte na área de destino."));
+    }
+    return true;
+}
 void CanvasView::mousePressEvent(QMouseEvent *e) {
+    if(e->button()==Qt::LeftButton&&chooseCloneSource(e->position(),e->modifiers())){e->accept();return;}
     xTilt=yTilt=stylusRotation=tangentialPressure=0;
     if(e->button()==Qt::MiddleButton||e->button()==Qt::LeftButton) {begin(e->position(),1,e->button()==Qt::MiddleButton);e->accept();}
 }
@@ -472,7 +501,7 @@ void CanvasView::tabletEvent(QTabletEvent *e) {
     stylusRotation=qBound(-360.0,e->rotation(),360.0);
     tangentialPressure=qBound(-1.0,e->tangentialPressure(),1.0);
     switch(e->type()) {
-    case QEvent::TabletPress: begin(e->position(),e->pressure());break;
+    case QEvent::TabletPress: if(!chooseCloneSource(e->position(),e->modifiers()))begin(e->position(),e->pressure());break;
     case QEvent::TabletMove: move(e->position(),e->pressure());break;
     case QEvent::TabletRelease: end(e->position(),e->pressure());break;
     default: break;
@@ -488,7 +517,7 @@ void CanvasView::wheelEvent(QWheelEvent *e) {
 }
 
 void CanvasView::keyPressEvent(QKeyEvent *e) {
-    if(e->key()==Qt::Key_Escape) {cancelGesture();e->accept();return;}
+    if(e->key()==Qt::Key_Escape) {cloneSourceArmed=false;cancelGesture();e->accept();return;}
     if((e->key()==Qt::Key_Return||e->key()==Qt::Key_Enter) && !deformationTargets.isEmpty()) {
         applyDeformation();e->accept();return;
     }

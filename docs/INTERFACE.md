@@ -17,8 +17,16 @@ histórico à direita.
   fornecem pressão, inclinação, rotação e pressão tangencial ao motor nativo.
   A busca pode filtrar por motor. Além de Pixel, o catálogo admite presets
   compatíveis de mistura de cores, curva, grade, cerdas, hachura, esboço,
-  spray, partículas e deformação a partir das bibliotecas do Krita. Mistura
-  e deformação não entram no catálogo da borracha.
+  spray, partículas, deformação, marcador rápido, forma experimental de cor
+  sólida, mapa normal tangente, filtros de pintura e clonagem a partir das
+  bibliotecas do Krita. MyPaint é detectado quando seu plugin e presets
+  compatíveis estão instalados. Mistura, deformação, filtro, clone, forma,
+  normal map e MyPaint não entram no catálogo da borracha.
+  A clonagem usa a origem indicada com Ctrl+clique ou o botão Origem na
+  tela; cada gesto mantém o deslocamento a partir dessa origem e amostra
+  os pixels já confirmados na camada ativa, sem copiar a composição das
+  outras camadas. O marcador e a forma usam um dispositivo nativo
+  temporário e compõem seus dabs na seleção com a opacidade indicada.
 - Editor de preset nativo: fluxo, ângulo, espaçamento fixo ou automático,
   formato/proporção/dureza/densidade da ponta automática, dinâmica de
   tamanho/opacidade e escolha/escala de textura quando o motor oferece

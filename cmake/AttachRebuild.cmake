@@ -14,9 +14,13 @@ macro(add_subdirectory)
         set(_rebuild_native_plugins kritalcmsengine krita_colorspaces_extensions
             kritadefaultpaintops kritacolorsmudgepaintop kritadeformpaintop kritacurvepaintop
             kritagridpaintop kritahairypaintop kritahatchingpaintop kritaparticlepaintop
-            kritasketchpaintop kritaspraypaintop kritaexample kritacolorsfilters kritablurfilter
+            kritasketchpaintop kritaspraypaintop kritaroundmarkerpaintop kritaexperimentpaintop
+            kritatangentnormalpaintop kritafilterop kritaexample kritacolorsfilters kritablurfilter
             kritaconvolutionfilters kritaunsharpfilter kritapixelizefilter
             kritaposterize kritathreshold)
+        if(TARGET kritamypaintop)
+            list(APPEND _rebuild_native_plugins kritamypaintop)
+        endif()
         add_custom_target(rebuild-native-validation DEPENDS rebuild-engine-smoke rebuild-studio rebuild-ui-smoke ${_rebuild_native_plugins})
         set(_rebuild_plugin_manifest "")
         foreach(_plugin IN LISTS _rebuild_native_plugins)
