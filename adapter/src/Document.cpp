@@ -9,6 +9,7 @@
 #include <KoColorSpace.h>
 #include <KoColorSpaceRegistry.h>
 #include <KoCompositeOpRegistry.h>
+#include <KoCompositeOp.h>
 #include <kis_image.h>
 #include <kis_group_layer.h>
 #include <kis_paint_layer.h>
@@ -75,6 +76,9 @@
 
 namespace rebuild {
 namespace {
+bool validLayerName(const QString &name) {
+    return !name.trimmed().isEmpty() && name.size() <= project::MaxLayerName;
+}
 bool finitePoint(const QPointF &p) {
     return qIsFinite(p.x()) && qIsFinite(p.y());
 }
@@ -419,6 +423,7 @@ struct Document::Impl {
                      [this,after]{selection=after;},pixels);
     }
     bool appendLayer(const QString &name) {
+        if (!validLayerName(name) || layers.size() >= project::MaxLayers) return false;
         image->waitForDone();
         KisPaintLayerSP layer = new KisPaintLayer(image,name,OPACITY_OPAQUE_U8);
         bool ok=layers.isEmpty() ? image->addNode(layer,image->rootLayer())
@@ -522,7 +527,7 @@ bool Document::selectLayer(int index) {
     return true;
 }
 bool Document::addLayer(const QString &name) {
-    if (name.trimmed().isEmpty()) return false;
+    if (!validLayerName(name)) return false;
     const auto before=d->structure();
     if (!d->appendLayer(name)) return false;
     d->refresh();
@@ -538,7 +543,7 @@ QStringList Document::fontFamilies() const {
     return result;
 }
 bool Document::addTextLayer(const QString &name, const TextSettings &text) {
-    if (name.trimmed().isEmpty()) return false;
+    if (!validLayerName(name)) return false;
     const auto prepared=prepareText(text,d->image->bounds());
     if (!prepared) return false;
     const auto before=d->structure();
@@ -617,7 +622,7 @@ QImage Document::layerThumbnail(int index, QSize maximum) const {
     return d->layers[index]->paintDevice()->createThumbnail(maximum.width(), maximum.height(), Qt::KeepAspectRatio);
 }
 bool Document::renameLayer(int index, const QString &name) {
-    if (!d->valid(index) || name.trimmed().isEmpty()) return false;
+    if (!d->valid(index) || !validLayerName(name)) return false;
     d->image->waitForDone();
     auto node=d->layers[index];
     const auto before=node->name();
@@ -657,7 +662,7 @@ bool Document::setLayerOpacity(int index, int percent) {
 QStringList Document::blendModes() const {
     QStringList modes;
     for (const auto &id : {COMPOSITE_OVER, COMPOSITE_MULT, COMPOSITE_SCREEN, COMPOSITE_OVERLAY, COMPOSITE_DARKEN, COMPOSITE_LIGHTEN})
-        if (d->image->colorSpace()->compositeOp(id)) modes.append(id);
+        if (const auto *op = d->image->colorSpace()->compositeOp(id); op && op->id() == id) modes.append(id);
     return modes;
 }
 bool Document::setLayerBlend(int index, const QString &id) {
@@ -1254,6 +1259,7 @@ std::unique_ptr<Document> Document::openImage(const QString &path,const ImageImp
         const auto modes=result->blendModes();
         for (int i=0;i<source.layers.size();++i) {
             const auto &entry=source.layers[i];
+            if (!validLayerName(entry.name)) return reject("Invalid imported layer name.");
             if (!modes.contains(entry.blend)) return reject("Unsupported layer blend mode; try merged PSD import.");
             if (i>0 && !impl->appendLayer(entry.name)) return reject("Could not create imported layer.");
             impl->image->waitForDone();
@@ -1291,8 +1297,8 @@ bool Document::importImageLayer(const QString &path,QPoint position,QString *err
     const QRect clipped=target.intersected(d->image->bounds());
     if (clipped.isEmpty()) return project::fail(error,"Image does not intersect the canvas.");
     const auto before=d->structure();
-    const QString name=QFileInfo(path).completeBaseName();
-    if (!d->appendLayer(name.isEmpty()?QStringLiteral("Imported image"):name))
+    const QString name=QFileInfo(path).completeBaseName().left(project::MaxLayerName);
+    if (!d->appendLayer(name.trimmed().isEmpty()?QStringLiteral("Imported image"):name))
         return project::fail(error,"Could not add imported layer.");
     auto layer=d->layers[d->active];
     layer->paintDevice()->convertFromQImage(pixels.copy(clipped.translated(-position)),nullptr,clipped.x(),clipped.y());

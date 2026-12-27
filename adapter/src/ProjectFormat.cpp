@@ -139,7 +139,7 @@ bool decodeManifest(const QByteArray &data,Manifest &m) {
     for (const auto &value:layers) {
         if (!value.isObject()) return false;
         const auto l=value.toObject(); LayerRecord r;
-        if (!string(l["name"],1024,r.layer.name) || r.layer.name.trimmed().isEmpty()
+        if (!string(l["name"],MaxLayerName,r.layer.name) || r.layer.name.trimmed().isEmpty()
             || !boolean(l["visible"],r.layer.visible) || !integer(l["opacity"],0,255,r.opacityByte)
             || !string(l["blend"],128,r.layer.blend) || r.layer.blend.isEmpty()
             || !boolean(l["alphaLocked"],r.layer.alphaLocked)

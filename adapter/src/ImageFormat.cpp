@@ -234,7 +234,7 @@ bool readPsd(QFile &file,const ImageImportOptions &options,RasterDocument &docum
                 QString name;
                 for (quint32 j=0;j<n;++j) name.append(QChar(unicode.number<quint16>()));
                 if (!unicode.ok) return fail(error,"Truncated PSD Unicode name.");
-                record.layer.name=name;
+                record.layer.name=name.left(project::MaxLayerName);
             } else if (tag=="TySh" || tag=="Txt2") {
                 warn(warnings,"PSD text imported as raster pixels.");
             } else if (tag!="lyid" && tag!="lspf" && tag!="lnsr" && tag!="fxrp" && tag!="shmd") {
@@ -366,7 +366,7 @@ bool read(const QString &path,const ImageImportOptions &options,RasterDocument &
     }
     if (!validSize(image.size())) return fail(error,"Invalid image size.");
     document.size=image.size();
-    RasterLayer layer; layer.name=QFileInfo(path).completeBaseName();
+    RasterLayer layer; layer.name=QFileInfo(path).completeBaseName().left(project::MaxLayerName);
     if (layer.name.trimmed().isEmpty()) layer.name="Image";
     layer.pixels=image.convertToFormat(QImage::Format_ARGB32);
     layer.area=QRect(QPoint(),image.size()); layer.blend=psd_blendmode_to_composite_op("norm");

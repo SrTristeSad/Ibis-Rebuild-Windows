@@ -8,6 +8,7 @@ namespace rebuild::project {
 constexpr qint64 MaxDecodedBytes = 512LL * 1024 * 1024;
 constexpr qint64 MaxFileBytes = 600LL * 1024 * 1024;
 constexpr int MaxLayers = 256;
+constexpr int MaxLayerName = 1024;
 struct LayerRecord {
     Layer layer;
     int opacityByte = 255;

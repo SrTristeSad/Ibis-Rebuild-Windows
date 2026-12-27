@@ -25,6 +25,9 @@ int main(int argc,char **argv) {
     CHECK(doc.layers()[1].name == "Renamed");
     CHECK(!doc.renameLayer(1, "  "));
     CHECK(!doc.renameLayer(-1, "Invalid"));
+    CHECK(!doc.renameLayer(1, QString(1025, QChar('x'))));
+    CHECK(!doc.addLayer(QString(1025, QChar('x'))));
+    CHECK(doc.layers().size()==2);
     brush.color=Qt::blue;
     CHECK(doc.stroke({QPointF(32,32)},brush));
     CHECK(doc.projection().pixelColor(32,32).blue()>200);
