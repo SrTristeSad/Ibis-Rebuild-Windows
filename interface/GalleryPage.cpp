@@ -38,6 +38,19 @@ QImage thumbnail(QSettings &settings,const QString &path) {
 QPushButton *button(const QString &label,const char *name) {
     auto *b=new QPushButton(label); b->setObjectName(name);return b;
 }
+// Composite previews over a neutral transparency pattern. Do not change
+// the saved projection or the original project's alpha channel.
+QPixmap artworkPreview(const QImage &image,QSize bounds) {
+    if(image.isNull())return {};
+    const auto scaled=image.scaled(bounds,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+    QPixmap result(scaled.size());result.fill(QColor("#f4f4f4"));
+    QPainter p(&result);
+    constexpr int tile=8;
+    for(int y=0;y<scaled.height();y+=tile)
+        for(int x=0;x<scaled.width();x+=tile)
+            if(((x/tile+y/tile)&1)!=0)p.fillRect(x,y,tile,tile,QColor("#dedee1"));
+    p.drawImage(0,0,scaled);return result;
+}
 QPixmap cardIcon(const QImage &image,bool folder) {
     QPixmap pix(160,116);pix.fill(Qt::transparent);
     QPainter p(&pix);p.setRenderHint(QPainter::Antialiasing);
@@ -46,9 +59,9 @@ QPixmap cardIcon(const QImage &image,bool folder) {
     if(folder)p.drawRoundedRect(QRectF(4,4,65,20),5,5);
     p.drawRoundedRect(body,6,6);
     if(!image.isNull()){
-        const auto scaled=image.scaled(144,folder?91:100,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        const auto scaled=artworkPreview(image,QSize(144,folder?91:100));
         const QPoint pos((160-scaled.width())/2,int(body.center().y()-scaled.height()/2.));
-        p.drawImage(pos,scaled);
+        p.drawPixmap(pos,scaled);
     }else{
         p.setPen(QColor("#bacbd8"));p.drawText(body,Qt::AlignCenter,folder?QStringLiteral("Pasta"):QStringLiteral("Projeto"));
     }
@@ -164,7 +177,7 @@ void GalleryPage::updateSelection() {
     }
     const auto path=item->data(pathRole).toString();QSettings settings;
     const QFileInfo info(path);const auto image=thumbnail(settings,path);
-    if(!image.isNull()) preview->setPixmap(QPixmap::fromImage(image.scaled(198,190,Qt::KeepAspectRatio,Qt::SmoothTransformation)));
+    if(!image.isNull()) preview->setPixmap(artworkPreview(image,QSize(198,190)));
     details->setTextFormat(Qt::PlainText);
     const QString metadata=info.isFile()?QString("%1 KiB").arg((info.size()+1023)/1024):QStringLiteral("Arquivo não encontrado.");
     const QSize size=settings.value(key("size",path)).toSize();

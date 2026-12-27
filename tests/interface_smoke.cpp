@@ -3,6 +3,7 @@
 #include "CanvasView.h"
 #include "GalleryPage.h"
 #include <QMessageBox>
+#include <QIcon>
 #include <QDir>
 #include <QApplication>
 #include <QCheckBox>
@@ -116,6 +117,10 @@ static int galleryTest(){
         const auto found=entries(name);CHECK(found.size()==1);list->setCurrentItem(found.first());open->click();
     }
     CHECK(list->count()==2&&QFileInfo::exists(first)&&QFileInfo::exists(second));
+    // A transparent corner must be visibly light, rather than black text
+    // composited directly over the dark library background.
+    const auto thumbnail=list->item(0)->icon().pixmap(160,116).toImage();
+    CHECK(!thumbnail.isNull()&&thumbnail.pixelColor(20,15).lightness()>180);
     const QString capture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!capture.isEmpty()){settle();CHECK(window->grab().save(QFileInfo(capture).absolutePath()+"/gallery-library.png","PNG"));}
     window->resize(800,540);settle();
