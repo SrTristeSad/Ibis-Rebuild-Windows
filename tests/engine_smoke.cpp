@@ -150,6 +150,47 @@ int main(int argc,char **argv) {
     CHECK(!transformed.transformSelection(QPointF(1,1)));
     transformed.clearSelection();
     CHECK(!transformed.transformSelection(QPointF(1,1)));
+    // The filter registry must expose installed, native plugins.
+    rebuild::Document effects(64,64);
+    const auto catalog = effects.filters();
+    QStringList ids;
+    for (const auto &info : catalog) ids.append(info.id);
+    for (const auto &id : {"invert","desaturate","gaussian blur","sharpen",
+                           "unsharp","pixelize","posterize","threshold"})
+        CHECK(ids.contains(QString::fromLatin1(id)));
+    CHECK(effects.fill(Qt::red));
+    const QImage original = effects.projection();
+    rebuild::FilterRequest invert{"invert",0,{}};
+    CHECK(effects.previewFilter(invert)==original);
+    CHECK(effects.applyFilter(invert) && effects.projection()==original);
+    invert.intensity=50;
+    const QImage half = effects.previewFilter(invert);
+    CHECK(!half.isNull());
+    const auto mid = half.pixelColor(32,32);
+    CHECK(mid.red()>90 && mid.red()<170 && mid.green()>90 && mid.green()<170);
+    CHECK(effects.projection()==original);
+    invert.intensity=100;
+    CHECK(effects.selectRectangle(QRect(0,0,32,64)));
+    const QImage full = effects.previewFilter(invert);
+    CHECK(!full.isNull());
+    CHECK(full.pixelColor(16,32).green()>200 && full.pixelColor(16,32).red()<30);
+    CHECK(full.pixelColor(48,32).red()>200 && full.pixelColor(48,32).green()<30);
+    CHECK(effects.projection()==original);
+    CHECK(effects.applyFilter(invert));
+    CHECK(effects.projection()==full);
+    CHECK(!effects.applyFilter({"not-a-filter",100,{}}));
+    CHECK(!effects.applyFilter({"gaussian blur",100,{{"horizRadius",-1}}}));
+    CHECK(effects.previewFilter({"invert",101,{}}).isNull());
+    CHECK(effects.projection()==full);
+    effects.clearSelection();
+    CHECK(effects.addLayer("Effect top"));
+    CHECK(effects.fill(Qt::blue));
+    CHECK(effects.setLayerOpacity(1,50));
+    const QImage composited = effects.previewFilter(invert);
+    CHECK(!composited.isNull() && composited!=effects.projection());
+    CHECK(effects.applyFilter(invert));
+    CHECK(effects.projection()==composited);
+    CHECK(!effects.previewFilter({"gaussian blur",100,{{"horizRadius",3},{"vertRadius",3}}}).isNull());
     QTemporaryDir temp;
     CHECK(temp.isValid() && doc.exportPng(temp.filePath("result.png")));
     CHECK(QImage(temp.filePath("result.png")).size()==QSize(64,64));

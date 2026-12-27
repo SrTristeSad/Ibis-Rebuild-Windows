@@ -50,3 +50,21 @@ coverage before and after inversion.
   canvas. The initial interpolation uses nearest neighbor; no perspective
   or warp is implemented here. Alpha-locked layers reject transforms.
   Undo is not wired into this adapter yet.
+
+## Native filters
+
+`Document::filters()` returns installed plugins from the initial curated
+catalog (invert, desaturate, Gaussian blur, sharpen, unsharp mask, pixelize,
+posterize and threshold), with parameter keys, defaults, numeric limits and
+integer flags. Unknown filters/keys, invalid values and intensity outside
+0–100 are rejected before processing. Filter configuration uses native
+defaults, resource snapshots and channel flags. Filters with additional
+resource requirements will need a separate integration.
+
+`previewFilter(request)` synchronously filters a temporary native device,
+blends the result using native COPY and the current selection/channel
+locks, and composites a native copy of the document. It never modifies
+the active document. `applyFilter(request)` uses the same pixel pipeline and
+commits only the affected canvas region. Zero intensity is a no-op and
+100 uses the full native effect. No GUI, cancellation/background processing,
+undo or persistent non-destructive filter masks are implemented here.

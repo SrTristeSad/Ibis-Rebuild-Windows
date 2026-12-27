@@ -2,6 +2,7 @@
 #pragma once
 #include <QColor>
 #include <QImage>
+#include <QMap>
 #include <QPointF>
 #include <QRect>
 #include <QString>
@@ -23,6 +24,24 @@ struct Brush {
     qreal size = 12;
     int opacity = 100;
     bool eraser = false;
+};
+
+struct FilterParameter {
+    QString key;
+    double minimum;
+    double maximum;
+    double defaultValue;
+    bool integer;
+};
+struct FilterInfo {
+    QString id;
+    QString name;
+    QVector<FilterParameter> parameters;
+};
+struct FilterRequest {
+    QString id;
+    int intensity = 100;
+    QMap<QString, double> parameters;
 };
 
 // GUI-independent API. All operations run on the owning application thread.
@@ -67,6 +86,11 @@ public:
     bool transformSelection(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
                             qreal clockwiseDegrees = 0);
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
+    // Synchronous native filter execution. Preview returns the merged image
+    // without mutating the document. Null image/false means invalid request.
+    QVector<FilterInfo> filters() const;
+    QImage previewFilter(const FilterRequest &request) const;
+    bool applyFilter(const FilterRequest &request);
     QImage projection() const;
     bool exportPng(const QString &path) const;
 private:

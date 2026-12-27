@@ -12,6 +12,11 @@
 #include <kis_fill_painter.h>
 #include <kis_transform_worker.h>
 #include <kis_filter_strategy.h>
+#include <filter/kis_filter.h>
+#include <filter/kis_filter_registry.h>
+#include <filter/kis_filter_configuration.h>
+#include <KisGlobalResourcesInterface.h>
+#include <QBitArray>
 #include <QTransform>
 #include <kis_undo_stores.h>
 #include <kis_selection.h>
@@ -24,8 +29,94 @@
 #include <QtMath>
 #include <stdexcept>
 #include <cmath>
+#include <algorithm>
+#include <QVariant>
 
 namespace rebuild {
+namespace {
+// Curated, resource-independent native filters. Keys and defaults match
+// the pinned upstream implementations. Bounds keep kernel allocations sane.
+QVector<FilterInfo> supportedFilters() {
+    return {
+        {"invert", {}, {}},
+        {"desaturate", {}, {{"type",0,5,0,true}}},
+        {"gaussian blur", {}, {{"horizRadius",0.1,100,5,false},
+                               {"vertRadius",0.1,100,5,false}}},
+        {"sharpen", {}, {}},
+        {"unsharp", {}, {{"halfSize",0.1,50,1,false},
+                          {"amount",0,5,0.5,false},
+                          {"threshold",0,255,0,true},
+                          {"lightnessOnly",0,1,1,true}}},
+        {"pixelize", {}, {{"pixelWidth",1,256,10,true},
+                           {"pixelHeight",1,256,10,true}}},
+        {"posterize", {}, {{"steps",2,128,16,true}}},
+        {"threshold", {}, {{"threshold",0,255,128,true}}}
+    };
+}
+
+struct PreparedFilter {
+    KisFilterSP filter;
+    KisFilterConfigurationSP config;
+};
+
+PreparedFilter prepareFilter(const FilterRequest &request, const KisPaintDeviceSP &device,
+                             const QBitArray &channelFlags) {
+    if (request.intensity < 0 || request.intensity > 100) return {};
+    const auto supported = supportedFilters();
+    const auto entry = std::find_if(supported.cbegin(), supported.cend(),
+        [&request](const FilterInfo &info) { return info.id == request.id; });
+    if (entry == supported.cend()) return {};
+    for (auto it = request.parameters.cbegin(); it != request.parameters.cend(); ++it) {
+        const auto parameter = std::find_if(entry->parameters.cbegin(), entry->parameters.cend(),
+            [&it](const FilterParameter &p) { return p.key == it.key(); });
+        if (parameter == entry->parameters.cend() || !qIsFinite(it.value())
+            || it.value() < parameter->minimum || it.value() > parameter->maximum
+            || (parameter->integer && std::floor(it.value()) != it.value())) return {};
+    }
+    auto filter = KisFilterRegistry::instance()->value(request.id);
+    if (!filter) return {};
+    auto resources = KisGlobalResourcesInterface::instance();
+    auto config = filter->defaultConfiguration(resources);
+    if (!config) return {};
+    for (const auto &p : entry->parameters) {
+        const double value = request.parameters.value(p.key, p.defaultValue);
+        config->setProperty(p.key, p.integer ? QVariant(int(value)) : QVariant(value));
+    }
+    if (!config->isCompatible(device)) return {};
+    config->setChannelFlags(channelFlags);
+    config = config->cloneWithResourcesSnapshot(resources);
+    return {filter, config};
+}
+
+// Filter a temporary native paint device with the original neighborhood
+// pixels intact, then mix it back with native COPY (including alpha).
+KisPaintDeviceSP filteredPixels(const KisPaintDeviceSP &source,
+                               const KisSelectionSP &selection,
+                               const QRect &area, const QBitArray &channelFlags,
+                               const FilterRequest &request) {
+    auto prepared = prepareFilter(request, source, channelFlags);
+    if (!prepared.filter || !prepared.config) return {};
+    KisPaintDeviceSP result = new KisPaintDevice(*source);
+    if (request.intensity == 0 || area.isEmpty()) return result;
+    KisPaintDeviceSP filtered = new KisPaintDevice(*source);
+    prepared.filter->process(filtered, area, prepared.config);
+    KisSelectionSP blendMask = selection;
+    // Native fast COPY at 100% skips the composite channel flags when
+    // there is no selection. Force the masked path for locked channels.
+    if (!blendMask && !channelFlags.isEmpty() && channelFlags.count(true) != channelFlags.size()) {
+        blendMask = new KisSelection();
+        blendMask->pixelSelection()->select(area);
+        blendMask->updateProjection();
+    }
+    KisPainter blend(result, blendMask);
+    blend.setCompositeOpId(COMPOSITE_COPY);
+    blend.setOpacityF(request.intensity / 100.0);
+    blend.setChannelFlags(channelFlags);
+    blend.bitBlt(area.topLeft(), filtered, area);
+    blend.end();
+    return result;
+}
+}
 struct Document::Impl {
     KisImageSP image;
     QVector<KisPaintLayerSP> layers;
@@ -328,6 +419,57 @@ bool Document::stroke(const QVector<QPointF> &points, const Brush &brush) {
     if (dirty.isValid()) painter.fillPainterPath(area, dirty);
     painter.end();
     node->setDirty(dirty);
+    d->image->waitForDone();
+    return true;
+}
+QVector<FilterInfo> Document::filters() const {
+    QVector<FilterInfo> result;
+    auto *registry = KisFilterRegistry::instance();
+    for (auto info : supportedFilters()) {
+        auto filter = registry->value(info.id);
+        if (!filter) continue;
+        info.name = filter->name();
+        result.append(info);
+    }
+    return result;
+}
+QImage Document::previewFilter(const FilterRequest &request) const {
+    if (!d->valid(d->active)) return {};
+    d->image->waitForDone();
+    const auto node = d->layers[d->active];
+    if (!node->isEditable(true)) return {};
+    const QRect area = d->selection ? selectionBounds() : d->image->bounds();
+    auto result = filteredPixels(node->paintDevice(), d->selection, area,
+                                 node->channelLockFlags(), request);
+    if (!result) return {};
+    if (request.intensity == 0 || area.isEmpty()) return projection();
+    // Native image clone preserves all compositing properties, including
+    // layer opacity, blend modes and inherited alpha.
+    KisImageSP preview = d->image->clone();
+    auto previewNode = preview->rootLayer()->at(d->active);
+    if (!previewNode || !previewNode->paintDevice()) {
+        preview->waitForDone();
+        return {};
+    }
+    preview->waitForDone();
+    KisPainter::copyAreaOptimized(area.topLeft(), result, previewNode->paintDevice(), area);
+    previewNode->setDirty(area);
+    preview->refreshGraphAsync();
+    preview->waitForDone();
+    return preview->projection()->convertToQImage(nullptr, preview->bounds());
+}
+bool Document::applyFilter(const FilterRequest &request) {
+    if (!d->valid(d->active)) return false;
+    d->image->waitForDone();
+    auto node = d->layers[d->active];
+    if (!node->isEditable(true)) return false;
+    const QRect area = d->selection ? selectionBounds() : d->image->bounds();
+    auto result = filteredPixels(node->paintDevice(), d->selection, area,
+                                 node->channelLockFlags(), request);
+    if (!result) return false;
+    if (request.intensity == 0 || area.isEmpty()) return true;
+    KisPainter::copyAreaOptimized(area.topLeft(), result, node->paintDevice(), area);
+    node->setDirty(area);
     d->image->waitForDone();
     return true;
 }
