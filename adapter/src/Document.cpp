@@ -43,6 +43,7 @@
 #include <QVariant>
 #include <QDir>
 #include <QSettings>
+#include <QCoreApplication>
 #include <QSet>
 #include <QPainter>
 #include <QXmlStreamWriter>
@@ -252,8 +253,19 @@ bool supportedPreset(const KisPaintOpPresetSP &preset) {
         && !preset->hasMaskingPreset() && preset->requiredCanvasResources().isEmpty();
 }
 
+// The standalone adapter must also work before any editor UI is created.
+// A default QSettings object cannot persist preferences on Windows when
+// QCoreApplication has no organization name. Preserve the host namespace
+// when supplied, and provide stable defaults otherwise.
+QSettings favoriteSettings() {
+    const QString organization=QCoreApplication::organizationName();
+    const QString application=QCoreApplication::applicationName();
+    return QSettings(organization.isEmpty() ? QStringLiteral("RebuildStudio") : organization,
+                     application.isEmpty() ? QStringLiteral("RebuildStudio") : application);
+}
+
 QStringList savedFavorites() {
-    QSettings settings;
+    auto settings=favoriteSettings();
     return settings.value("brushes/favorites").toStringList();
 }
 
@@ -910,7 +922,7 @@ bool Document::setBrushFavorite(const QString &id, bool favorite) {
     auto favorites = savedFavorites();
     favorites.removeAll(id);
     if (favorite) favorites.append(id);
-    QSettings settings;
+    auto settings=favoriteSettings();
     settings.setValue("brushes/favorites", favorites);
     settings.sync();
     return settings.status() == QSettings::NoError;
