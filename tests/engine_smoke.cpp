@@ -351,6 +351,55 @@ static int test_transform() {
     CHECK(thin.transformSelection({},1,-1));
     CHECK(thin.sampleColor(QPoint(10,19),false).red()>200);
     CHECK(thin.sampleColor(QPoint(10,6),false).alpha()==0);
+
+    using Deformation=rebuild::SelectionDeformation;
+    rebuild::Document nonlinear(96,96);
+    CHECK(nonlinear.selectRectangle(QRect(16,16,48,48)) && nonlinear.fill(Qt::red));
+    CHECK(nonlinear.selectRectangle(QRect(35,35,10,10)) && nonlinear.fill(Qt::blue));
+    CHECK(nonlinear.selectRectangle(QRect(78,78,6,6)) && nonlinear.fill(Qt::green));
+    CHECK(nonlinear.selectRectangle(QRect(16,16,48,48)));
+    const auto base=nonlinear.projection();
+    const auto baseBounds=nonlinear.selectionBounds();
+    const int baseHistory=nonlinear.historyIndex();
+    const auto corners=rebuild::Document::deformationPoints(QRectF(baseBounds),Deformation::Perspective);
+    CHECK(corners.size()==4);
+    CHECK(nonlinear.deformSelection(Deformation::Perspective,corners));
+    CHECK(nonlinear.historyIndex()==baseHistory && nonlinear.projection()==base);
+    auto crossed=corners;std::swap(crossed[0],crossed[1]);
+    CHECK(!nonlinear.deformSelection(Deformation::Perspective,crossed));
+    CHECK(nonlinear.previewSelectionDeformation(Deformation::Perspective,crossed).isNull());
+    CHECK(!nonlinear.deformSelection(Deformation::Perspective,{}));
+    auto perspective=corners;
+    perspective[0]+=QPointF(12,4);perspective[1]+=QPointF(-8,4);
+    const auto perspectivePreview=nonlinear.previewSelectionDeformation(Deformation::Perspective,perspective);
+    CHECK(!perspectivePreview.isNull() && perspectivePreview!=base);
+    CHECK(nonlinear.projection()==base && nonlinear.selectionBounds()==baseBounds);
+    CHECK(nonlinear.historyIndex()==baseHistory);
+    CHECK(nonlinear.deformSelection(Deformation::Perspective,perspective));
+    CHECK(nonlinear.projection()==perspectivePreview && nonlinear.historyIndex()==baseHistory+1);
+    CHECK(nonlinear.selectionCoverage(QPoint(17,17))==0);
+    CHECK(nonlinear.sampleColor(QPoint(17,17),false).alpha()==0);
+    CHECK(nonlinear.selectionCoverage(QPoint(40,40))>240);
+    CHECK(nonlinear.sampleColor(QPoint(80,80),false).green()>120);
+    CHECK(nonlinear.undo() && nonlinear.projection()==base && nonlinear.selectionBounds()==baseBounds);
+    CHECK(nonlinear.redo() && nonlinear.projection()==perspectivePreview);
+    CHECK(nonlinear.undo());
+
+    auto mesh=rebuild::Document::deformationPoints(QRectF(baseBounds),Deformation::BezierMesh);
+    CHECK(mesh.size()==9);
+    auto collapsed=mesh;collapsed[4]=collapsed[0];
+    CHECK(!nonlinear.deformSelection(Deformation::BezierMesh,collapsed));
+    mesh[4]+=QPointF(9,0);mesh[7]+=QPointF(0,7);
+    const auto meshPreview=nonlinear.previewSelectionDeformation(Deformation::BezierMesh,mesh);
+    CHECK(!meshPreview.isNull() && meshPreview!=base);
+    CHECK(nonlinear.projection()==base && nonlinear.historyIndex()==baseHistory);
+    CHECK(nonlinear.deformSelection(Deformation::BezierMesh,mesh));
+    CHECK(nonlinear.projection()==meshPreview && nonlinear.historyIndex()==baseHistory+1);
+    CHECK(nonlinear.sampleColor(QPoint(49,40),false).blue()>180);
+    CHECK(nonlinear.selectionCoverage(QPoint(49,40))>180);
+    CHECK(nonlinear.sampleColor(QPoint(80,80),false).green()>120);
+    CHECK(nonlinear.undo() && nonlinear.projection()==base);
+    CHECK(nonlinear.redo() && nonlinear.projection()==meshPreview);
     return EXIT_SUCCESS;
 }
 

@@ -22,6 +22,7 @@ CanvasView::CanvasView(QWidget *parent):QWidget(parent) {
     previewTimer.setSingleShot(true);
     previewTimer.setInterval(80);
     connect(&previewTimer,&QTimer::timeout,this,[this]{
+        if(!deformationTargets.isEmpty()) {updateDeformationPreview();return;}
         if(!doc || !dragging || gestureTool!=Tool::Move || layer!=doc->activeLayer()) return;
         // Keep large projects responsive: use the transform frame alone there.
         if(qint64(doc->size().width())*doc->size().height()>4194304) return;
@@ -45,7 +46,7 @@ QPointF CanvasView::bounded(QPointF pos) const {
     return {qBound(0.0,p.x(),doc->size().width()-1.0),qBound(0.0,p.y(),doc->size().height()-1.0)};
 }
 void CanvasView::reload(const QImage &preview) {
-    if(dragging || panning || !polygonPoints.isEmpty()) cancelGesture();
+    if(dragging || panning || !polygonPoints.isEmpty() || !deformationTargets.isEmpty()) cancelGesture();
     rendered=doc?(preview.isNull()?doc->projection():preview):QImage{};
     selectionOutline=doc?doc->selectionOutline():QPainterPath{};
     update();
@@ -90,7 +91,7 @@ void CanvasView::paintEvent(QPaintEvent *) {
     for(const auto &line:doc->guideLines()) p.drawLine(line);
     guide.setColor(QColor(240,150,55,220)); guide.setStyle(Qt::DashLine); p.setPen(guide);
     for(const auto &line:doc->symmetryAxes()) p.drawLine(line);
-    if(!selectionOutline.isEmpty()) {
+    if(!selectionOutline.isEmpty() && deformationTargets.isEmpty()) {
         const bool rasterPreview=!transformPreview.isNull()&&!doc->isTextLayer(layer);
         const auto outline=rasterPreview?pendingTransform().map(selectionOutline):selectionOutline;
         QPen border(Qt::black); border.setCosmetic(true); p.setPen(border); p.setBrush(Qt::NoBrush);
@@ -126,7 +127,10 @@ void CanvasView::paintEvent(QPaintEvent *) {
         }
     }
     p.restore();
-    if(tool==Tool::Move) drawTransform(p);
+    if(tool==Tool::Move) {
+        if(moveMode==MoveMode::Free) drawTransform(p);
+        else drawDeformation(p);
+    }
     if(hoverValid&&!dragging&&!panning&&!spacePan&&(tool==Tool::Brush||tool==Tool::Eraser)&&area.contains(hover)) {
         const qreal r=qMax(2.0,brush.size*scale/2);
         p.save();p.setClipRect(area);p.setBrush(Qt::NoBrush);p.setRenderHint(QPainter::Antialiasing);
@@ -201,9 +205,72 @@ void CanvasView::drawTransform(QPainter &p) {
         p.drawRoundedRect(QRectF(screen(point)-QPointF(3,3),QSizeF(6,6)),1,1);
     p.restore();
 }
+void CanvasView::setMoveMode(MoveMode mode) {
+    cancelGesture();moveMode=mode;updateCursor(QPointF(-100,-100));update();
+}
+rebuild::SelectionDeformation CanvasView::deformationMode() const {
+    return moveMode==MoveMode::Perspective?rebuild::SelectionDeformation::Perspective:
+                                          rebuild::SelectionDeformation::BezierMesh;
+}
+QVector<QPointF> CanvasView::deformationPoints() const {
+    if (!doc || doc->isTextLayer(doc->activeLayer())) return {};
+    if (!deformationTargets.isEmpty()) return deformationTargets;
+    const auto bounds=transformBounds();
+    if(bounds.width()<2 || bounds.height()<2) return {};
+    return rebuild::Document::deformationPoints(bounds,deformationMode());
+}
+int CanvasView::hitDeformationPoint(QPointF screen) const {
+    const auto points=deformationPoints();
+    int best=-1; qreal distance=10;
+    for(int i=0;i<points.size();++i) {
+        const qreal candidate=QLineF(screen,canvasRect().topLeft()+points[i]*scale).length();
+        if(candidate<distance){best=i;distance=candidate;}
+    }
+    return best;
+}
+void CanvasView::drawDeformation(QPainter &p) {
+    const auto points=deformationPoints();
+    if(points.isEmpty()) return;
+    const int n=moveMode==MoveMode::Perspective?2:3;
+    auto screen=[&](int x,int y){return canvasRect().topLeft()+points[y*n+x]*scale;};
+    p.save();p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(QColor("#1689ad"),1.5));p.setBrush(Qt::NoBrush);
+    for(int y=0;y<n;++y) for(int x=0;x<n;++x) {
+        if(x+1<n)p.drawLine(screen(x,y),screen(x+1,y));
+        if(y+1<n)p.drawLine(screen(x,y),screen(x,y+1));
+    }
+    for(int i=0;i<points.size();++i) {
+        p.setBrush(i==deformationHandle?QColor("#1689ad"):QColor("#f6fafc"));
+        p.drawEllipse(canvasRect().topLeft()+points[i]*scale,5,5);
+    }
+    p.restore();
+}
+void CanvasView::updateDeformationPreview() {
+    if(!doc||deformationTargets.isEmpty()||deformationLayer!=doc->activeLayer()) return;
+    if(qint64(doc->size().width())*doc->size().height()<=4194304)
+        transformPreview=doc->previewSelectionDeformation(deformationMode(),deformationTargets);
+    update();
+}
+void CanvasView::applyDeformation() {
+    if(deformationTargets.isEmpty() || !doc || dragging) return;
+    if(deformationLayer!=doc->activeLayer() || deformationSource!=transformBounds()) {
+        cancelGesture();return;
+    }
+    if(deformationTargets==rebuild::Document::deformationPoints(deformationSource,deformationMode())) {
+        cancelGesture();return;
+    }
+    if(!doc->deformSelection(deformationMode(),deformationTargets)) {
+        if(rejected) rejected(tr("Deformação inválida. Ajuste os pontos, sem cruzá-los, ou cancele."));
+        return;
+    }
+    cancelGesture();reload();if(changed) changed();
+}
 void CanvasView::updateCursor(QPointF pos) {
     if(spacePan||tool==Tool::Pan) {setCursor(Qt::OpenHandCursor);return;}
     if(tool!=Tool::Move) {setCursor(Qt::CrossCursor);return;}
+    if(moveMode!=MoveMode::Free) {
+        setCursor(hitDeformationPoint(pos)>=0?Qt::SizeAllCursor:Qt::ArrowCursor);return;
+    }
     switch(hitTransform(pos)) {
     case Transform::Scale: setCursor(Qt::SizeFDiagCursor);break;
     case Transform::ScaleX: setCursor(Qt::SizeHorCursor);break;
@@ -216,6 +283,7 @@ void CanvasView::updateCursor(QPointF pos) {
 void CanvasView::cancelGesture() {
     dragging=panning=spacePan=false;samples.clear();lasso.clear();polygonPoints.clear();polygonLayer=-1;transform=Transform::None;
     previewTimer.stop();transformPreview={};
+    deformationTargets.clear();deformationLayer=deformationHandle=-1;deformationSource={};
     delta={};factorX=factorY=1;angle=0;updateCursor(QPointF(-100,-100));update();
 }
 void CanvasView::addPolygonPoint(QPointF screen) {
@@ -243,6 +311,20 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     if(!doc || dragging || panning) return;
     if(pan || spacePan || tool==Tool::Pan) {setFocus(); panning=true; lastScreen=pos; setCursor(Qt::ClosedHandCursor); return;}
     if(tool==Tool::Select && selectionShape==SelectionShape::Polygon) {addPolygonPoint(pos);return;}
+    if(tool==Tool::Move && moveMode!=MoveMode::Free) {
+        const int handle=hitDeformationPoint(pos);
+        if(handle<0) {
+            if(rejected) rejected(tr("Selecione pixels e arraste um ponto. Use Livre para editar texto."));
+            return;
+        }
+        if(deformationTargets.isEmpty()) {
+            deformationTargets=deformationPoints();deformationSource=transformBounds();
+            deformationLayer=doc->activeLayer();
+        }
+        setFocus();deformationHandle=handle;deformationAnchor=deformationTargets[handle];
+        start=toDocument(pos);dragging=true;gestureTool=Tool::Move;
+        update();return;
+    }
     if(tool==Tool::Move) {
         transform=hitTransform(pos);
         if(transform==Transform::None) {if(rejected) rejected(tr("Selecione pixels ou uma camada de texto e use a caixa de transformação."));return;}
@@ -278,6 +360,14 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
 void CanvasView::move(QPointF pos,qreal pressure) {
     if(panning) {fit=false; panOffset+=pos-lastScreen; lastScreen=pos; update(); return;}
     if(!dragging) {hover=pos;hoverValid=true;updateCursor(pos);update();return;}
+    if(deformationHandle>=0) {
+        const auto target=deformationAnchor+toDocument(pos)-start;
+        if(deformationTargets[deformationHandle]!=target) {
+            deformationTargets[deformationHandle]=target;
+            if(!previewTimer.isActive()) previewTimer.start();
+        }
+        update();return;
+    }
     last=gestureTool==Tool::Move?toDocument(pos):bounded(pos);
     if(gestureTool==Tool::Move) {
         const QPointF initial=start-frame.center(),current=last-frame.center();
@@ -303,6 +393,10 @@ void CanvasView::move(QPointF pos,qreal pressure) {
 void CanvasView::end(QPointF pos,qreal pressure) {
     if(panning) {move(pos,pressure); panning=false; updateCursor(pos);return;}
     if(!dragging) return;
+    if(deformationHandle>=0) {
+        move(pos,pressure);dragging=false;deformationHandle=-1;
+        previewTimer.stop();updateDeformationPreview();updateCursor(pos);return;
+    }
     move(pos,pressure); dragging=false; previewTimer.stop(); transformPreview={};
     bool ok=false;
     if(layer==doc->activeLayer()) {
@@ -371,6 +465,9 @@ void CanvasView::wheelEvent(QWheelEvent *e) {
 
 void CanvasView::keyPressEvent(QKeyEvent *e) {
     if(e->key()==Qt::Key_Escape) {cancelGesture();e->accept();return;}
+    if((e->key()==Qt::Key_Return||e->key()==Qt::Key_Enter) && !deformationTargets.isEmpty()) {
+        applyDeformation();e->accept();return;
+    }
     if((e->key()==Qt::Key_Return||e->key()==Qt::Key_Enter) && !polygonPoints.isEmpty()) {
         finishPolygon();e->accept();return;
     }
@@ -386,6 +483,13 @@ void CanvasView::keyReleaseEvent(QKeyEvent *e) {
     QWidget::keyReleaseEvent(e);
 }
 void CanvasView::focusOutEvent(QFocusEvent *e) {
-    hoverValid=false;cancelGesture();QWidget::focusOutEvent(e);
+    hoverValid=false;
+    if(!deformationTargets.isEmpty()) {
+        // Clicking Apply/Cancel transfers focus but should not discard the
+        // pending control points. Other document changes call reload().
+        dragging=panning=spacePan=false;deformationHandle=-1;
+        previewTimer.stop();updateDeformationPreview();
+    } else cancelGesture();
+    QWidget::focusOutEvent(e);
 }
 void CanvasView::leaveEvent(QEvent *e) {hoverValid=false;update();QWidget::leaveEvent(e);}

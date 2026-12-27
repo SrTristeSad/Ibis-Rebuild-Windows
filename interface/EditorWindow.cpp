@@ -253,7 +253,22 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *proportions=new QCheckBox("Proporção nos cantos");proportions->setObjectName("keepTransformProportions");proportions->setChecked(true);
     auto *flipH=button("Espelhar H","flipHorizontal"),*flipV=button("Espelhar V","flipVertical");
     flipH->setToolTip("Espelhar horizontalmente em torno do centro");flipV->setToolTip("Espelhar verticalmente em torno do centro");
-    moveLayout->addWidget(proportions);moveLayout->addWidget(flipH);moveLayout->addWidget(flipV);moveLayout->addStretch();moveConfig->hide();
+    auto *mode=new QComboBox;mode->setObjectName("moveMode");
+    mode->addItems({"Livre","Perspectiva","Malha 3 × 3"});moveLayout->addWidget(mode);
+    moveLayout->addWidget(proportions);moveLayout->addWidget(flipH);moveLayout->addWidget(flipV);
+    auto *applyDeform=button("Aplicar","applyDeformation"),*cancelDeform=button("Cancelar","cancelDeformation");
+    moveLayout->addWidget(applyDeform);moveLayout->addWidget(cancelDeform);
+    applyDeform->hide();cancelDeform->hide();moveLayout->addStretch();moveConfig->hide();
+    connect(mode,qOverload<int>(&QComboBox::currentIndexChanged),this,
+        [this,proportions,flipH,flipV,transform,applyDeform,cancelDeform](int index){
+            ui->canvas->setMoveMode(static_cast<CanvasView::MoveMode>(index));
+            const bool free=index==0;
+            for(auto *b:{flipH,flipV,transform})b->setVisible(free);
+            proportions->setVisible(free);applyDeform->setVisible(!free);cancelDeform->setVisible(!free);
+            if(!free)statusBar()->showMessage("Arraste os pontos de uma seleção raster; Aplicar (Enter) confirma, Esc cancela.",9000);
+        });
+    connect(applyDeform,&QPushButton::clicked,this,[this]{ui->canvas->applyDeformation();});
+    connect(cancelDeform,&QPushButton::clicked,this,[this]{ui->canvas->cancelGesture();});
     connect(proportions,&QCheckBox::toggled,this,[this](bool v){ui->canvas->cancelGesture();ui->canvas->keepProportions=v;});
     connect(flipH,&QPushButton::clicked,this,[applyTransform]{applyTransform({},-1,1,0);});
     connect(flipV,&QPushButton::clicked,this,[applyTransform]{applyTransform({},1,-1,0);});
@@ -287,7 +302,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->canvas=new CanvasView;body->addWidget(ui->canvas,1);ui->canvas->changed=[this]{changed();};
     ui->canvas->picked=[this](QColor c){if(c.isValid())setColor(c);};
     ui->canvas->textRequested=[this](QPointF p){editTextAt(p);};ui->canvas->rejected=[this](QString m){warn(m);};
-    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig](int id){
+    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig,mode,transform](int id){
         ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);
         ui->brushOptions->setVisible(ui->tool==Tool::Brush||ui->tool==Tool::Eraser);
         ui->bucketOptions->setVisible(ui->tool==Tool::Bucket||ui->tool==Tool::Picker);
@@ -296,8 +311,11 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         colorConfig->setVisible(ui->tool==Tool::Select&&(shape->currentIndex()==int(CanvasView::SelectionShape::MagicWand)||
             shape->currentIndex()==int(CanvasView::SelectionShape::SimilarColor)));
         moveConfig->setVisible(ui->tool==Tool::Move);
+        transform->setVisible(ui->tool==Tool::Select||(ui->tool==Tool::Move&&mode->currentIndex()==0));
         ui->textOptions->setVisible(ui->tool==Tool::Text);
-        if(ui->tool==Tool::Move) statusBar()->showMessage("Centro move; lados esticam um eixo; cantos escalam; círculo gira.",5000);
+        if(ui->tool==Tool::Move) statusBar()->showMessage(mode->currentIndex()==0?
+            "Centro move; lados esticam um eixo; cantos escalam; círculo gira.":
+            "Arraste os pontos; Enter aplica, Esc cancela.",5000);
         else statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);
     });
     // Tabs keep layers and history reachable without squeezing the canvas.

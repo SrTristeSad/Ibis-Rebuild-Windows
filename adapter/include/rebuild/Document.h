@@ -26,6 +26,8 @@ struct Layer {
 enum class TextAlignment { Left, Center, Right };
 // Selection options belong to each operation, not global document state.
 enum class SelectionCombine { Replace, Add, Subtract, Intersect };
+// Destination control points are ordered left-to-right, top-to-bottom.
+enum class SelectionDeformation { Perspective, BezierMesh };
 struct SelectionOptions {
     SelectionCombine combine = SelectionCombine::Replace;
     bool antialias = true;
@@ -204,6 +206,10 @@ public:
     // Native merged preview, without changing layer pixels, mask or history.
     QImage previewSelectionTransform(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
                                      qreal clockwiseDegrees = 0);
+    // Four perspective corners or nine native Bézier mesh nodes (3×3).
+    static QVector<QPointF> deformationPoints(const QRectF &bounds, SelectionDeformation mode);
+    bool deformSelection(SelectionDeformation mode, const QVector<QPointF> &targets);
+    QImage previewSelectionDeformation(SelectionDeformation mode, const QVector<QPointF> &targets);
     // Load installed brush resources into the independent application's
     // native resource catalog; no UI or Krita window is required.
     bool initializeBrushPresets();
@@ -256,6 +262,10 @@ private:
         qreal scaleX, qreal scaleY, qreal clockwiseDegrees) const;
     bool transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
                                     qreal clockwiseDegrees, QImage *preview);
+    bool deformSelectionInternal(SelectionDeformation mode, const QVector<QPointF> &targets,
+                                 QImage *preview);
+    struct SelectionMapping;
+    bool applySelectionMapping(const SelectionMapping &mapping, QImage *preview);
     struct Impl;
     std::unique_ptr<Impl> d;
 };

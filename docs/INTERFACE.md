@@ -42,6 +42,14 @@ histórico à direita.
   (até 4 megapixels). A prévia usa uma cópia temporária, sem gravar histórico;
   Esc cancela o gesto antes da confirmação. Telas maiores usam apenas a caixa
   durante o arraste.
+- Mover também oferece perspectiva com quatro vértices e deformação com
+  malha Bézier nativa 3 × 3. Arraste os pontos da seleção raster, em
+  várias etapas; Aplicar ou Enter confirma uma única operação de histórico,
+  e Cancelar ou Esc descarta tudo. A prévia nativa recompõe pixels e máscara
+  sem alterações no documento (até 4 megapixels). Células cruzadas ou
+  excessivamente comprimidas são rejeitadas. Texto permanece editável no
+  modo Livre: perspectiva e malha exigem pixels selecionados, sem
+  rasterização automática de texto.
 - Réguas, perspectiva e simetria configuráveis; guias visíveis no canvas.
 - Filtros com parâmetros e prévia temporária no canvas; confirmar aplica
   a operação, cancelar restaura a projeção anterior.
@@ -52,7 +60,7 @@ histórico à direita.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam deformação de perspectiva e malha, prévia econômica em telas
+Ainda faltam alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes, gerenciamento mais avançado de pincéis, pintura incremental nativa durante
 o gesto, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
@@ -63,6 +71,6 @@ faz um traço por eventos de ponteiro, desfaz/refaz, cria e recorta camadas,
 seleciona/inverte e cria texto por meio do diálogo. Também movimenta,
 redimensiona e gira texto, transforma a seleção raster com prévia,
 testa elipse, laço, polígono, varinha mágica, cores similares, combinação de máscaras,
-espelhamento, escalas independentes, prévia de texto e suavização, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
+espelhamento, escalas independentes, prévia de texto, suavização, perspectiva e malha com múltiplos pontos, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
 uma captura PNG da janela após as transformações de texto. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.

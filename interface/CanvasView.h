@@ -15,6 +15,9 @@ public:
     enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan };
     enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor, Polygon };
     void setSelectionShape(SelectionShape shape);
+    enum class MoveMode { Free, Perspective, Mesh };
+    void setMoveMode(MoveMode mode);
+    void applyDeformation();
     bool keepProportions=true;
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
     explicit CanvasView(QWidget *parent=nullptr);
@@ -69,6 +72,11 @@ private:
     Transform hitTransform(QPointF screen) const;
     QTransform pendingTransform() const;
     void drawTransform(QPainter &painter);
+    rebuild::SelectionDeformation deformationMode() const;
+    QVector<QPointF> deformationPoints() const;
+    int hitDeformationPoint(QPointF screen) const;
+    void drawDeformation(QPainter &painter);
+    void updateDeformationPreview();
     void updateCursor(QPointF pos);
     rebuild::Document *doc=nullptr;
     QImage rendered, transformPreview;
@@ -87,6 +95,11 @@ private:
     int gestureStabilization=0, layer=-1;
     bool dragging=false, panning=false, fit=true, spacePan=false;
     Transform transform=Transform::None;
+    MoveMode moveMode=MoveMode::Free;
+    QVector<QPointF> deformationTargets;
+    QRectF deformationSource;
+    int deformationLayer=-1, deformationHandle=-1;
+    QPointF deformationAnchor;
     QRectF frame;
     QPointF delta;
     qreal factorX=1, factorY=1, angle=0, minFactor=0.05, maxFactor=4;
