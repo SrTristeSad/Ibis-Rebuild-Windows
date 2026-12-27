@@ -708,6 +708,9 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *panel=new QWidget(workspace);panel->setObjectName("sidePanel");
     workspace->setInspector(panel);panel->hide();
     auto *side=new QVBoxLayout(panel);side->setContentsMargins(6,6,6,6);side->setSpacing(4);
+    // The overlay must never derive an implicit minimum from its contents.
+    // Its scroll areas handle overflow at the size chosen by the workspace.
+    side->setSizeConstraint(QLayout::SetNoConstraint);
     auto *focusMode=button("Modo desenho","focusMode");focusMode->setCheckable(true);focusMode->setShortcut(QKeySequence("F11"));
     focusMode->setToolTip("Ocultar ou mostrar ferramentas, camadas e controles (F11)");top->insertWidget(top->count()-1,focusMode);
     auto *layerToggle=button("Camadas","toggleLayers");ui->layerToggle=layerToggle;
@@ -722,6 +725,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(closeInspector,&QPushButton::clicked,layerToggle,[layerToggle]{layerToggle->setChecked(false);});
     connect(layerToggle,&QPushButton::toggled,this,[this,panel,focusMode,workspace](bool enabled){
         const bool show=enabled&&!focusMode->isChecked();
+        if(show)workspace->positionInspector();
         panel->setVisible(show);
         if(show){
             workspace->positionInspector();panel->raise();

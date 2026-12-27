@@ -70,33 +70,54 @@ int main(int argc,char **argv){
     auto *rail=window.findChild<QScrollArea*>("toolRailScroll");
     CHECK(toggleLayers&&panel&&workspace&&closePanel&&optionsStrip&&rail);
     CHECK(!toggleLayers->isChecked()&&!panel->isVisible()&&canvas->isVisible());
+    // First show/resize can post successive layout and scrollbar events.
+    // Compare settled frames, not a half-completed initial relayout.
+    auto settleLayout=[](){
+        QEventLoop loop;QTimer::singleShot(60,&loop,&QEventLoop::quit);loop.exec();
+        QApplication::processEvents();
+    };
     auto verifyOverlay=[&]() {
+        settleLayout();
         const auto before=canvas->canvasRect();
         const auto beforeSize=canvas->size();
         const auto oldHistory=history->currentRow();
-        toggleLayers->click();QApplication::processEvents();
+        toggleLayers->click();settleLayout();
+        const auto geometryOk=workspace->rect().contains(panel->geometry());
         if(!panel->isVisible()||panel->parentWidget()!=workspace||
-           !workspace->rect().contains(panel->geometry())||
-           workspace!=canvas->parentWidget()||canvas->size()!=beforeSize||canvas->canvasRect()!=before||
-           history->currentRow()!=oldHistory)return false;
+           !geometryOk||workspace!=canvas->parentWidget()||canvas->size()!=beforeSize||
+           canvas->canvasRect()!=before||history->currentRow()!=oldHistory){
+            std::fprintf(stderr,"Overlay open: visible=%d contained=%d workspace=%dx%d overlay=(%d,%d,%d,%d) canvas=%dx%d -> %dx%d zoom=%g -> %g history=%d -> %d\n",
+                panel->isVisible(),geometryOk,workspace->width(),workspace->height(),
+                panel->x(),panel->y(),panel->width(),panel->height(),
+                beforeSize.width(),beforeSize.height(),canvas->width(),canvas->height(),
+                before.width()/1024.,canvas->zoom(),oldHistory,history->currentRow());
+            return false;
+        }
         auto *covered=workspace->childAt(panel->geometry().center());
-        if(!covered||(covered!=panel&&!panel->isAncestorOf(covered))||
-           workspace->childAt(QPoint(2,2))!=canvas)return false;
-        closePanel->click();QApplication::processEvents();
-        return !toggleLayers->isChecked()&&!panel->isVisible()&&canvas->size()==beforeSize&&canvas->canvasRect()==before&&
-               history->currentRow()==oldHistory;
+        const auto outside=workspace->childAt(QPoint(2,2));
+        if(!covered||(covered!=panel&&!panel->isAncestorOf(covered))||outside!=canvas){
+            std::fprintf(stderr,"Overlay hit test: covered=%s outside=%s\n",
+                covered?qPrintable(covered->objectName()):"null",outside?qPrintable(outside->objectName()):"null");
+            return false;
+        }
+        closePanel->click();settleLayout();
+        const bool closed=!toggleLayers->isChecked()&&!panel->isVisible()&&canvas->size()==beforeSize&&
+            canvas->canvasRect()==before&&history->currentRow()==oldHistory;
+        if(!closed)std::fprintf(stderr,"Overlay close: visible=%d checked=%d sameSize=%d sameRect=%d history=%d\n",
+            panel->isVisible(),toggleLayers->isChecked(),canvas->size()==beforeSize,canvas->canvasRect()==before,history->currentRow());
+        return closed;
     };
     CHECK(verifyOverlay());
-    window.resize(800,540);QApplication::processEvents();
+    window.resize(800,540);settleLayout();
     CHECK(window.width()<=820&&canvas->width()>450&&canvas->height()>200);
     CHECK(verifyOverlay());
-    select->click();QApplication::processEvents();
+    select->click();settleLayout();
     CHECK(!size->isVisible()&&optionsStrip->isVisible());
     auto *smallSelection=window.findChild<QPushButton*>("selectionClipboard");
     CHECK(smallSelection&&smallSelection->isVisible());
     optionsStrip->ensureWidgetVisible(smallSelection);
     CHECK(optionsStrip->viewport()->rect().intersects(QRect(smallSelection->mapTo(optionsStrip->viewport(),QPoint()),smallSelection->size())));
-    brush->click();window.resize(1280,850);QApplication::processEvents();
+    brush->click();window.resize(1280,850);settleLayout();
     const QString initialCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!initialCapture.isEmpty()){
         const QString folder=QFileInfo(initialCapture).absolutePath();
