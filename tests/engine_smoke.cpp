@@ -2,6 +2,7 @@
 #include <rebuild/Document.h>
 #include <QApplication>
 #include <QTemporaryDir>
+#include <QFile>
 #include <QStandardPaths>
 #include <QDebug>
 #include <cstdlib>
@@ -446,6 +447,119 @@ int main(int argc,char **argv) {
     CHECK(guides.setSymmetry({{30,35},false,false}));
     CHECK(guides.stroke({{20,25}},guideBrush));
     CHECK(guides.sampleColor(QPoint(40,45),false).alpha()==0);
+    // Versioned project round-trip, editable text and independent recovery.
+    QTemporaryDir projectDir;
+    CHECK(projectDir.isValid());
+    const QString projectPath=projectDir.filePath("Artwork.rebuild");
+    QString projectError;
+    rebuild::Document projectDoc(192,128);
+    rebuild::Brush projectBrush;
+    projectBrush.color=QColor(200,10,30,180);
+    projectBrush.size=12;
+    CHECK(projectDoc.stroke({{12,12},{55,20}},projectBrush));
+    CHECK(projectDoc.renameLayer(0,QStringLiteral("Pintura à mão")));
+    CHECK(projectDoc.setLayerAlphaLocked(0,true));
+    CHECK(projectDoc.addLayer("Hidden pixels"));
+    CHECK(projectDoc.fill(Qt::yellow,60));
+    const QColor hiddenPixel=projectDoc.sampleColor(QPoint(100,70),false);
+    CHECK(projectDoc.setLayerVisible(1,false));
+    CHECK(projectDoc.setLayerOpacity(1,43));
+    CHECK(projectDoc.setLayerClipping(1,true));
+    const auto blends=projectDoc.blendModes();
+    CHECK(blends.size()>1 && projectDoc.setLayerBlend(1,blends[1]));
+    rebuild::TextSettings projectText;
+    projectText.content=QStringLiteral("Olá <&>\nTexto editável");
+    projectText.fontSize=20;
+    projectText.color=QColor(20,80,240,210);
+    projectText.outlineColor=Qt::white;
+    projectText.outlineWidth=1;
+    projectText.fontWeight=700;
+    projectText.position=QPointF(20,65);
+    projectText.rotation=5;
+    projectText.scaleX=1.15;
+    CHECK(projectDoc.addTextLayer("Title",projectText));
+    CHECK(projectDoc.setGuide({GuideType::Perspective,{{250,40},{-50,40}},false,true}));
+    CHECK(projectDoc.setSymmetry({{80,60},true,false,false}));
+    CHECK(projectDoc.selectRectangle(QRect(30,20,40,30)));
+    CHECK(projectDoc.invertSelection());
+    CHECK(projectDoc.selectLayer(2));
+    const auto savedProjection=projectDoc.projection();
+    const int savedHistory=projectDoc.historyIndex();
+    CHECK(projectDoc.saveProject(projectPath,&projectError));
+    CHECK(projectError.isEmpty() && projectDoc.historyIndex()==savedHistory);
+    auto reopened=rebuild::Document::openProject(projectPath,&projectError);
+    CHECK(reopened && projectError.isEmpty());
+    CHECK(reopened->size()==projectDoc.size() && reopened->layers().size()==3);
+    CHECK(reopened->projection()==savedProjection);
+    CHECK(reopened->activeLayer()==2 && !reopened->canUndo());
+    CHECK(reopened->layers()[0].name==QStringLiteral("Pintura à mão"));
+    CHECK(reopened->layers()[0].alphaLocked && !reopened->layers()[1].visible);
+    CHECK(reopened->layers()[1].opacity==43 && reopened->layers()[1].alphaInherited);
+    CHECK(reopened->layers()[1].blend==blends[1]);
+    CHECK(reopened->selectLayer(1));
+    CHECK(reopened->sampleColor(QPoint(100,70),false)==hiddenPixel);
+    CHECK(reopened->selectLayer(2) && reopened->isTextLayer(2));
+    CHECK(reopened->textLayer(2)->content==projectText.content);
+    CHECK(reopened->textLayer(2)->color==projectText.color);
+    CHECK(reopened->textLayer(2)->rotation==projectText.rotation);
+    CHECK(reopened->guide().handles==projectDoc.guide().handles && !reopened->guide().visible);
+    CHECK(reopened->symmetry().center==QPointF(80,60) && reopened->symmetry().mirrorX);
+    CHECK(reopened->hasSelection() && reopened->selectionCoverage(QPoint(40,30))==0);
+    CHECK(reopened->selectionCoverage(QPoint(100,70))==255);
+    projectText.content=QStringLiteral("Recovered");
+    CHECK(reopened->setTextLayer(2,projectText));
+    CHECK(reopened->projection()!=savedProjection);
+    CHECK(reopened->undo() && reopened->projection()==savedProjection);
+    CHECK(reopened->redo());
+    CHECK(reopened->saveRecovery(projectPath,&projectError));
+    CHECK(rebuild::Document::hasRecovery(projectPath));
+    auto recovered=rebuild::Document::openRecovery(projectPath,&projectError);
+    CHECK(recovered && recovered->projection()==reopened->projection());
+    CHECK(recovered->textLayer(2)->content==projectText.content);
+    auto originalProject=rebuild::Document::openProject(projectPath,&projectError);
+    CHECK(originalProject && originalProject->projection()==savedProjection);
+    // Failed replacement must preserve the last complete project.
+    CHECK(reopened->renameLayer(0,QString(1025,'x')));
+    CHECK(!reopened->saveProject(projectPath,&projectError) && !projectError.isEmpty());
+    originalProject=rebuild::Document::openProject(projectPath,&projectError);
+    CHECK(originalProject && originalProject->projection()==savedProjection);
+    QFile savedFile(projectPath);
+    CHECK(savedFile.open(QIODevice::ReadOnly));
+    const QByteArray savedBytes=savedFile.readAll();
+    savedFile.close();
+    CHECK(savedBytes.size()>100);
+    const auto invalidPath=projectDir.filePath("Invalid.rebuild");
+    auto rejectFile=[&](const QByteArray &data) {
+        QFile f(invalidPath);
+        if (!f.open(QIODevice::WriteOnly|QIODevice::Truncate) || f.write(data)!=data.size()) return false;
+        f.close();
+        return !rebuild::Document::openProject(invalidPath,&projectError) && !projectError.isEmpty();
+    };
+    CHECK(rejectFile(savedBytes.left(savedBytes.size()-5)));
+    QByteArray corrupted=savedBytes;
+    corrupted[corrupted.size()-1]=char(corrupted.at(corrupted.size()-1)^1);
+    CHECK(rejectFile(corrupted));
+    QByteArray unknownVersion=savedBytes;
+    unknownVersion[11]=2;
+    CHECK(rejectFile(unknownVersion));
+    CHECK(rejectFile(savedBytes+QByteArray("extra")));
+    CHECK(rebuild::Document::discardRecovery(projectPath,&projectError));
+    CHECK(!rebuild::Document::hasRecovery(projectPath));
+    CHECK(rebuild::Document::openProject(projectPath,&projectError)!=nullptr);
+    // Active empty selection differs from no selection after reopening.
+    rebuild::Document emptyMaskProject(32,32);
+    emptyMaskProject.selectAll();
+    CHECK(emptyMaskProject.invertSelection() && emptyMaskProject.selectionBounds().isEmpty());
+    const auto emptyMaskPath=projectDir.filePath("EmptyMask.rebuild");
+    CHECK(emptyMaskProject.saveProject(emptyMaskPath));
+    auto emptyMaskLoaded=rebuild::Document::openProject(emptyMaskPath);
+    CHECK(emptyMaskLoaded && emptyMaskLoaded->hasSelection());
+    CHECK(emptyMaskLoaded->selectionBounds().isEmpty());
+    CHECK(emptyMaskLoaded->selectionCoverage(QPoint(12,12))==0);
+    emptyMaskProject.clearSelection();
+    CHECK(emptyMaskProject.saveProject(emptyMaskPath));
+    emptyMaskLoaded=rebuild::Document::openProject(emptyMaskPath);
+    CHECK(emptyMaskLoaded && !emptyMaskLoaded->hasSelection());
     // Native preset discovery, pressure and persistent favorites.
     rebuild::Document nativeLight(64,64), nativeHeavy(64,64);
     CHECK(nativeLight.initializeBrushPresets());

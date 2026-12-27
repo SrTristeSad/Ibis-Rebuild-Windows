@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
+#include "ProjectFormat.h"
+#include <QSaveFile>
+#include <QFile>
+#include <QFileInfo>
 #include <KoColor.h>
 #include <KoColorSpace.h>
 #include <KoColorSpaceRegistry.h>
@@ -1232,4 +1236,147 @@ QImage Document::projection() const {
     return d->image->projection()->convertToQImage(nullptr, d->image->bounds());
 }
 bool Document::exportPng(const QString &path) const { return projection().save(path, "PNG"); }
+bool Document::saveProject(const QString &path,QString *error) const {
+    if (error) error->clear();
+    if (path.trimmed().isEmpty()) return project::fail(error,"Project path is empty.");
+    d->image->waitForDone();
+    if (d->layers.size()>project::MaxLayers)
+        return project::fail(error,"Too many layers for this project format.");
+    project::Manifest manifest;
+    manifest.size=size();
+    manifest.active=d->active;
+    manifest.guide=d->guide;
+    manifest.symmetry=d->symmetry;
+    manifest.selection=bool(d->selection);
+    const auto properties=layers();
+    const QRect canvas=d->image->bounds();
+    qint64 total=manifest.selection ? project::byteCount(canvas,1) : 0;
+    for (int i=0;i<d->layers.size();++i) {
+        const auto node=d->layers[i];
+        const auto device=node->paintDevice();
+        if (device->pixelSize()!=4 || device->colorSpace()->id()!="RGBA")
+            return project::fail(error,"Only native RGB8 layers are supported in version 1.");
+        project::LayerRecord layer;
+        layer.layer=properties[i];
+        layer.opacityByte=node->opacity();
+        // Preserve allocated tiles and also any nontransparent default pixels
+        // inside the canvas. A canonical empty rectangle requires no allocation.
+        layer.rect=device->extent().united(device->exactBounds()).intersected(canvas);
+        if (layer.rect.isEmpty()) layer.rect=QRect();
+        layer.text=textLayer(i);
+        total+=project::byteCount(layer.rect,4);
+        if (total>project::MaxDecodedBytes)
+            return project::fail(error,"Project pixel data exceeds the 512 MiB format limit.");
+        manifest.layers.append(layer);
+    }
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) return project::fail(error,file.errorString());
+    if (!project::writeManifest(file,manifest,error)) return false;
+    for (int i=0;i<manifest.layers.size();++i) {
+        const QRect area=manifest.layers[i].rect;
+        QByteArray raw(qsizetype(project::byteCount(area,4)),Qt::Uninitialized);
+        if (!raw.isEmpty())
+            d->layers[i]->paintDevice()->readBytes(reinterpret_cast<quint8*>(raw.data()),area);
+        if (!project::writePixels(file,raw,error)) return false;
+    }
+    if (manifest.selection) {
+        const auto mask=d->selection->projection();
+        if (mask->pixelSize()!=1) return project::fail(error,"Unsupported selection mask format.");
+        QByteArray raw(qsizetype(project::byteCount(canvas,1)),Qt::Uninitialized);
+        mask->readBytes(reinterpret_cast<quint8*>(raw.data()),canvas);
+        if (!project::writePixels(file,raw,error)) return false;
+    }
+    if (file.size()>project::MaxFileBytes)
+        return project::fail(error,"Project file exceeds the format limit.");
+    if (!file.commit()) return project::fail(error,file.errorString());
+    return true;
+}
+std::unique_ptr<Document> Document::openProject(const QString &path,QString *error) {
+    if (error) error->clear();
+    const auto reject=[error](const QString &message)->std::unique_ptr<Document> {
+        project::fail(error,message); return {};
+    };
+    if (path.trimmed().isEmpty()) return reject("Project path is empty.");
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return reject(file.errorString());
+    if (file.size()>project::MaxFileBytes) return reject("Project file exceeds the format limit.");
+    project::Manifest manifest;
+    if (!project::readManifest(file,manifest,error)) return {};
+    try {
+        auto result=std::make_unique<Document>(manifest.size.width(),manifest.size.height());
+        auto *impl=result->d.get();
+        if (!result->setGuide(manifest.guide) || !result->setSymmetry(manifest.symmetry))
+            return reject("Invalid drawing guide or symmetry in project.");
+        const auto modes=result->blendModes();
+        const QRect canvas=impl->image->bounds();
+        for (int i=0;i<manifest.layers.size();++i) {
+            const auto &entry=manifest.layers[i];
+            if (!modes.contains(entry.layer.blend)) return reject("Unsupported layer blend mode.");
+            QByteArray raw;
+            if (!project::readPixels(file,project::byteCount(entry.rect,4),raw,error)) return {};
+            if (i>0 && !impl->appendLayer(entry.layer.name)) return reject("Could not restore layer.");
+            impl->image->waitForDone();
+            auto node=impl->layers[i];
+            auto device=node->paintDevice();
+            if (device->pixelSize()!=4 || device->colorSpace()->id()!="RGBA")
+                return reject("Incompatible native layer color space.");
+            if (entry.text) {
+                // Recreate the editable native shape, while retaining the exact
+                // saved cache even when the font environment has changed.
+                const auto prepared=prepareText(*entry.text,canvas);
+                if (!prepared) return reject("Invalid or unavailable text source.");
+                impl->texts.insert(node.data(),prepared->entry);
+            }
+            if (!raw.isEmpty()) device->writeBytes(reinterpret_cast<const quint8*>(raw.constData()),entry.rect);
+            node->setName(entry.layer.name);
+            node->setOpacity(entry.opacityByte);
+            node->setCompositeOpId(entry.layer.blend);
+            node->setAlphaLocked(entry.layer.alphaLocked);
+            node->disableAlphaChannel(entry.layer.alphaInherited);
+            node->setVisible(entry.layer.visible);
+            if (!entry.rect.isEmpty()) node->setDirty(entry.rect);
+        }
+        if (manifest.selection) {
+            QByteArray raw;
+            if (!project::readPixels(file,project::byteCount(canvas,1),raw,error)) return {};
+            impl->selection=impl->newSelection();
+            auto mask=impl->selection->pixelSelection();
+            if (mask->pixelSize()!=1) return reject("Incompatible native selection format.");
+            mask->writeBytes(reinterpret_cast<const quint8*>(raw.constData()),canvas);
+            mask->invalidateOutlineCache();
+            impl->selection->updateProjection();
+        }
+        if (!file.atEnd()) return reject("Unexpected trailing project data.");
+        impl->active=manifest.active;
+        result->clearHistory();
+        impl->refresh();
+        return result;
+    } catch (const std::exception &exception) {
+        return reject(QString::fromUtf8(exception.what()));
+    }
+}
+QString Document::recoveryPath(const QString &projectPath) {
+    return projectPath.trimmed().isEmpty() ? QString() : projectPath+QStringLiteral(".recovery");
+}
+bool Document::saveRecovery(const QString &projectPath,QString *error) const {
+    return saveProject(recoveryPath(projectPath),error);
+}
+std::unique_ptr<Document> Document::openRecovery(const QString &projectPath,QString *error) {
+    return openProject(recoveryPath(projectPath),error);
+}
+bool Document::hasRecovery(const QString &projectPath) {
+    const auto path=recoveryPath(projectPath);
+    return !path.isEmpty() && QFileInfo(path).isFile();
+}
+bool Document::discardRecovery(const QString &projectPath,QString *error) {
+    if (error) error->clear();
+    const auto path=recoveryPath(projectPath);
+    if (path.isEmpty()) return project::fail(error,"Project path is empty.");
+    QFile file(path);
+    if (!file.exists()) return true;
+    if (!file.remove()) return project::fail(error,file.errorString());
+    return true;
+}
+
 }

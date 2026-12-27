@@ -1,0 +1,39 @@
+# Rebuild project format v1
+
+Recommended extension: `.rebuild`. This is an independent format, not KRA,
+PSD or ibisPaint's project format. All multibyte envelope integers are
+unsigned 32-bit big-endian.
+
+1. Eight magic bytes: ASCII `RBLDPRJ` followed by NUL.
+2. Version integer: 1.
+3. Manifest chunk: length, 32-byte SHA-256 of payload, UTF-8 JSON payload.
+4. One pixel chunk per manifest layer in bottom-to-top order: length,
+   32-byte SHA-256 of payload, zlib-compressed payload. Empty rectangles
+   are represented by a zero-length payload and the SHA-256 of empty data.
+5. If the manifest selection flag is true, one similarly encoded chunk of
+   full-canvas selection coverage, one byte per pixel (0–255).
+6. End of file, with no trailing data.
+
+The manifest keys are width, height, active (zero-based layer index),
+pixels (BGRA8), layers, guide, symmetry and selection. Each layer has name,
+visible, opacity (native 0–255 byte), blend (native composite-op ID),
+alphaLocked, alphaInherited, rect (x,y,width,height), and optionally text.
+Text stores Unicode content, fontFamily, fontSize, color/outlineColor
+(#AARRGGBB), outlineWidth, fontWeight, italic, alignment (0–2),
+letterSpacing, lineSpacing, position (x,y), rotation, scaleX and scaleY.
+Guide stores type (0–4), handles (coordinate pairs), visible and snap.
+Symmetry stores center, mirrorX, mirrorY and visible.
+
+Pixel blocks contain raw native BGRA8 bytes, row-major, tightly packed, no
+row padding, for the specified rectangle. All rectangles are inside the
+canvas. Pixels outside the canvas, custom color spaces, font files, undo
+history and external resources are not serialized by v1. Blank layers can
+use rectangle [0,0,0,0]. Transparent pixels in allocated in-canvas tiles are
+retained. No external file references or archive extraction are used.
+
+Limits: canvas 1–8192 pixels on each axis, 1–256 layers, manifest 4 MiB,
+decoded pixel blocks combined 512 MiB, file 600 MiB. The decoder validates
+chunk lengths and hashes, metadata, geometry, supported native blend modes
+and exact decompressed byte counts. These hashes detect accidental damage;
+they are not signatures or proof of authorship. Future versions must use a
+new version field if they change the envelope or incompatible semantics.

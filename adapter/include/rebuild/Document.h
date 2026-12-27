@@ -187,6 +187,17 @@ public:
     bool applyFilter(const FilterRequest &request);
     QImage projection() const;
     bool exportPng(const QString &path) const;
+    // Versioned, independent project format; atomic replacement on save.
+    // Opening constructs a new document; failure never alters an existing one.
+    bool saveProject(const QString &path, QString *error = nullptr) const;
+    static std::unique_ptr<Document> openProject(const QString &path, QString *error = nullptr);
+    // Explicit recovery snapshots use a sidecar instead of overwriting the
+    // main file. The interface can schedule these calls later.
+    static QString recoveryPath(const QString &projectPath);
+    bool saveRecovery(const QString &projectPath, QString *error = nullptr) const;
+    static std::unique_ptr<Document> openRecovery(const QString &projectPath, QString *error = nullptr);
+    static bool hasRecovery(const QString &projectPath);
+    static bool discardRecovery(const QString &projectPath, QString *error = nullptr);
 private:
     struct Impl;
     std::unique_ptr<Impl> d;

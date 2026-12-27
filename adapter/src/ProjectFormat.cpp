@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "ProjectFormat.h"
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QtEndian>
+#include <cmath>
+#include <zlib.h>
+
+namespace rebuild::project {
+namespace {
+const QByteArray Magic("RBLDPRJ\0",8);
+constexpr quint32 Version=1;
+constexpr qint64 MaxManifest=4LL*1024*1024;
+constexpr qint64 MaxBlock=270LL*1024*1024;
+
+bool writeExact(QIODevice &file,const QByteArray &data) {
+    return file.write(data)==data.size();
+}
+bool writeU32(QIODevice &file,quint32 number) {
+    char bytes[4];
+    qToBigEndian(number,bytes);
+    return file.write(bytes,4)==4;
+}
+bool readU32(QIODevice &file,quint32 &number) {
+    const auto bytes=file.read(4);
+    if (bytes.size()!=4) return false;
+    number=qFromBigEndian<quint32>(bytes.constData());
+    return true;
+}
+bool writeChunk(QIODevice &file,const QByteArray &data) {
+    return writeU32(file,quint32(data.size()))
+        && writeExact(file,QCryptographicHash::hash(data,QCryptographicHash::Sha256))
+        && writeExact(file,data);
+}
+bool readChunk(QIODevice &file,qint64 maximum,QByteArray &data) {
+    quint32 length=0;
+    if (!readU32(file,length) || length>maximum || file.bytesAvailable()<qint64(length)+32)
+        return false;
+    const auto hash=file.read(32);
+    data=file.read(length);
+    return hash.size()==32 && data.size()==length
+        && QCryptographicHash::hash(data,QCryptographicHash::Sha256)==hash;
+}
+QJsonArray point(const QPointF &p) { return {p.x(),p.y()}; }
+QJsonArray rect(const QRect &r) { return {r.x(),r.y(),r.width(),r.height()}; }
+bool integer(const QJsonValue &v,int minimum,int maximum,int &result) {
+    if (!v.isDouble()) return false;
+    const double x=v.toDouble();
+    if (!std::isfinite(x) || x<minimum || x>maximum || std::floor(x)!=x) return false;
+    result=int(x); return true;
+}
+bool real(const QJsonValue &v,qreal &result) {
+    if (!v.isDouble() || !std::isfinite(v.toDouble())) return false;
+    result=v.toDouble(); return true;
+}
+bool boolean(const QJsonValue &v,bool &result) {
+    if (!v.isBool()) return false;
+    result=v.toBool(); return true;
+}
+bool string(const QJsonValue &v,int maximum,QString &result) {
+    if (!v.isString() || v.toString().size()>maximum) return false;
+    result=v.toString(); return true;
+}
+bool readPoint(const QJsonValue &v,QPointF &p) {
+    if (!v.isArray()) return false;
+    const auto a=v.toArray(); qreal x,y;
+    if (a.size()!=2 || !real(a[0],x) || !real(a[1],y)) return false;
+    p=QPointF(x,y); return true;
+}
+bool readRect(const QJsonValue &v,const QSize &size,QRect &r) {
+    if (!v.isArray()) return false;
+    const auto a=v.toArray(); int x,y,w,h;
+    if (a.size()!=4 || !integer(a[0],0,size.width(),x) ||
+        !integer(a[1],0,size.height(),y) ||
+        !integer(a[2],0,size.width()-x,w) ||
+        !integer(a[3],0,size.height()-y,h)) return false;
+    if ((w==0 || h==0) && (x!=0 || y!=0 || w!=0 || h!=0)) return false;
+    r=QRect(x,y,w,h); return true;
+}
+bool color(const QJsonValue &v,QColor &c) {
+    QString s;
+    if (!string(v,9,s) || s.size()!=9 || !s.startsWith('#')) return false;
+    c=QColor(s); return c.isValid();
+}
+QJsonObject encodeText(const TextSettings &t) {
+    return {{"content",t.content},{"fontFamily",t.fontFamily},{"fontSize",t.fontSize},
+            {"color",t.color.name(QColor::HexArgb)},{"outlineColor",t.outlineColor.name(QColor::HexArgb)},
+            {"outlineWidth",t.outlineWidth},{"fontWeight",t.fontWeight},{"italic",t.italic},
+            {"alignment",int(t.alignment)},{"letterSpacing",t.letterSpacing},{"lineSpacing",t.lineSpacing},
+            {"position",point(t.position)},{"rotation",t.rotation},{"scaleX",t.scaleX},{"scaleY",t.scaleY}};
+}
+bool decodeText(const QJsonValue &value,TextSettings &t) {
+    if (!value.isObject()) return false;
+    const auto o=value.toObject(); int alignment;
+    if (!string(o["content"],4096,t.content) || !string(o["fontFamily"],256,t.fontFamily)
+        || !real(o["fontSize"],t.fontSize) || !color(o["color"],t.color)
+        || !color(o["outlineColor"],t.outlineColor) || !real(o["outlineWidth"],t.outlineWidth)
+        || !integer(o["fontWeight"],100,900,t.fontWeight) || !boolean(o["italic"],t.italic)
+        || !integer(o["alignment"],0,2,alignment) || !real(o["letterSpacing"],t.letterSpacing)
+        || !real(o["lineSpacing"],t.lineSpacing) || !readPoint(o["position"],t.position)
+        || !real(o["rotation"],t.rotation) || !real(o["scaleX"],t.scaleX) || !real(o["scaleY"],t.scaleY))
+        return false;
+    t.alignment=TextAlignment(alignment); return true;
+}
+QByteArray encodeManifest(const Manifest &m) {
+    QJsonArray layers,handles;
+    for (const auto &r:m.layers) {
+        QJsonObject o{{"name",r.layer.name},{"visible",r.layer.visible},{"opacity",r.opacityByte},
+                      {"blend",r.layer.blend},{"alphaLocked",r.layer.alphaLocked},
+                      {"alphaInherited",r.layer.alphaInherited},{"rect",rect(r.rect)}};
+        if (r.text) o["text"]=encodeText(*r.text);
+        layers.append(o);
+    }
+    for (const auto &p:m.guide.handles) handles.append(point(p));
+    const QJsonObject guide{{"type",int(m.guide.type)},{"handles",handles},
+                            {"visible",m.guide.visible},{"snap",m.guide.snap}};
+    const QJsonObject symmetry{{"center",point(m.symmetry.center)},{"mirrorX",m.symmetry.mirrorX},
+                               {"mirrorY",m.symmetry.mirrorY},{"visible",m.symmetry.visible}};
+    return QJsonDocument(QJsonObject{{"width",m.size.width()},{"height",m.size.height()},
+        {"active",m.active},{"layers",layers},{"guide",guide},{"symmetry",symmetry},
+        {"selection",m.selection},{"pixels","BGRA8"}}).toJson(QJsonDocument::Compact);
+}
+bool decodeManifest(const QByteArray &data,Manifest &m) {
+    QJsonParseError parse;
+    const auto doc=QJsonDocument::fromJson(data,&parse);
+    if (parse.error!=QJsonParseError::NoError || !doc.isObject()) return false;
+    const auto o=doc.object(); int w,h;
+    if (!integer(o["width"],1,8192,w) || !integer(o["height"],1,8192,h) ||
+        o["pixels"].toString()!="BGRA8" || !o["layers"].isArray() ||
+        !boolean(o["selection"],m.selection) || !o["guide"].isObject() ||
+        !o["symmetry"].isObject()) return false;
+    m.size=QSize(w,h);
+    const auto layers=o["layers"].toArray();
+    if (layers.isEmpty() || layers.size()>MaxLayers ||
+        !integer(o["active"],0,int(layers.size())-1,m.active)) return false;
+    qint64 total=m.selection ? qint64(w)*h : 0;
+    for (const auto &value:layers) {
+        if (!value.isObject()) return false;
+        const auto l=value.toObject(); LayerRecord r;
+        if (!string(l["name"],1024,r.layer.name) || r.layer.name.trimmed().isEmpty()
+            || !boolean(l["visible"],r.layer.visible) || !integer(l["opacity"],0,255,r.opacityByte)
+            || !string(l["blend"],128,r.layer.blend) || r.layer.blend.isEmpty()
+            || !boolean(l["alphaLocked"],r.layer.alphaLocked)
+            || !boolean(l["alphaInherited"],r.layer.alphaInherited)
+            || !readRect(l["rect"],m.size,r.rect)) return false;
+        r.layer.opacity=qRound(r.opacityByte*100.0/255);
+        r.layer.text=l.contains("text");
+        if (r.layer.text) {
+            TextSettings t;
+            if (r.layer.alphaLocked || !decodeText(l["text"],t)) return false;
+            r.text=t;
+        }
+        total+=byteCount(r.rect,4);
+        if (total>MaxDecodedBytes) return false;
+        m.layers.append(r);
+    }
+    const auto g=o["guide"].toObject(); int type;
+    if (!integer(g["type"],0,4,type) || !g["handles"].isArray() ||
+        !boolean(g["visible"],m.guide.visible) || !boolean(g["snap"],m.guide.snap)) return false;
+    m.guide.type=GuideType(type);
+    const auto handles=g["handles"].toArray();
+    if (handles.size()>3) return false;
+    for (const auto &v:handles) {
+        QPointF p;
+        if (!readPoint(v,p)) return false;
+        m.guide.handles.append(p);
+    }
+    const auto s=o["symmetry"].toObject();
+    return readPoint(s["center"],m.symmetry.center) &&
+        boolean(s["mirrorX"],m.symmetry.mirrorX) && boolean(s["mirrorY"],m.symmetry.mirrorY)
+        && boolean(s["visible"],m.symmetry.visible);
+}
+}
+
+bool fail(QString *error,const QString &message) {
+    if (error) *error=message;
+    return false;
+}
+qint64 byteCount(const QRect &r,int channels) {
+    return r.isEmpty() ? 0 : qint64(r.width())*r.height()*channels;
+}
+bool writeManifest(QIODevice &file,const Manifest &m,QString *error) {
+    const auto data=encodeManifest(m);
+    Manifest validated;
+    if (data.size()>MaxManifest || !decodeManifest(data,validated))
+        return fail(error,"Project exceeds format limits or contains invalid metadata.");
+    if (!writeExact(file,Magic) || !writeU32(file,Version) || !writeChunk(file,data))
+        return fail(error,"Could not write project header.");
+    return true;
+}
+bool readManifest(QIODevice &file,Manifest &m,QString *error) {
+    quint32 version=0; QByteArray data;
+    if (file.read(Magic.size())!=Magic || !readU32(file,version))
+        return fail(error,"Invalid Rebuild project header.");
+    if (version!=Version) return fail(error,"Unsupported Rebuild project version.");
+    if (!readChunk(file,MaxManifest,data) || !decodeManifest(data,m))
+        return fail(error,"Damaged or invalid project manifest.");
+    return true;
+}
+bool writePixels(QIODevice &file,const QByteArray &raw,QString *error) {
+    if (raw.isEmpty()) return writeChunk(file,{}) || fail(error,"Could not write empty pixel block.");
+    uLongf length=compressBound(uLong(raw.size()));
+    QByteArray compressed(qsizetype(length),Qt::Uninitialized);
+    const int result=compress2(reinterpret_cast<Bytef*>(compressed.data()),&length,
+        reinterpret_cast<const Bytef*>(raw.constData()),uLong(raw.size()),Z_BEST_SPEED);
+    if (result!=Z_OK) return fail(error,"Could not compress project pixels.");
+    compressed.resize(qsizetype(length));
+    return writeChunk(file,compressed) || fail(error,"Could not write pixel block.");
+}
+bool readPixels(QIODevice &file,qint64 expected,QByteArray &raw,QString *error) {
+    QByteArray compressed;
+    if (expected<0 || expected>MaxDecodedBytes ||
+        !readChunk(file,expected ? qMin(MaxBlock,qint64(compressBound(uLong(expected)))) : 0,compressed))
+        return fail(error,"Damaged or oversized project pixel block.");
+    if (!expected) { raw.clear(); return true; }
+    raw.resize(qsizetype(expected));
+    uLongf length=uLongf(expected);
+    uLong sourceLength=uLong(compressed.size());
+    // Unlike an unbounded unpack helper, zlib cannot write past this buffer.
+    if (uncompress2(reinterpret_cast<Bytef*>(raw.data()),&length,
+        reinterpret_cast<const Bytef*>(compressed.constData()),&sourceLength)!=Z_OK
+        || length!=uLongf(expected) || sourceLength!=uLong(compressed.size()))
+        return fail(error,"Pixel block does not match its declared dimensions.");
+    return true;
+}
+}

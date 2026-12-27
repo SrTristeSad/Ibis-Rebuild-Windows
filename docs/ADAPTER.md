@@ -148,7 +148,7 @@ prevent accidental source/projection divergence. Explicit
 `rasterizeTextLayer` discards the editable source and preserves the pixels.
 
 The initial API supports one uniform style per text object. Editable source
-is retained in memory; KRA or project serialization, per-range formatting,
+is retained in memory and in independent project files; KRA interoperability, per-range formatting,
 text-on-path and automatic wrapping are not implemented yet.
 There is no interface dependency or change to the upstream tree.
 
@@ -183,3 +183,31 @@ The image's internal dumb store remains isolated from this explicit
 synchronous stack to avoid double-recording adapter mutations. No interface
 or upstream changes are required. Future work includes a configurable
 memory budget, persistence, and coalescing continuous slider gestures.
+
+
+## Project persistence and recovery
+
+The independent version-1 `.rebuild` format captures the current document,
+not a flattened PNG. It includes canvas dimensions, layer order and exact
+native RGB8 pixels within the canvas, name/visibility/opacity/blend,
+alpha lock and clipping, active layer, editable text settings and the saved
+text projection, selection coverage, rulers and symmetry. Text is rebuilt
+as a native KoSvgTextShape on opening. If fonts differ, the saved pixel cache
+still displays the saved image; a subsequent edit uses the fonts installed
+on the current machine. Undo history is intentionally not serialized.
+
+`saveProject(path, error)` writes a temporary file and atomically replaces
+the target using QSaveFile with direct-write fallback disabled. Failure
+leaves the previous complete file intact. `openProject` returns a new
+document or null rather than altering an existing document. An optional
+error string reports the cause. The loaded document starts with empty
+history and can be edited immediately.
+
+`saveRecovery(projectPath)` atomically writes `projectPath.recovery`.
+`hasRecovery` checks presence (not validity); `openRecovery` validates and
+opens it without touching the main project. `discardRecovery` explicitly
+removes the sidecar. There is no timer or shutdown handler in this layer;
+the future interface will schedule recovery snapshots and decide when to
+offer/discard them.
+
+See [project format](PROJECT_FORMAT.md) for the binary specification.
