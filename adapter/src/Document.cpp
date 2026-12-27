@@ -299,7 +299,7 @@ QDomDocument brushDefinition(const KisPaintOpSettingsSP &settings) {
     return doc;
 }
 BrushPresetOptions readBrushOptions(const KisPaintOpPresetSP &preset) {
-    const auto settings=preset->settings();
+    auto settings=preset->settings();
     const auto doc=brushDefinition(settings);
     const auto tip=doc.firstChildElement("Brush");
     const auto generator=tip.firstChildElement("MaskGenerator");
@@ -1511,7 +1511,8 @@ QString Document::createBrushVariant(const QString &id,const QString &name,const
     QBuffer buffer;buffer.open(QIODevice::ReadWrite);
     if(!preset->saveToDevice(&buffer)||!buffer.seek(0))return {};
     const auto filename="Rebuild-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".kpp";
-    auto stored=KisResourceLocator::instance()->importResourceDeduplicateFileName(ResourceType::PaintOpPresets,filename,&buffer).dynamicCast<KisPaintOpPreset>();
+    KisResourceModel model(ResourceType::PaintOpPresets);
+    auto stored=model.importResource(filename,&buffer,false).dynamicCast<KisPaintOpPreset>();
     if(!supportedPreset(stored)||stored->md5Sum().isEmpty())return {};
     const QString result="preset:"+stored->md5Sum();d->presets.insert(result,stored);return result;
 }
@@ -1534,7 +1535,11 @@ QString Document::importBrushPreset(const QString &path) {
     auto candidate=KisPaintOpPresetSP(new KisPaintOpPreset(QFileInfo(path).fileName()));
     if(!candidate->loadFromDevice(&file,KisGlobalResourcesInterface::instance())||
        !supportedPreset(candidate)||!file.seek(0))return {};
-    auto stored=KisResourceLocator::instance()->importResourceDeduplicateFileName(ResourceType::PaintOpPresets,QFileInfo(path).fileName(),&file).dynamicCast<KisPaintOpPreset>();
+    KisResourceModel model(ResourceType::PaintOpPresets);
+    auto filename=QFileInfo(path).fileName();
+    if(model.importWillOverwriteResource(filename))
+        filename="Rebuild-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".kpp";
+    auto stored=model.importResource(filename,&file,false).dynamicCast<KisPaintOpPreset>();
     if(!supportedPreset(stored)||stored->md5Sum().isEmpty())return {};
     const QString id="preset:"+stored->md5Sum();d->presets.insert(id,stored);return id;
 }
