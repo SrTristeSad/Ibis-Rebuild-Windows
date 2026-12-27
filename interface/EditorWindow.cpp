@@ -1,167 +1,382 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "EditorWindow.h"
-#include <rebuild/Document.h>
+#include "CanvasView.h"
+#include "EditorDialogs.h"
+#include <QApplication>
+#include <QEventLoop>
+#include <exception>
+#include <functional>
+#include <QAction>
+#include <QButtonGroup>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
 #include <QListWidget>
+#include <QMenuBar>
 #include <QMessageBox>
-#include <QMouseEvent>
-#include <QPainter>
-#include <QPainterPath>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <QStatusBar>
+#include <QTabWidget>
+#include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
-#include <functional>
+#include <QPixmap>
+#include <QIcon>
+#include <QKeySequence>
 
 namespace {
-class Canvas final : public QWidget {
-public:
-    Canvas(rebuild::Document &doc, rebuild::Brush &brush) : doc(doc), brush(brush) {
-        setFixedSize(doc.size());
-        setCursor(Qt::CrossCursor);
-    }
-    void reload() { rendered = doc.projection(); update(); }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.fillRect(rect(), QColor("#e6e6e6"));
-        for (int y = 0; y < height(); y += 16)
-            for (int x = 0; x < width(); x += 16)
-                if ((x/16+y/16)%2) p.fillRect(x,y,16,16,QColor("#c6c6c6"));
-        p.drawImage(0,0,rendered);
-        // Gesture feedback only, never saved or used as the document's raster.
-        if (!points.isEmpty()) {
-            p.setRenderHint(QPainter::Antialiasing);
-            QColor color = gesture.eraser ? QColor("#777777") : gesture.color;
-            color.setAlphaF(gesture.opacity / 100.0 * 0.65);
-            p.setPen(QPen(color,gesture.size,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-            if (points.size() == 1) p.drawPoint(points.first());
-            else p.drawPolyline(points.constData(), points.size());
-        }
-    }
-    void mousePressEvent(QMouseEvent *e) override {
-        if (e->button() != Qt::LeftButton) return;
-        gesture = brush;
-        target = doc.activeLayer();
-        points = {bounded(e->position())}; update();
-    }
-    void mouseMoveEvent(QMouseEvent *e) override {
-        if (points.isEmpty() || !(e->buttons() & Qt::LeftButton)) return;
-        points.append(bounded(e->position())); update();
-    }
-    void mouseReleaseEvent(QMouseEvent *e) override {
-        if (points.isEmpty() || e->button() != Qt::LeftButton) return;
-        points.append(bounded(e->position()));
-        if (target == doc.activeLayer()) doc.stroke(points,gesture);
-        points.clear(); reload();
-    }
-private:
-    QPointF bounded(QPointF p) const {
-        return {qBound(0.0,p.x(),width()-1.0),qBound(0.0,p.y(),height()-1.0)};
-    }
-    rebuild::Document &doc;
-    rebuild::Brush &brush;
-    rebuild::Brush gesture;
-    QVector<QPointF> points;
-    int target = -1;
-    QImage rendered;
-};
+using Tool=CanvasView::Tool;
+QPushButton *button(const QString &text,const QString &name={}) {
+    auto *b=new QPushButton(text);if(!name.isEmpty())b->setObjectName(name);return b;
+}
+QIcon swatch(const QColor &color) {QPixmap p(22,22);p.fill(color);return QIcon(p);}
+QSpinBox *spin(int lo,int hi,int value,const QString &suffix={}) {
+    auto *s=new QSpinBox;s->setRange(lo,hi);s->setValue(value);s->setSuffix(suffix);return s;
+}
 }
 struct EditorWindow::Ui {
-    rebuild::Document document{1024,768};
-    rebuild::Brush brush;
-    Canvas *canvas = nullptr;
-    QListWidget *layers = nullptr;
-    QCheckBox *visible = nullptr, *alpha = nullptr;
-    QSlider *layerOpacity = nullptr;
-    QComboBox *blend = nullptr;
-    QPushButton *color = nullptr;
+    std::unique_ptr<rebuild::Document> document=std::make_unique<rebuild::Document>(1024,768);
+    QString path;bool dirty=false;
+    CanvasView *canvas=nullptr;
+    Tool tool=Tool::Brush;
+    QButtonGroup *tools=nullptr;
+    QListWidget *layers=nullptr,*history=nullptr;
+    QCheckBox *visible=nullptr,*alpha=nullptr,*clip=nullptr;
+    QSpinBox *layerOpacity=nullptr;
+    QComboBox *blend=nullptr,*colors=nullptr;
+    QPushButton *color=nullptr,*preset=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr;
+    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr;
+    QLabel *zoomLabel=nullptr,*info=nullptr;
+    QAction *undo=nullptr,*redo=nullptr;
+    QStringList recentColors,favoriteColors;
+    bool presetsLoaded=false;
 };
-EditorWindow::EditorWindow() : ui(std::make_unique<Ui>()) {
-    setWindowTitle(tr("Rebuild Studio"));
-    resize(1200,850);
-    auto *root = new QWidget;
-    setCentralWidget(root);
-    auto *outer = new QVBoxLayout(root);
-    auto *toolbar = new QHBoxLayout;
-    outer->addLayout(toolbar);
-    auto *brush = new QPushButton(tr("Brush"));
-    auto *eraser = new QPushButton(tr("Eraser"));
-    brush->setCheckable(true); eraser->setCheckable(true);
-    brush->setChecked(true);
-    toolbar->addWidget(brush); toolbar->addWidget(eraser);
-    connect(brush,&QPushButton::clicked,this,[this,brush,eraser]{
-        ui->brush.eraser=false; brush->setChecked(true); eraser->setChecked(false);
+EditorWindow::EditorWindow():ui(std::make_unique<Ui>()) {
+    resize(1280,850);setMinimumSize(800,540);
+    // Original neutral workspace, prioritizing canvas area and context controls.
+    setStyleSheet(R"(
+QMainWindow { background:#303640; }
+QWidget#workspace, QWidget#sidePanel, QWidget#toolRail, QWidget#contextBar { background:#303640; color:#e8ebef; }
+QLabel { color:#e8ebef; } QMenuBar { background:#303640; color:#e8ebef; }
+QMenuBar::item:selected { background:#485868; } QMenu { background:#f2f4f5; color:#18222d; }
+QPushButton, QToolButton { background:#414a57; color:#f1f4f7; border:1px solid #505b69; border-radius:5px; padding:6px; }
+QPushButton:hover, QToolButton:hover { background:#526477; }
+QPushButton:checked, QToolButton:checked { background:#167a91; border-color:#62c6d8; }
+QPushButton:disabled { color:#858d96; background:#353d46; }
+QListWidget { background:#252b34; color:#e6edf2; border:1px solid #4b5461; border-radius:4px; }
+QListWidget::item:selected { background:#275d72; color:white; }
+QTabBar::tab { background:#424c59; color:#e6edf2; padding:7px 12px; }
+QTabBar::tab:selected { background:#167a91; }
+QCheckBox { color:#e6edf2; } QStatusBar { color:#dce6eb; background:#303640; }
+QDialog QLabel, QDialog QCheckBox { color:#26313c; }
+)");
+    auto *root=new QWidget;root->setObjectName("workspace");setCentralWidget(root);
+    auto *outer=new QVBoxLayout(root);outer->setContentsMargins(8,8,8,4);outer->setSpacing(6);
+    auto *context=new QWidget;context->setObjectName("contextBar");auto *top=new QHBoxLayout(context);top->setContentsMargins(0,0,0,0);outer->addWidget(context);
+    auto *undoButton=button("↶ Desfazer","undoButton"),*redoButton=button("↷ Refazer","redoButton");
+    top->addWidget(undoButton);top->addWidget(redoButton);
+    ui->color=button("Cor","colorButton");top->addWidget(ui->color);
+    connect(ui->color,&QPushButton::clicked,this,[this]{auto c=QColorDialog::getColor(ui->canvas->brush.color,this,"Cor",QColorDialog::ShowAlphaChannel);if(c.isValid())setColor(c);});
+    ui->colors=new QComboBox;ui->colors->setToolTip("Cores recentes e favoritas");top->addWidget(ui->colors);
+    ui->favoriteColors=QSettings().value("colors/favorites").toStringList();
+    connect(ui->colors,qOverload<int>(&QComboBox::activated),this,[this](int i){const QColor c(ui->colors->itemData(i).toString());if(c.isValid())setColor(c);});
+    auto *fav=button("☆");fav->setToolTip("Adicionar/remover cor dos favoritos");top->addWidget(fav);
+    connect(fav,&QPushButton::clicked,this,[this]{const auto value=ui->canvas->brush.color.name(QColor::HexArgb);
+        if(ui->favoriteColors.contains(value))ui->favoriteColors.removeAll(value);else ui->favoriteColors.prepend(value);
+        QSettings().setValue("colors/favorites",ui->favoriteColors);setColor(ui->canvas->brush.color);});
+    auto *optionsLayout=new QHBoxLayout;outer->addLayout(optionsLayout);
+    ui->brushOptions=new QWidget;auto *brushLayout=new QHBoxLayout(ui->brushOptions);brushLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->brushOptions);
+    ui->preset=button("Pincel básico","presetButton");brushLayout->addWidget(ui->preset);connect(ui->preset,&QPushButton::clicked,this,&EditorWindow::choosePreset);
+    auto *size=spin(1,512,12," px"),*opacity=spin(0,100,100,"%"),*stabilization=spin(0,100,0,"%");
+    size->setObjectName("brushSize");brushLayout->addWidget(new QLabel("Tamanho"));brushLayout->addWidget(size);
+    brushLayout->addWidget(new QLabel("Opacidade"));brushLayout->addWidget(opacity);
+    brushLayout->addWidget(new QLabel("Estabilização"));brushLayout->addWidget(stabilization);
+    connect(size,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.size=v;});
+    connect(opacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.opacity=v;});
+    connect(stabilization,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->stabilization=v;});
+    ui->bucketOptions=new QWidget;auto *bucketLayout=new QHBoxLayout(ui->bucketOptions);bucketLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->bucketOptions);
+    auto *threshold=spin(0,255,0);auto *merged=new QCheckBox("Todas as camadas");merged->setChecked(true);
+    bucketLayout->addWidget(new QLabel("Tolerância"));bucketLayout->addWidget(threshold);bucketLayout->addWidget(merged);
+    connect(threshold,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->threshold=v;});
+    connect(merged,&QCheckBox::toggled,this,[this](bool v){ui->canvas->sampleMerged=v;});
+    auto *fill=button("Preencher");bucketLayout->addWidget(fill);
+    connect(fill,&QPushButton::clicked,this,[this]{if(ui->document->fill(ui->canvas->brush.color,ui->canvas->brush.opacity))changed();else warn("Camada não pode ser preenchida.");});
+    ui->selectionOptions=new QWidget;auto *selectLayout=new QHBoxLayout(ui->selectionOptions);selectLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->selectionOptions);
+    auto *all=button("Tudo","selectAll"),*invert=button("Inverter","invertSelection"),*clear=button("Limpar","clearSelection"),*transform=button("Transformar");
+    for(auto *b:{all,invert,clear,transform})selectLayout->addWidget(b);
+    connect(all,&QPushButton::clicked,this,[this]{ui->document->selectAll();changed();});
+    connect(invert,&QPushButton::clicked,this,[this]{if(ui->document->invertSelection())changed();else warn("Faça uma seleção primeiro.");});
+    connect(clear,&QPushButton::clicked,this,[this]{ui->document->clearSelection();changed();});
+    connect(transform,&QPushButton::clicked,this,[this]{
+        QDialog d(this);d.setWindowTitle("Transformar seleção");auto *form=new QFormLayout(&d);
+        auto *scale=new QDoubleSpinBox;scale->setRange(0.05,4);scale->setValue(1);scale->setDecimals(2);form->addRow("Escala",scale);
+        auto *angle=spin(-360,360,0,"°");form->addRow("Rotação",angle);
+        auto *actions=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(actions);
+        connect(actions,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(actions,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+        if(d.exec()==QDialog::Accepted){if(ui->document->transformSelection({},scale->value(),scale->value(),angle->value()))changed();else warn("Seleção não pode ser transformada.");}
     });
-    connect(eraser,&QPushButton::clicked,this,[this,brush,eraser]{
-        ui->brush.eraser=true; eraser->setChecked(true); brush->setChecked(false);
+    ui->textOptions=new QWidget;auto *textLayout=new QHBoxLayout(ui->textOptions);textLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->textOptions);
+    auto *newText=button("+ Texto");textLayout->addWidget(newText);
+    connect(newText,&QPushButton::clicked,this,[this]{editTextAt(QPointF(24,48),true);});
+    optionsLayout->addStretch();top->addStretch();
+    auto *body=new QHBoxLayout;outer->addLayout(body,1);body->setSpacing(6);
+    auto *rail=new QWidget;rail->setObjectName("toolRail");rail->setFixedWidth(112);
+    auto *railLayout=new QVBoxLayout(rail);railLayout->setContentsMargins(0,0,0,0);body->addWidget(rail);
+    ui->tools=new QButtonGroup(this);ui->tools->setExclusive(true);
+    struct ToolItem {Tool tool;const char *label;const char *key;const char *name;};
+    const ToolItem items[]={{Tool::Brush,"Pincel","B","toolBrush"},{Tool::Eraser,"Borracha","E","toolEraser"},
+        {Tool::Bucket,"Preencher","G","toolBucket"},{Tool::Picker,"Conta-gotas","I","toolPicker"},
+        {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
+        {Tool::Text,"Texto","T","toolText"},{Tool::Pan,"Navegar","H","toolPan"}};
+    for(const auto &item:items){
+        auto *b=button(QString::fromUtf8(item.label),item.name);b->setCheckable(true);b->setShortcut(QKeySequence(QString::fromLatin1(item.key)));
+        b->setToolTip(QString("%1 (%2)").arg(QString::fromUtf8(item.label),QString::fromLatin1(item.key)));ui->tools->addButton(b,int(item.tool));railLayout->addWidget(b);
+    }
+    railLayout->addStretch();
+    auto *guide=button("Réguas"),*symmetry=button("Simetria"),*effect=button("Filtros");
+    railLayout->addWidget(guide);railLayout->addWidget(symmetry);railLayout->addWidget(effect);
+    connect(guide,&QPushButton::clicked,this,[this]{if(auto g=editor::editGuide(this,ui->document->size(),ui->document->guide())){if(ui->document->setGuide(*g))changed();else warn("Geometria da régua inválida.");}});
+    connect(symmetry,&QPushButton::clicked,this,[this]{if(auto s=editor::editSymmetry(this,ui->document->size(),ui->document->symmetry())){if(ui->document->setSymmetry(*s))changed();else warn("Centro da simetria inválido.");}});
+    connect(effect,&QPushButton::clicked,this,[this]{auto r=editor::chooseFilter(this,*ui->document,[this](const QImage &p){ui->canvas->reload(p);});
+        if(r){if(ui->document->applyFilter(*r))changed();else warn("Não foi possível aplicar o efeito.");}});
+    ui->canvas=new CanvasView;body->addWidget(ui->canvas,1);ui->canvas->changed=[this]{changed();};
+    ui->canvas->picked=[this](QColor c){if(c.isValid())setColor(c);};
+    ui->canvas->textRequested=[this](QPointF p){editTextAt(p);};ui->canvas->rejected=[this](QString m){warn(m);};
+    connect(ui->tools,&QButtonGroup::idClicked,this,[this](int id){
+        ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);
+        ui->brushOptions->setVisible(ui->tool==Tool::Brush||ui->tool==Tool::Eraser);
+        ui->bucketOptions->setVisible(ui->tool==Tool::Bucket||ui->tool==Tool::Picker);
+        ui->selectionOptions->setVisible(ui->tool==Tool::Select||ui->tool==Tool::Move);
+        ui->textOptions->setVisible(ui->tool==Tool::Text);
+        statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);
     });
-    ui->color = new QPushButton(tr("Color"));
-    ui->color->setStyleSheet("border-bottom: 4px solid black");
-    toolbar->addWidget(ui->color);
-    connect(ui->color,&QPushButton::clicked,this,[this]{
-        auto c=QColorDialog::getColor(ui->brush.color,this);
-        if (c.isValid()) { ui->brush.color=c; ui->color->setStyleSheet("border-bottom: 4px solid "+c.name()); }
-    });
-    auto *size = new QSpinBox; size->setRange(1,512); size->setValue(12); size->setSuffix(" px");
-    toolbar->addWidget(new QLabel(tr("Size"))); toolbar->addWidget(size);
-    connect(size,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->brush.size=v;});
-    auto *opacity = new QSpinBox; opacity->setRange(0,100); opacity->setValue(100); opacity->setSuffix("%");
-    toolbar->addWidget(new QLabel(tr("Brush opacity"))); toolbar->addWidget(opacity);
-    connect(opacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->brush.opacity=v;});
-    toolbar->addStretch();
-    auto *save = new QPushButton(tr("Export PNG")); toolbar->addWidget(save);
-    connect(save,&QPushButton::clicked,this,[this]{
-        auto path=QFileDialog::getSaveFileName(this,tr("Export image"),QString(),"PNG (*.png)");
-        if (path.isEmpty()) return;
-        if (!path.endsWith(".png",Qt::CaseInsensitive)) path += ".png";
-        if (!ui->document.exportPng(path)) QMessageBox::warning(this,tr("Export failed"),tr("Could not write image."));
-    });
-
-    auto *body = new QHBoxLayout; outer->addLayout(body,1);
-    auto *scroll = new QScrollArea; scroll->setAlignment(Qt::AlignCenter);
-    ui->canvas = new Canvas(ui->document,ui->brush); scroll->setWidget(ui->canvas); body->addWidget(scroll,1);
-    auto *panel = new QWidget; panel->setFixedWidth(245);
-    auto *controls = new QVBoxLayout(panel); body->addWidget(panel);
-    controls->addWidget(new QLabel(tr("Layers")));
-    ui->layers = new QListWidget; controls->addWidget(ui->layers,1);
-    auto *add = new QPushButton(tr("Add paint layer")); controls->addWidget(add);
-    ui->visible = new QCheckBox(tr("Visible")); controls->addWidget(ui->visible);
-    ui->alpha = new QCheckBox(tr("Alpha lock")); controls->addWidget(ui->alpha);
-    controls->addWidget(new QLabel(tr("Layer opacity")));
-    ui->layerOpacity = new QSlider(Qt::Horizontal); ui->layerOpacity->setRange(0,100); controls->addWidget(ui->layerOpacity);
-    ui->blend = new QComboBox; ui->blend->addItems(ui->document.blendModes()); controls->addWidget(ui->blend);
-    connect(add,&QPushButton::clicked,this,[this]{
-        ui->document.addLayer(tr("Paint layer %1").arg(ui->document.layers().size()+1)); refresh();
-    });
-    connect(ui->layers,&QListWidget::currentRowChanged,this,[this](int row){
-        if (ui->document.selectLayer(ui->document.layers().size()-1-row)) refresh();
-    });
-    connect(ui->visible,&QCheckBox::toggled,this,[this](bool v){ui->document.setLayerVisible(ui->document.activeLayer(),v); refresh();});
-    connect(ui->alpha,&QCheckBox::toggled,this,[this](bool v){ui->document.setLayerAlphaLocked(ui->document.activeLayer(),v); refresh();});
-    connect(ui->layerOpacity,&QSlider::valueChanged,this,[this](int v){ui->document.setLayerOpacity(ui->document.activeLayer(),v); ui->canvas->reload();});
-    connect(ui->blend,&QComboBox::currentTextChanged,this,[this](const QString &s){ui->document.setLayerBlend(ui->document.activeLayer(),s); ui->canvas->reload();});
-    refresh();
+    // Tabs keep layers and history reachable without squeezing the canvas.
+    auto *panel=new QWidget;panel->setObjectName("sidePanel");panel->setMinimumWidth(235);panel->setMaximumWidth(285);
+    auto *side=new QVBoxLayout(panel);side->setContentsMargins(0,0,0,0);body->addWidget(panel);
+    auto *tabs=new QTabWidget;side->addWidget(tabs,1);
+    auto *layerPage=new QWidget;auto *layerLayout=new QVBoxLayout(layerPage);layerLayout->setContentsMargins(5,5,5,5);tabs->addTab(layerPage,"Camadas");
+    ui->layers=new QListWidget;ui->layers->setObjectName("layerList");ui->layers->setIconSize(QSize(44,44));layerLayout->addWidget(ui->layers,1);
+    auto *row=new QHBoxLayout;layerLayout->addLayout(row);
+    auto *add=button("+","addLayer"),*rename=button("Nome"),*del=button("−","removeLayer");ui->remove=del;
+    ui->raise=button("↑","raiseLayer");ui->lower=button("↓","lowerLayer");
+    for(auto *b:{add,rename,del,ui->raise,ui->lower})row->addWidget(b);
+    add->setToolTip("Nova camada de pintura");del->setToolTip("Excluir camada");ui->raise->setToolTip("Subir camada");ui->lower->setToolTip("Descer camada");
+    ui->textEdit=button("Editar texto","editText");layerLayout->addWidget(ui->textEdit);ui->visible=new QCheckBox("Visível");ui->alpha=new QCheckBox("Bloquear alfa");ui->clip=new QCheckBox("Recortar à camada inferior");
+    ui->visible->setObjectName("layerVisible");ui->alpha->setObjectName("alphaLock");ui->clip->setObjectName("layerClip");
+    layerLayout->addWidget(ui->visible);layerLayout->addWidget(ui->alpha);layerLayout->addWidget(ui->clip);
+    auto *properties=new QFormLayout;layerLayout->addLayout(properties);
+    ui->layerOpacity=spin(0,100,100,"%");ui->layerOpacity->setObjectName("layerOpacity");properties->addRow("Opacidade",ui->layerOpacity);
+    ui->blend=new QComboBox;ui->blend->setObjectName("blendMode");properties->addRow("Mesclagem",ui->blend);
+    auto *historyPage=new QWidget;auto *historyLayout=new QVBoxLayout(historyPage);ui->history=new QListWidget;ui->history->setObjectName("historyList");historyLayout->addWidget(ui->history);
+    tabs->addTab(historyPage,"Histórico");
+    connect(add,&QPushButton::clicked,this,[this]{if(ui->document->addLayer(QString("Camada %1").arg(ui->document->layers().size()+1)))changed();});
+    connect(rename,&QPushButton::clicked,this,[this]{int i=ui->document->activeLayer();bool ok=false;auto n=QInputDialog::getText(this,"Renomear camada","Nome",QLineEdit::Normal,ui->document->layers()[i].name,&ok);if(ok){if(ui->document->renameLayer(i,n))changed();else warn("Nome inválido.");}});
+    connect(del,&QPushButton::clicked,this,[this]{if(ui->document->removeLayer(ui->document->activeLayer()))changed();else warn("Mantenha pelo menos uma camada de pintura.");});
+    connect(ui->raise,&QPushButton::clicked,this,[this]{int i=ui->document->activeLayer();if(ui->document->moveLayer(i,i+1))changed();});
+    connect(ui->lower,&QPushButton::clicked,this,[this]{int i=ui->document->activeLayer();if(ui->document->moveLayer(i,i-1))changed();});
+    connect(ui->layers,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->selectLayer(ui->document->layers().size()-1-row))refresh();});
+    connect(ui->layers,&QListWidget::itemDoubleClicked,this,[this,rename](QListWidgetItem*){if(ui->document->isTextLayer(ui->document->activeLayer()))editTextAt({});else rename->click();});
+    connect(ui->textEdit,&QPushButton::clicked,this,[this]{editTextAt({});});
+    connect(ui->visible,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerVisible(ui->document->activeLayer(),v))changed();else refresh();});
+    connect(ui->alpha,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerAlphaLocked(ui->document->activeLayer(),v))changed();else refresh();});
+    connect(ui->clip,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerClipping(ui->document->activeLayer(),v))changed();else refresh();});
+    connect(ui->layerOpacity,&QSpinBox::editingFinished,this,[this]{if(ui->document->layers()[ui->document->activeLayer()].opacity==ui->layerOpacity->value())return;if(ui->document->setLayerOpacity(ui->document->activeLayer(),ui->layerOpacity->value()))changed();else refresh();});
+    connect(ui->blend,&QComboBox::currentTextChanged,this,[this](const QString &s){if(ui->document->setLayerBlend(ui->document->activeLayer(),s))changed();else refresh();});
+    connect(ui->history,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->goToHistory(row)){changed();}});
+    auto *file=menuBar()->addMenu("Arquivo");auto *edit=menuBar()->addMenu("Editar");auto *layer=menuBar()->addMenu("Camada");
+    auto action=[this](QMenu *menu,const QString &label,const QKeySequence &keys,const std::function<void()> &fn){
+        auto *a=menu->addAction(label);a->setShortcut(keys);connect(a,&QAction::triggered,this,fn);return a;};
+    action(file,"Novo",QKeySequence::New,[this]{newProject();});
+    action(file,"Abrir projeto",QKeySequence::Open,[this]{openProject();});
+    action(file,"Abrir imagem",{},[this]{openImage();});
+    action(file,"Salvar projeto",QKeySequence::Save,[this]{saveProject();});
+    action(file,"Salvar como",QKeySequence::SaveAs,[this]{saveProject(true);});
+    action(file,"Exportar imagem",QKeySequence("Ctrl+Shift+E"),[this]{exportImage();});
+    action(file,"Importar como camada",{},[this]{auto p=QFileDialog::getOpenFileName(this,"Importar camada",{},"Imagens (*.png *.jpg *.jpeg *.webp *.psd)");if(p.isEmpty())return;QString e;QStringList w;if(ui->document->importImageLayer(p,{},&e,&w)){changed();if(!w.isEmpty())warn(w.join("\n"));}else warn(e);});
+    ui->undo=action(edit,"Desfazer",QKeySequence::Undo,[this]{if(ui->document->undo())changed();});
+    ui->redo=action(edit,"Refazer",QKeySequence::Redo,[this]{if(ui->document->redo())changed();});
+    connect(undoButton,&QPushButton::clicked,ui->undo,&QAction::trigger);connect(redoButton,&QPushButton::clicked,ui->redo,&QAction::trigger);
+    connect(ui->undo,&QAction::changed,this,[this,undoButton]{undoButton->setEnabled(ui->undo->isEnabled());});
+    connect(ui->redo,&QAction::changed,this,[this,redoButton]{redoButton->setEnabled(ui->redo->isEnabled());});
+    action(layer,"Nova camada de pintura",{},[add]{add->click();});
+    action(layer,"Novo texto",{},[this]{editTextAt(QPointF(24,48),true);});
+    action(layer,"Rasterizar texto",{},[this]{if(!ui->document->isTextLayer(ui->document->activeLayer()))return;
+        if(QMessageBox::question(this,"Rasterizar","O texto deixará de ser editável. Continuar?")==QMessageBox::Yes && ui->document->rasterizeTextLayer(ui->document->activeLayer()))changed();});
+    auto *zoomOut=button("−"),*zoomIn=button("+"),*fit=button("Ajustar");
+    ui->zoomLabel=new QLabel;ui->info=new QLabel;
+    statusBar()->addWidget(ui->info,1);statusBar()->addPermanentWidget(zoomOut);statusBar()->addPermanentWidget(ui->zoomLabel);statusBar()->addPermanentWidget(zoomIn);statusBar()->addPermanentWidget(fit);
+    ui->canvas->zoomChanged=[this]{ui->zoomLabel->setText(QString("%1%").arg(qRound(ui->canvas->zoom()*100)));};
+    connect(zoomOut,&QPushButton::clicked,this,[this]{ui->canvas->setZoom(ui->canvas->zoom()/1.25);});connect(zoomIn,&QPushButton::clicked,this,[this]{ui->canvas->setZoom(ui->canvas->zoom()*1.25);});connect(fit,&QPushButton::clicked,ui->canvas,&CanvasView::fitCanvas);
+    auto *recovery=new QTimer(this);recovery->setInterval(120000);
+    connect(recovery,&QTimer::timeout,this,[this]{if(ui->dirty&&!ui->path.isEmpty()){QString error;if(!ui->document->saveRecovery(ui->path,&error))warn("Recuperação: "+error);}});recovery->start();
+    ui->canvas->setDocument(ui->document.get());ui->tools->button(int(Tool::Brush))->click();setColor(Qt::black);refresh();
 }
-void EditorWindow::refresh() {
-    const QSignalBlocker l(ui->layers), v(ui->visible), a(ui->alpha), o(ui->layerOpacity), b(ui->blend);
-    const auto layers=ui->document.layers();
+void EditorWindow::warn(const QString &message){statusBar()->showMessage(message,9000);}
+void EditorWindow::changed(){ui->dirty=true;refresh();}
+void EditorWindow::refresh(){
+    const QSignalBlocker l(ui->layers),h(ui->history),v(ui->visible),a(ui->alpha),c(ui->clip),o(ui->layerOpacity),b(ui->blend);
+    const auto layers=ui->document->layers();const int index=ui->document->activeLayer();
     ui->layers->clear();
-    for (int i=layers.size()-1;i>=0;--i) ui->layers->addItem(layers[i].name+(layers[i].visible ? "" : tr(" (hidden)")));
-    const int index=ui->document.activeLayer();
+    for(int i=layers.size()-1;i>=0;--i){
+        const auto &layer=layers[i];
+        auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(ui->document->layerThumbnail(i,QSize(44,44)))),
+            (layer.text?QStringLiteral("T  "):QString())+layer.name+(layer.visible?QString():QStringLiteral("  (oculta)")),ui->layers);
+        item->setToolTip(layer.text?"Duplo clique para editar o texto":"Duplo clique para renomear");
+    }
     ui->layers->setCurrentRow(layers.size()-1-index);
-    const auto &layer=layers[index];
-    ui->visible->setChecked(layer.visible);
-    ui->alpha->setChecked(layer.alphaLocked);
-    ui->layerOpacity->setValue(layer.opacity);
-    ui->blend->setCurrentText(layer.blend);
+    const auto &layer=layers[index];ui->visible->setChecked(layer.visible);ui->alpha->setChecked(layer.alphaLocked);
+    ui->alpha->setEnabled(!layer.text);ui->clip->setChecked(layer.alphaInherited);ui->clip->setEnabled(index>0);
+    ui->layerOpacity->setValue(layer.opacity);if(ui->blend->count()==0)ui->blend->addItems(ui->document->blendModes());ui->blend->setCurrentText(layer.blend);
+    ui->textEdit->setVisible(layer.text);ui->raise->setEnabled(index<layers.size()-1);ui->lower->setEnabled(index>0);
+    ui->remove->setEnabled(layers.size()>1);
+    ui->history->clear();ui->history->addItem("Estado inicial");
+    for(const auto &entry:ui->document->history()){
+        auto *item=new QListWidgetItem(entry.label,ui->history);
+        if(!entry.applied)item->setForeground(QColor("#8797a5"));
+    }
+    ui->history->setCurrentRow(ui->document->historyIndex());
+    ui->undo->setEnabled(ui->document->canUndo());ui->redo->setEnabled(ui->document->canRedo());
+    const QString name=ui->path.isEmpty()?"Sem título":QFileInfo(ui->path).fileName();
+    setWindowTitle(name+(ui->dirty?" *":"")+" — Rebuild Studio");
+    ui->info->setText(QString("%1 × %2  ·  %3 camadas").arg(ui->document->size().width()).arg(ui->document->size().height()).arg(layers.size()));
     ui->canvas->reload();
 }
-EditorWindow::~EditorWindow() = default;
+void EditorWindow::setColor(QColor color){
+    if(!color.isValid())return;ui->canvas->brush.color=color;
+    ui->color->setIcon(swatch(color));ui->color->setToolTip(color.name(QColor::HexArgb));
+    const auto str=color.name(QColor::HexArgb);ui->recentColors.removeAll(str);ui->recentColors.prepend(str);
+    while(ui->recentColors.size()>12)ui->recentColors.removeLast();
+    const QSignalBlocker blocker(ui->colors);ui->colors->clear();
+    for(const auto &value:ui->favoriteColors)ui->colors->addItem(swatch(QColor(value)),"★ "+value,value);
+    for(const auto &value:ui->recentColors)if(!ui->favoriteColors.contains(value))ui->colors->addItem(swatch(QColor(value)),value,value);
+    ui->colors->setCurrentIndex(ui->colors->findData(str));
+}
+void EditorWindow::editTextAt(QPointF position,bool forceNew){
+    const int index=ui->document->activeLayer();
+    const auto existing=forceNew?std::optional<rebuild::TextSettings>{}:ui->document->textLayer(index);
+    rebuild::TextSettings initial=existing.value_or(rebuild::TextSettings{});
+    if(!existing){initial.position=position;initial.color=ui->canvas->brush.color;}
+    auto text=editor::editText(this,ui->document->fontFamilies(),initial);
+    if(!text)return;
+    const bool ok=existing?ui->document->setTextLayer(index,*text):ui->document->addTextLayer("Texto",*text);
+    if(ok)changed();else warn("Propriedades de texto inválidas.");
+}
+void EditorWindow::choosePreset(){
+    if(!ui->presetsLoaded){
+        statusBar()->showMessage("Carregando os recursos nativos de pincel…");
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        try {ui->presetsLoaded=ui->document->initializeBrushPresets();}
+        catch(...){QApplication::restoreOverrideCursor();warn("Falha ao carregar os recursos nativos.");return;}
+        QApplication::restoreOverrideCursor();
+        if(!ui->presetsLoaded){warn("Pincéis nativos indisponíveis; o pincel básico continua disponível.");return;}
+    }
+    QDialog dialog(this);dialog.setWindowTitle("Pincéis");dialog.resize(400,520);auto *layout=new QVBoxLayout(&dialog);
+    auto *onlyFavorites=new QCheckBox("Somente favoritos");layout->addWidget(onlyFavorites);
+    auto *list=new QListWidget;list->setIconSize(QSize(52,52));layout->addWidget(list,1);
+    auto *favorite=button("Alternar favorito");layout->addWidget(favorite);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    auto populate=[&](const QString &selected){
+        list->clear();auto *basic=new QListWidgetItem("Pincel básico",list);basic->setData(Qt::UserRole,QString());
+        list->setCurrentItem(basic);
+        for(const auto &preset:ui->document->brushPresets(onlyFavorites->isChecked())){
+            auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(preset.thumbnail)),(preset.favorite?"★ ":"")+preset.name,list);
+            item->setData(Qt::UserRole,preset.id);item->setData(Qt::UserRole+1,preset.favorite);
+            if(preset.id==selected)list->setCurrentItem(item);
+        }
+    };
+    populate(ui->canvas->preset);
+    connect(onlyFavorites,&QCheckBox::toggled,&dialog,[&]{const auto id=list->currentItem()?list->currentItem()->data(Qt::UserRole).toString():QString();populate(id);});
+    connect(favorite,&QPushButton::clicked,&dialog,[&]{auto *item=list->currentItem();if(!item)return;const auto id=item->data(Qt::UserRole).toString();
+        if(!id.isEmpty()){if(ui->document->setBrushFavorite(id,!item->data(Qt::UserRole+1).toBool()))populate(id);else warn("Não foi possível salvar o favorito.");}});
+    connect(list,&QListWidget::itemDoubleClicked,&dialog,[&](QListWidgetItem*){dialog.accept();});
+    if(dialog.exec()==QDialog::Accepted&&list->currentItem()){
+        ui->canvas->preset=list->currentItem()->data(Qt::UserRole).toString();
+        ui->preset->setText(list->currentItem()->text());ui->preset->setToolTip(list->currentItem()->text());
+    }
+}
+void EditorWindow::replaceDocument(std::unique_ptr<rebuild::Document> document,const QString &path,bool dirty){
+    ui->canvas->setDocument(nullptr);ui->document=std::move(document);ui->path=path;ui->dirty=dirty;
+    ui->presetsLoaded=false;ui->canvas->preset.clear();ui->preset->setText("Pincel básico");
+    ui->canvas->setDocument(ui->document.get());refresh();
+}
+bool EditorWindow::confirmDiscard(){
+    if(!ui->dirty)return true;
+    const auto choice=QMessageBox::question(this,"Alterações não salvas","Salvar o projeto antes de continuar?",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Save);
+    return choice==QMessageBox::Discard||(choice==QMessageBox::Save&&saveProject());
+}
+bool EditorWindow::saveProject(bool choosePath){
+    QString path=ui->path;
+    if(choosePath||path.isEmpty())path=QFileDialog::getSaveFileName(this,"Salvar projeto",path,"Projeto Rebuild (*.rebuild)");
+    if(path.isEmpty())return false;
+    if(!path.endsWith(".rebuild",Qt::CaseInsensitive))path+=".rebuild";
+    QString error;
+    if(!ui->document->saveProject(path,&error)){QMessageBox::warning(this,"Falha ao salvar",error);return false;}
+    ui->path=path;ui->dirty=false;
+    if(rebuild::Document::hasRecovery(path)&&!rebuild::Document::discardRecovery(path,&error))warn("Projeto salvo; recuperação anterior não removida: "+error);
+    refresh();statusBar()->showMessage("Projeto salvo.",4000);return true;
+}
+void EditorWindow::openProject(){
+    const auto path=QFileDialog::getOpenFileName(this,"Abrir projeto",{},"Projeto Rebuild (*.rebuild)");
+    if(path.isEmpty()||!confirmDiscard())return;
+    QString error;bool recovered=false;
+    std::unique_ptr<rebuild::Document> doc;
+    if(rebuild::Document::hasRecovery(path)&&QMessageBox::question(this,"Recuperação","Existe uma recuperação automática. Abrir essa versão?")==QMessageBox::Yes){
+        doc=rebuild::Document::openRecovery(path,&error);recovered=bool(doc);
+        if(!doc){QMessageBox::warning(this,"Falha na recuperação",error);return;}
+    }else doc=rebuild::Document::openProject(path,&error);
+    if(!doc){QMessageBox::warning(this,"Falha ao abrir",error);return;}
+    replaceDocument(std::move(doc),path,recovered);
+}
+void EditorWindow::openImage(){
+    const auto path=QFileDialog::getOpenFileName(this,"Abrir imagem",{},"Imagens (*.png *.jpg *.jpeg *.webp *.psd)");
+    if(path.isEmpty()||!confirmDiscard())return;
+    QString error;QStringList warnings;
+    auto doc=rebuild::Document::openImage(path,{},&error,&warnings);
+    if(!doc){QMessageBox::warning(this,"Falha ao abrir",error);return;}
+    replaceDocument(std::move(doc),{},true);if(!warnings.isEmpty())warn(warnings.join("\n"));
+}
+void EditorWindow::exportImage(){
+    QString filter;const auto path=QFileDialog::getSaveFileName(this,"Exportar imagem",{},"PNG (*.png);;JPEG (*.jpg);;WebP (*.webp);;PSD (*.psd)",&filter);
+    if(path.isEmpty())return;
+    rebuild::ImageExportOptions options;QString extension=".png";
+    if(filter.startsWith("JPEG")){options.format=rebuild::ImageFormat::Jpeg;extension=".jpg";}
+    else if(filter.startsWith("WebP")){options.format=rebuild::ImageFormat::WebP;extension=".webp";}
+    else if(filter.startsWith("PSD")){options.format=rebuild::ImageFormat::Psd;extension=".psd";}
+    if(options.format==rebuild::ImageFormat::Jpeg){bool ok=false;options.quality=QInputDialog::getInt(this,"JPEG","Qualidade",90,1,100,1,&ok);if(!ok)return;}
+    const QString target=path.endsWith(extension,Qt::CaseInsensitive)?path:path+extension;
+    QString error;QStringList warnings;
+    if(!ui->document->exportImage(target,options,&error,&warnings))QMessageBox::warning(this,"Falha ao exportar",error);
+    else if(!warnings.isEmpty())QMessageBox::information(this,"Exportação concluída",warnings.join("\n"));
+    else statusBar()->showMessage("Imagem exportada.",4000);
+}
+void EditorWindow::newProject(){
+    QDialog d(this);d.setWindowTitle("Novo desenho");auto *form=new QFormLayout(&d);
+    auto *width=spin(1,8192,1024," px"),*height=spin(1,8192,768," px");form->addRow("Largura",width);form->addRow("Altura",height);
+    auto *actions=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(actions);
+    connect(actions,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(actions,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    if(d.exec()!=QDialog::Accepted||!confirmDiscard())return;
+    try{replaceDocument(std::make_unique<rebuild::Document>(width->value(),height->value()),{},false);}
+    catch(const std::exception &e){QMessageBox::warning(this,"Falha ao criar",QString::fromUtf8(e.what()));}
+}
+void EditorWindow::closeEvent(QCloseEvent *event){if(confirmDiscard())event->accept();else event->ignore();}
+EditorWindow::~EditorWindow()=default;

@@ -15,7 +15,7 @@ macro(add_subdirectory)
             kritadefaultpaintops kritaexample kritacolorsfilters kritablurfilter
             kritaconvolutionfilters kritaunsharpfilter kritapixelizefilter
             kritaposterize kritathreshold)
-        add_custom_target(rebuild-native-validation DEPENDS rebuild-engine-smoke ${_rebuild_native_plugins})
+        add_custom_target(rebuild-native-validation DEPENDS rebuild-engine-smoke rebuild-studio rebuild-ui-smoke ${_rebuild_native_plugins})
         set(_rebuild_plugin_manifest "")
         foreach(_plugin IN LISTS _rebuild_native_plugins)
             string(APPEND _rebuild_plugin_manifest "$<TARGET_FILE:${_plugin}>\n")

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Compiles the adapter against matching release DLLs, then runs the functional
-# suite with installed native plugins and resources. No editor UI is built.
+# suite and the independent editor UI with installed native plugins and resources.
 set -euo pipefail
 [[ "${MSYSTEM:-}" == CLANG64 ]] || { echo 'Open MSYS2 CLANG64.' >&2; exit 1; }
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -50,10 +50,15 @@ MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" cmake -S source -B build -GNinja \
     -DCMAKE_INSTALL_DATAROOTDIR=share \
     -DCMAKE_PROJECT_krita_INCLUDE="$(cygpath -m "$root/cmake/AttachRebuild.cmake")" \
     -DREBUILD_VALIDATE_INSTALLED=ON 2>&1 | tee "$root/artifacts/adapter-configure.txt"
-cmake --build build --target rebuild-engine-smoke --parallel 2 2>&1 | tee "$root/artifacts/adapter-build.txt"
+cmake --build build --target rebuild-engine-smoke rebuild-studio rebuild-ui-smoke --parallel 2 2>&1 | tee "$root/artifacts/adapter-build.txt"
 exe="$(find build -name rebuild-engine-smoke.exe -type f -print -quit)"
 test -s "$exe"
 cp "$exe" "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe"
+for target in rebuild-studio rebuild-ui-smoke; do
+    binary="$(find build -name "$target.exe" -type f -print -quit)"
+    test -s "$binary"
+    cp "$binary" "$MINGW_PREFIX/bin/$target.exe"
+done
 # Native Python retains the actual Windows process exit codes and runs
 # the independent groups even after an assertion or a crash in one group.
 run_smoke() {
@@ -61,9 +66,15 @@ run_smoke() {
         "$(cygpath -m "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe")" \
         "$(cygpath -m "$1")"
 }
+run_ui_smoke() {
+    "$MINGW_PREFIX/bin/python.exe" "$(cygpath -m "$root/scripts/run-windows-smoke.py")" \
+        "$(cygpath -m "$MINGW_PREFIX/bin/rebuild-ui-smoke.exe")" \
+        "$(cygpath -m "$1")"
+}
 status=0
 run_smoke "$root/artifacts/engine-smoke.txt" || status=$?
 if [[ "$status" == 0 ]]; then
+    run_ui_smoke "$root/artifacts/interface-smoke.txt"
     exit 0
 fi
 # Only a real failure before entering main() warrants rebuilding the
@@ -87,3 +98,6 @@ done < build/rebuild-validation-plugins.txt
 export KRITA_PLUGIN_PATH="$(cygpath -m "$work/native-plugins")"
 cp -f build/bin/rebuild-engine-smoke.exe "$MINGW_PREFIX/bin/rebuild-engine-smoke.exe"
 run_smoke "$root/artifacts/source-engine-smoke.txt"
+
+cp -f build/bin/rebuild-ui-smoke.exe "$MINGW_PREFIX/bin/rebuild-ui-smoke.exe"
+run_ui_smoke "$root/artifacts/source-interface-smoke.txt"
