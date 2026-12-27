@@ -18,6 +18,12 @@ smoke suite, and build pipeline. No authoring interface or vendored core changes
   The default Windows job compiles and links the adapter/test against the
   matching MSYS2 Krita release and runs the functional smoke suite with the
   native plugin/resource installation. It rejects package version drift.
+  The rolling repository advanced to 6.0.5.1-1 on 27 December 2026, so CI
+  retrieves 6.0.4.1-2 and its signature from the official package archive.
+  The Windows runner refused the standalone pacman-key verification due to
+  keyring permission checks; the local installation now enforces
+  Required TrustedOnly directly through pacman, without altering the system
+  keyring or disabling signature checks.
   Full source packaging remains opt-in and uses the same checked recipe.
 
 ## Validation scope and limitations

@@ -25,9 +25,19 @@ if [[ "$installed" != "$expected" ]]; then
     url="https://repo.msys2.org/mingw/clang64/$package"
     curl --fail --location --retry 5 --retry-all-errors --output "$package" "$url"
     curl --fail --location --retry 5 --retry-all-errors --output "$package.sig" "$url.sig"
-    # Do not bypass MSYS2's signature verification or accept another engine.
-    pacman-key --verify "$package.sig" "$package"
-    pacman -U --noconfirm "$package"
+    # pacman-key's shell permission check can fail on Windows even when
+    # pacman successfully verifies packages. Require a trusted signature
+    # directly in the local-file installation transaction instead. Keep
+    # the system configuration and trusted keyring unchanged.
+    awk '
+        /^[[:space:]]*LocalFileSigLevel[[:space:]]*=/ { next }
+        { print }
+        /^[[:space:]]*\[options\][[:space:]]*$/ {
+            print "LocalFileSigLevel = Required TrustedOnly"
+        }
+    ' /etc/pacman.conf > "$work/pacman-pinned.conf"
+    grep -qx 'LocalFileSigLevel = Required TrustedOnly' "$work/pacman-pinned.conf"
+    pacman --config "$work/pacman-pinned.conf" -U --noconfirm "$package"
 fi
 installed="$(pacman -Q "$pkgname" | awk '{print $2}')"
 [[ "$installed" == "$expected" ]] || { echo "Engine version mismatch: $installed, expected $expected" >&2; exit 1; }

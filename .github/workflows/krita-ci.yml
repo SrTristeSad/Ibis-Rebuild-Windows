@@ -47,7 +47,10 @@ jobs:
             mingw-w64-clang-x86_64-ninja
       - name: Compile and exercise the independent adapter
         shell: msys2 {0}
-        run: bash scripts/validate-msys2.sh
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          bash scripts/validate-msys2.sh 2>&1 | tee artifacts/windows-validation.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
