@@ -20,6 +20,10 @@ private:
     void editVectorObject();
     void editTextAt(QPointF position,bool forceNew=false,bool canvasHit=false);
     void closeTextEditor();
+    void armTextPlacement();
+    void resetTextPlacement();
+    void positionTextEditor();
+    void refreshTextActions();
     void choosePreset();
     void applyBrushProfile();
     void replaceDocument(std::unique_ptr<rebuild::Document> document,const QString &path,bool dirty=false);

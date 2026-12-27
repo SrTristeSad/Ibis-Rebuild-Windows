@@ -731,7 +731,7 @@ void CanvasView::wheelEvent(QWheelEvent *e) {
 }
 
 void CanvasView::keyPressEvent(QKeyEvent *e) {
-    if(e->key()==Qt::Key_Escape) {cloneSourceArmed=false;cancelGesture();e->accept();return;}
+    if(e->key()==Qt::Key_Escape) {cloneSourceArmed=false;cancelGesture();if(tool==Tool::Text&&textPlacementCancelled)textPlacementCancelled();e->accept();return;}
     if(tool==Tool::Bezier) {
         if(e->key()==Qt::Key_Return||e->key()==Qt::Key_Enter){applyBezier();e->accept();return;}
         if(e->key()==Qt::Key_Backspace){removeBezierNode();e->accept();return;}

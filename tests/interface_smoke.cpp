@@ -35,6 +35,7 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QTextEdit>
+#include <QTabWidget>
 #include <QTimer>
 #include <QStandardPaths>
 #include <cstdio>
@@ -394,14 +395,105 @@ static int layerPanelTest(){
     if(!capture.isEmpty())CHECK(window.grab().save(QFileInfo(capture).absolutePath()+"/workspace-layers-small.png","PNG"));
     std::fprintf(stderr,"PASS layer_panel\n");return 0;
 }
+static int textWorkflowTest(){
+    QTemporaryDir temp;CHECK(temp.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
+    const QString path=temp.filePath("Balões.rebuild");
+    {
+        rebuild::Document initial(1024,768);
+        CHECK(initial.saveProject(path));editor::GalleryPage::remember(path,initial.projection(),{});
+    }
+    EditorWindow window;window.show();
+    auto settle=[](int ms=80){QEventLoop loop;QTimer::singleShot(ms,&loop,&QEventLoop::quit);loop.exec();QApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QApplication::processEvents();};
+    settle();
+    auto *gallery=window.findChild<QListWidget*>("galleryList");
+    auto *open=window.findChild<QPushButton*>("galleryOpenSelected");
+    CHECK(gallery&&open&&gallery->count()==1);gallery->setCurrentRow(0);open->click();settle();
+    auto *canvas=static_cast<CanvasView*>(window.findChild<QWidget*>("drawingCanvas"));
+    auto *layers=window.findChild<QListWidget*>("layerList"),*history=window.findChild<QListWidget*>("historyList");
+    auto *tool=window.findChild<QToolButton*>("toolText"),*move=window.findChild<QToolButton*>("toolMove"),*brush=window.findChild<QToolButton*>("toolBrush");
+    auto *insert=window.findChild<QPushButton*>("newTextObject"),*edit=window.findChild<QPushButton*>("contextEditText");
+    auto *copy=window.findChild<QPushButton*>("contextDuplicateText"),*remove=window.findChild<QPushButton*>("contextDeleteText");
+    auto *transform=window.findChild<QPushButton*>("contextMoveText"),*undo=window.findChild<QPushButton*>("undoButton"),*redo=window.findChild<QPushButton*>("redoButton");
+    auto *objects=window.findChild<QComboBox*>("textContextObjects");
+    CHECK(canvas&&layers&&history&&tool&&move&&brush&&insert&&edit&&copy&&remove&&transform&&undo&&redo&&objects);
+    CHECK(canvas->isVisible()&&layers->count()==1&&!layers->isVisible());
+    tool->click();settle();CHECK(insert->isVisible()&&!edit->isEnabled());
+    insert->click();CHECK(insert->isChecked()&&history->currentRow()==0);
+    QKeyEvent esc(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(canvas,&esc);
+    CHECK(!insert->isChecked()&&layers->count()==1);
+    // Choose a precise insertion point instead of a fixed default.
+    insert->click();stroke(canvas,{140,180},{140,180});settle();
+    auto input=[&]{return window.findChild<QTextEdit*>("canvasTextInput");};
+    auto apply=[&]{return window.findChild<QPushButton*>("applyTextObject");};
+    auto cancel=[&]{return window.findChild<QPushButton*>("cancelTextObject");};
+    CHECK(input()&&apply()&&cancel()&&!insert->isChecked()&&!copy->isEnabled());
+    const QImage before=canvas->grab().toImage();
+    input()->setPlainText("Primeiro balão");
+    auto *size=window.findChild<QDoubleSpinBox*>("textSize");
+    auto *weight=window.findChild<QComboBox*>("textWeight");
+    CHECK(size&&weight);size->setValue(36);weight->setCurrentIndex(weight->findData(600));settle(300);
+    CHECK(canvas->grab().toImage()!=before&&history->currentRow()==0&&layers->count()==1);
+    brush->click();CHECK(tool->isChecked()&&input()->isVisible());
+    apply()->click();settle();CHECK(!input()&&layers->count()==2&&objects->count()==1&&history->currentRow()==1);
+    const auto firstBounds=canvas->transformBounds();CHECK(!firstBounds.isEmpty());
+    // Force a new object even when the pointer intersects another object.
+    insert->click();stroke(canvas,firstBounds.center(),firstBounds.center());settle();
+    CHECK(input()&&input()->toPlainText().isEmpty());input()->setPlainText("Sobreposto");
+    apply()->click();settle();CHECK(objects->count()==2&&layers->count()==2&&history->currentRow()==2);
+    auto choose=[&](int index){objects->setCurrentIndex(index);QMetaObject::invokeMethod(objects,"activated",Qt::DirectConnection,Q_ARG(int,index));settle();};
+    choose(0);CHECK(objects->currentIndex()==0&&canvas->transformBounds()==firstBounds&&history->currentRow()==2);
+    copy->click();settle();CHECK(objects->count()==3&&objects->currentIndex()==2&&history->currentRow()==3);
+    CHECK(canvas->transformBounds()!=firstBounds);
+    edit->click();settle();CHECK(input()&&input()->toPlainText()=="Primeiro balão");
+    CHECK(window.findChild<QDoubleSpinBox*>("textSize")->value()==36&&window.findChild<QComboBox*>("textWeight")->currentData().toInt()==600);
+    input()->setPlainText("Não confirmar");settle(300);
+    cancel()->click();settle();CHECK(!input()&&objects->itemText(2).contains("Primeiro balão")&&history->currentRow()==3);
+    edit->click();settle();CHECK(input());
+    input()->setPlainText("Terceiro balão");
+    auto *tabs=window.findChild<QTabWidget*>("textStyleTabs");CHECK(tabs&&tabs->count()==3);
+    tabs->setCurrentIndex(1);
+    window.findChild<QDoubleSpinBox*>("textOutlineWidth")->setValue(2.5);
+    tabs->setCurrentIndex(2);
+    window.findChild<QComboBox*>("textAlignment")->setCurrentIndex(1);
+    window.findChild<QDoubleSpinBox*>("textLetterSpacing")->setValue(2.5);
+    settle(300);
+    const QString capture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    if(!capture.isEmpty())CHECK(window.grab().save(QFileInfo(capture).absolutePath()+"/workspace-text.png","PNG"));
+    window.resize(800,540);settle();
+    auto *panel=window.findChild<QWidget*>("canvasTextEditor");
+    CHECK(panel&&canvas->geometry().contains(panel->geometry())&&apply()->isVisible());
+    if(!capture.isEmpty())CHECK(window.grab().save(QFileInfo(capture).absolutePath()+"/workspace-text-small.png","PNG"));
+    apply()->click();settle();CHECK(objects->count()==3&&objects->itemText(2).contains("Terceiro balão")&&history->currentRow()==4);
+    window.resize(1280,850);settle();
+    transform->click();settle();CHECK(move->isChecked());
+    const auto bounds=canvas->transformBounds();CHECK(!bounds.isEmpty());
+    stroke(canvas,bounds.center(),bounds.center()+QPointF(90,50));settle();
+    CHECK(history->currentRow()==5&&QLineF(canvas->transformBounds().center(),bounds.center()+QPointF(90,50)).length()<3);
+    tool->click();settle();CHECK(objects->currentIndex()==2);
+    remove->click();settle();CHECK(objects->count()==2&&history->currentRow()==6);
+    undo->click();settle();CHECK(objects->count()==3&&history->currentRow()==5);
+    redo->click();settle();CHECK(objects->count()==2);undo->click();settle();CHECK(objects->count()==3);
+    QAction *save=nullptr;for(auto *action:window.findChildren<QAction*>())if(action->text()=="Salvar projeto"){save=action;break;}
+    CHECK(save);save->trigger();settle();
+    auto doc=rebuild::Document::openProject(path);CHECK(doc&&doc->layers().size()==2&&doc->textObjectCount(1)==3);
+    const auto one=doc->textObject(1,0),two=doc->textObject(1,1),three=doc->textObject(1,2);
+    CHECK(one&&two&&three&&one->content=="Primeiro balão"&&two->content=="Sobreposto"&&three->content=="Terceiro balão");
+    CHECK(one->fontWeight==600&&one->fontSize==36&&one->outlineWidth==0&&one->alignment==rebuild::TextAlignment::Left);
+    CHECK(three->fontWeight==600&&three->fontSize==36&&three->outlineWidth==2.5&&three->letterSpacing==2.5&&three->alignment==rebuild::TextAlignment::Center);
+    CHECK(QLineF(one->position,QPointF(140,180)).length()<2&&QLineF(one->position,three->position).length()>30);
+    std::fprintf(stderr,"PASS text_workflow\n");return 0;
+}
 int main(int argc,char **argv){
     std::fprintf(stderr,"REBUILD_SMOKE_ENTERED_MAIN\n");std::fflush(stderr);
-    if(argc==2&&std::strcmp(argv[1],"--list")==0){std::puts("workspace gallery gallery_management layer_panel");return 0;}
+    if(argc==2&&std::strcmp(argv[1],"--list")==0){std::puts("workspace gallery gallery_management layer_panel text_workflow");return 0;}
     QApplication app(argc,argv);app.setOrganizationName("RebuildStudio");app.setApplicationName("RebuildStudioUiTest");
     QStandardPaths::setTestModeEnabled(true);
     if(argc==2&&std::strcmp(argv[1],"gallery")==0)return galleryTest();
     if(argc==2&&std::strcmp(argv[1],"gallery_management")==0)return galleryManagementTest();
     if(argc==2&&std::strcmp(argv[1],"layer_panel")==0)return layerPanelTest();
+    if(argc==2&&std::strcmp(argv[1],"text_workflow")==0)return textWorkflowTest();
     EditorWindow window(false);window.show();QApplication::processEvents();
     auto *canvas=static_cast<CanvasView*>(window.findChild<QWidget*>("drawingCanvas"));
     auto *layers=window.findChild<QListWidget*>("layerList");auto *history=window.findChild<QListWidget*>("historyList");

@@ -97,7 +97,19 @@ aprovação dos fluxos de uso pelo criador.
   textos individualmente. A ferramenta Texto cria uma camada vetorial
   automaticamente quando a camada atual é raster; na vetorial, clicar
   no vazio insere outro texto e clicar no existente abre seu editor.
-  A edição não-modal na tela tem prévia do motor nativo e Aplicar/Cancelar.
+  A faixa contextual de Texto também seleciona os textos da camada ativa
+  sem abrir o painel de camadas, inclusive os sobrepostos. + Texto arma
+  uma inserção no ponto escolhido (Esc cancela); clicar diretamente no
+  vazio continua funcionando. Editar, Transformar, Duplicar e Excluir têm
+  como alvo apenas o objeto selecionado. A duplicação usa uma cópia
+  editável de seu estilo e um pequeno deslocamento visual.
+  A edição não-modal na tela tem prévia do motor nativo, abas Fonte,
+  Aparência e Parágrafo, pesos de fonte e Aplicar/Cancelar. O painel
+  procura ficar do lado oposto ao ponto de inserção e se ajusta ao
+  redimensionamento; controles internos rolam se faltarem espaço.
+  A troca de ferramenta, a edição de camadas e o salvamento exigem
+  confirmar ou cancelar o rascunho primeiro. Não há ainda escrita
+  vertical, formatação por trecho, fundo/margens nem ordem de objetos.
 - Duplicar camadas preserva pixels, propriedades e objetos de texto
   editáveis independentes. Limpar pixels respeita a seleção e bloqueio alfa;
   há modos de mesclagem adicionais do motor, com labels em português.
@@ -189,7 +201,10 @@ deles independentemente por meio do editor na tela. Também movimenta,
 redimensiona e gira texto, transforma a seleção raster com prévia,
 testa elipse, laço, polígono, varinha mágica, cores similares, combinação de máscaras,
 espelhamento, escalas independentes, prévia de texto, suavização, perspectiva e malha com múltiplos pontos, verifica histórico, cancelamento, modo desenho e navegação temporária. O relatório também inclui
-uma captura PNG da janela após as transformações de texto. Também verifica
+uma captura PNG da janela após as transformações de texto. O grupo
+`text_workflow` verifica inserção, seleção, duplicação, cancelamento,
+transformação, histórico, tipografia e leitura do arquivo salvo; gera
+capturas do editor em tamanhos normal e reduzido. Também verifica
 a prévia nativa de traços sem confirmação, cancelamento, perfis independentes,
 busca, favoritos, recentes, edição e persistência de variantes .kpp, motores adicionais e prévia esparsa em canvas 4096 × 4096. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.

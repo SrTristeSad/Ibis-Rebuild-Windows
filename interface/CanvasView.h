@@ -60,6 +60,7 @@ public:
     std::function<void()> changed;
     std::function<void(QColor)> picked;
     std::function<void(QPointF)> textRequested;
+    std::function<void()> textPlacementCancelled;
     std::function<void()> textSelectionChanged;
     std::function<void(QString)> rejected;
     std::function<void()> zoomChanged;
