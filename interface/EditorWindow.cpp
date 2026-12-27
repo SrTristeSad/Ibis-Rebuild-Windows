@@ -41,12 +41,90 @@
 #include <QPixmap>
 #include <QPainter>
 #include <QPainterPath>
+#include <QMouseEvent>
+#include <QLineF>
+#include <cmath>
+#include <algorithm>
 #include <QPolygonF>
 #include <QIcon>
 #include <QKeySequence>
 
 namespace {
 using Tool=CanvasView::Tool;
+// The widget draws the actual native cubic transfer, not a different
+// approximation of the pressure curve. Endpoints stay at x=0 and x=1.
+class PressureCurveEditor final : public QWidget {
+public:
+    explicit PressureCurveEditor(const QVector<QPointF> &initial,QWidget *parent=nullptr)
+        :QWidget(parent) {setMinimumHeight(145);setMinimumWidth(170);setCurve(initial);}
+    std::function<void(const QVector<QPointF>&)> changed;
+    void setCurve(const QVector<QPointF> &curve) {
+        points=curve.isEmpty()?QVector<QPointF>{{0,0},{1,1}}:curve;selected=-1;update();
+    }
+protected:
+    QRectF plot() const {return QRectF(rect()).adjusted(34,10,-14,-26);}
+    QPointF screen(const QPointF &p) const {
+        const auto r=plot();return {r.left()+p.x()*r.width(),r.bottom()-p.y()*r.height()};
+    }
+    QPointF normalized(const QPointF &p) const {
+        const auto r=plot();return {qBound(0.,(p.x()-r.left())/r.width(),1.),qBound(0.,(r.bottom()-p.y())/r.height(),1.)};
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
+        const auto r=plot();painter.fillRect(r,palette().base());
+        painter.setPen(QPen(palette().mid().color(),1));
+        for(int i=0;i<=4;++i){
+            const qreal t=i/4.;painter.drawLine(screen({t,0}),screen({t,1}));painter.drawLine(screen({0,t}),screen({1,t}));
+        }
+        painter.setPen(palette().text().color());
+        painter.drawText(QRectF(0,r.top()-3,30,17),Qt::AlignRight,"100%");
+        painter.drawText(QRectF(0,r.bottom()-14,30,17),Qt::AlignRight,"0%");
+        painter.drawText(QRectF(r.left(),r.bottom()+3,r.width(),20),Qt::AlignCenter,"Pressão  →");
+        const auto samples=rebuild::Document::pressureCurveSamples(points);
+        if(samples.size()>1){
+            QPainterPath path;path.moveTo(screen({0,samples[0]}));
+            for(int i=1;i<samples.size();++i)path.lineTo(screen({qreal(i)/(samples.size()-1),samples[i]}));
+            painter.setPen(QPen(palette().highlight().color(),2.5));painter.drawPath(path);
+        }
+        for(int i=0;i<points.size();++i){
+            painter.setPen(QPen(palette().highlight().color(),2));
+            painter.setBrush(i==selected?palette().highlight():palette().base());painter.drawEllipse(screen(points[i]),4.8,4.8);
+        }
+    }
+    void mousePressEvent(QMouseEvent *event) override {
+        if(!plot().adjusted(-7,-7,7,7).contains(event->position()))return;
+        int hit=-1;
+        for(int i=0;i<points.size();++i)if(QLineF(screen(points[i]),event->position()).length()<=9){hit=i;break;}
+        if(event->button()==Qt::RightButton){
+            if(hit>0&&hit<points.size()-1){points.removeAt(hit);selected=-1;notify();}
+            return;
+        }
+        if(event->button()!=Qt::LeftButton)return;
+        selected=hit;
+        if(selected<0&&points.size()<16){
+            const auto p=normalized(event->position());
+            for(int i=1;i<points.size();++i)
+                if(p.x()>=points[i-1].x()+0.01&&p.x()<=points[i].x()-0.01){points.insert(i,p);selected=i;notify();break;}
+        }
+        movePoint(event->position());
+    }
+    void mouseMoveEvent(QMouseEvent *event) override {
+        if(event->buttons().testFlag(Qt::LeftButton))movePoint(event->position());
+    }
+    void mouseReleaseEvent(QMouseEvent *) override {selected=-1;update();}
+private:
+    QVector<QPointF> points;int selected=-1;
+    void notify(){update();if(changed)changed(points);}
+    void movePoint(const QPointF &position){
+        if(selected<0)return;
+        auto p=normalized(position);
+        if(selected==0)p.setX(0);
+        else if(selected==points.size()-1)p.setX(1);
+        else p.setX(qBound(points[selected-1].x()+0.01,p.x(),points[selected+1].x()-0.01));
+        if(points[selected]!=p){points[selected]=p;notify();}
+        else update();
+    }
+};
 QPushButton *button(const QString &text,const QString &name={}) {
     auto *b=new QPushButton(text);if(!name.isEmpty())b->setObjectName(name);return b;
 }
@@ -569,6 +647,45 @@ void EditorWindow::choosePreset(){
         if(value.pixelDynamics){
             check("Dinâmica do tamanho","brushSizeDynamics",value.sizeDynamics,&rebuild::BrushPresetOptions::sizeDynamics);
             check("Dinâmica da opacidade","brushOpacityDynamics",value.opacityDynamics,&rebuild::BrushPresetOptions::opacityDynamics);
+            auto curveEditor=[&](const QString &label,const QString &object,QVector<QPointF> rebuild::BrushPresetOptions::*member){
+                auto *wrap=new QWidget;auto *column=new QVBoxLayout(wrap);column->setContentsMargins(0,0,0,0);
+                const auto initial=value.*member;
+                auto *graph=new PressureCurveEditor(initial);graph->setObjectName(object);column->addWidget(graph);
+                auto *hint=new QLabel(initial.isEmpty()?"Editar substitui os sensores originais pela pressão.":"Clique para adicionar, arraste para ajustar e clique direito para apagar pontos.");
+                hint->setWordWrap(true);column->addWidget(hint);
+                auto *controls=new QHBoxLayout;auto *linear=button("Linear",object+"Linear"),*reset=button("Original",object+"Original");
+                controls->addWidget(linear);controls->addWidget(reset);column->addLayout(controls);
+                graph->changed=[&,member](const QVector<QPointF> &points){value.*member=points;schedulePreview();};
+                connect(linear,&QPushButton::clicked,&editor,[&,member,graph]{value.*member={{0,0},{1,1}};graph->setCurve(value.*member);schedulePreview();});
+                connect(reset,&QPushButton::clicked,&editor,[&,member,graph,initial]{value.*member=initial;graph->setCurve(initial);schedulePreview();});
+                form->addRow(label,wrap);
+            };
+            curveEditor("Curva de tamanho","brushSizeCurve",&rebuild::BrushPresetOptions::sizePressureCurve);
+            curveEditor("Curva de opacidade","brushOpacityCurve",&rebuild::BrushPresetOptions::opacityPressureCurve);
+            auto *tipPicker=new QComboBox;tipPicker->setObjectName("brushPngTip");
+            tipPicker->addItem("Manter ponta original",original->pngTipId);
+            for(const auto &tip:ui->document->brushTips())
+                if(tip.id!=original->pngTipId)tipPicker->addItem(QIcon(QPixmap::fromImage(tip.thumbnail)),tip.name,tip.id);
+            form->addRow("Ponta de imagem",tipPicker);
+            connect(tipPicker,qOverload<int>(&QComboBox::currentIndexChanged),&editor,[&,tipPicker](int){value.pngTipId=tipPicker->currentData().toString();schedulePreview();});
+            auto *maskMode=new QComboBox;maskMode->setObjectName("brushMaskMode");
+            maskMode->addItems({"Escuros desenham (luminosidade)","Silhueta (canal alfa)"});
+            form->addRow("Máscara PNG",maskMode);
+            auto *importTip=button("Importar PNG…","importBrushTip");
+            form->addRow("",importTip);
+            connect(importTip,&QPushButton::clicked,&editor,[&,tipPicker,maskMode]{
+                const auto path=QFileDialog::getOpenFileName(&editor,"Importar ponta de pincel",{},"Imagem PNG (*.png)");
+                if(path.isEmpty())return;
+                const auto id=ui->document->importBrushTip(path,maskMode->currentIndex()==1);
+                if(id.isEmpty()){QMessageBox::warning(&editor,"Ponta inválida","Use um PNG não vazio de até 2048 × 2048 pixels.");return;}
+                if(tipPicker->findData(id)<0)for(const auto &tip:ui->document->brushTips())if(tip.id==id){
+                    tipPicker->addItem(QIcon(QPixmap::fromImage(tip.thumbnail)),tip.name,tip.id);break;
+                }
+                const int index=tipPicker->findData(id);
+                if(index>=0)tipPicker->setCurrentIndex(index);
+            });
+            auto *tipHint=new QLabel("Uma ponta PNG substitui a forma automática. Espaçamento e ângulo continuam editáveis.");
+            tipHint->setWordWrap(true);form->addRow("",tipHint);
             auto *texture=new QComboBox;texture->setObjectName("brushTexture");
             texture->addItem("Sem textura",QString());
             for(const auto &pattern:ui->document->brushTextures())texture->addItem(QIcon(QPixmap::fromImage(pattern.thumbnail)),pattern.name,pattern.id);

@@ -84,11 +84,16 @@ struct BrushPresetOptions {
     int shape=0; // 0 circle, 1 rectangle
     qreal ratio=1, hardness=1, density=1;
     bool sizeDynamics=true, opacityDynamics=true;
+    // Empty retains the original native sensor configuration. Non-empty
+    // replaces it with a single pressure sensor using normalized control points.
+    QVector<QPointF> sizePressureCurve, opacityPressureCurve;
+    QString pngTipId; // Native resource MD5; empty keeps original tip.
     bool textureEnabled=false;
     QString textureId;
     qreal textureScale=1;
 };
 struct BrushTexture { QString id,name; QImage thumbnail; };
+struct BrushTip { QString id,name; QImage thumbnail; };
 struct StrokePreviewTile { QRect region; QImage pixels; };
 
 
@@ -235,6 +240,10 @@ public:
     bool rememberBrushPreset(const QString &id);
     std::optional<BrushPresetOptions> brushPresetOptions(const QString &id) const;
     QVector<BrushTexture> brushTextures() const;
+    QVector<BrushTip> brushTips() const;
+    QString importBrushTip(const QString &pngPath, bool alphaOnly=false);
+    // Native cubic interpolation for displaying exactly the curve used in dabs.
+    static QVector<qreal> pressureCurveSamples(const QVector<QPointF> &points);
     QString createBrushVariant(const QString &id,const QString &name,const BrushPresetOptions &options);
     QImage previewBrushVariant(const QString &id,const BrushPresetOptions &options,const Brush &brush) const;
     QString importBrushPreset(const QString &path);

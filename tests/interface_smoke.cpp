@@ -349,10 +349,19 @@ int main(int argc,char **argv){
         auto *automatic=editor->findChild<QCheckBox*>("brushAutoSpacing");
         auto *name=editor->findChild<QLineEdit*>("brushVariantName");
         auto *buttons=editor->findChild<QDialogButtonBox*>("brushVariantButtons");
-        if(!spacing||!flow||!automatic||!name||!buttons){
+        auto *sizeCurve=editor->findChild<QWidget*>("brushSizeCurve");
+        auto *opacityCurve=editor->findChild<QWidget*>("brushOpacityCurve");
+        auto *tipPicker=editor->findChild<QComboBox*>("brushPngTip");
+        auto *importTip=editor->findChild<QPushButton*>("importBrushTip");
+        if(!spacing||!flow||!automatic||!name||!buttons||!sizeCurve||!opacityCurve||!tipPicker||!importTip){
             std::fprintf(stderr,"Brush editor controls are missing\n");editor->reject();return;
         }
         automatic->setChecked(false);spacing->setValue(0.5);flow->setValue(0.75);name->setText("UI custom brush");
+        const auto curvePoint=QPointF(sizeCurve->width()*0.58,sizeCurve->height()*0.70);
+        QMouseEvent curvePress(QEvent::MouseButtonPress,curvePoint,sizeCurve->mapToGlobal(curvePoint.toPoint()),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(sizeCurve,&curvePress);
+        QMouseEvent curveRelease(QEvent::MouseButtonRelease,curvePoint,sizeCurve->mapToGlobal(curvePoint.toPoint()),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(sizeCurve,&curveRelease);
         previewTimer.start();
     });
     bool catalogChecked=false;

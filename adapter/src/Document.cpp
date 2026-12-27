@@ -4,6 +4,8 @@
 #include "ImageFormat.h"
 #include <QSaveFile>
 #include <QBuffer>
+#include <QImageReader>
+#include <kis_cubic_curve.h>
 #include <QDomDocument>
 #include <QRegion>
 #include <QUuid>
@@ -298,6 +300,50 @@ QDomDocument brushDefinition(const KisPaintOpSettingsSP &settings) {
     doc.setContent(settings->getString("brush_definition"));
     return doc;
 }
+bool validPressureCurve(const QVector<QPointF> &points) {
+    if(points.size()<2||points.size()>16||points.first().x()!=0||points.last().x()!=1)return false;
+    qreal last=-1;
+    for(const auto &p:points) {
+        if(!qIsFinite(p.x())||!qIsFinite(p.y())||p.x()<0||p.x()>1||p.y()<0||p.y()>1||
+           p.x()-last<0.009999)return false;
+        last=p.x();
+    }
+    return true;
+}
+QVector<QPointF> readPressureCurve(const KisPaintOpSettingsSP &settings,const QString &key) {
+    const QString definition=settings->getString(key+"Sensor");
+    QDomDocument doc;
+    if(!definition.isEmpty()&&(!doc.setContent(definition)||doc.documentElement().attribute("id")!="pressure"))return {};
+    QString serialized=doc.documentElement().firstChildElement("curve").text();
+    if(serialized.isEmpty()&&settings->getBool("Custom"+key,false))
+        serialized=settings->getString("Curve"+key);
+    if(settings->getBool(key+"UseSameCurve",true))
+        serialized=settings->getString(key+"commonCurve",serialized);
+    if(serialized.isEmpty())serialized="0,0;1,1;";
+    QVector<QPointF> points;
+    // Preserve native corner and multi-sensor curves unless explicitly replaced.
+    for(const auto &pair:serialized.split(';',Qt::SkipEmptyParts)) {
+        const auto values=pair.split(',');
+        if(values.size()!=2)return {};
+        bool okX=false,okY=false;
+        const qreal x=values[0].toDouble(&okX),y=values[1].toDouble(&okY);
+        if(!okX||!okY)return {};
+        points.append({x,y});
+    }
+    return validPressureCurve(points)?points:QVector<QPointF>{};
+}
+void writePressureCurve(KisPaintOpSettingsSP settings,const QString &key,const QVector<QPointF> &points) {
+    const QString serialized=KisCubicCurve(points).toString();
+    QDomDocument doc("params");
+    auto root=doc.createElement("params");root.setAttribute("id","pressure");doc.appendChild(root);
+    auto curve=doc.createElement("curve");curve.appendChild(doc.createTextNode(serialized));root.appendChild(curve);
+    settings->setProperty(key+"Sensor",doc.toString());
+    settings->setProperty(key+"commonCurve",serialized);
+    settings->setProperty(key+"UseSameCurve",true);
+    settings->setProperty(key+"curveMode",0);
+    settings->removeProperty("Custom"+key);
+    settings->removeProperty("Curve"+key);
+}
 BrushPresetOptions readBrushOptions(const KisPaintOpPresetSP &preset) {
     auto settings=preset->settings();
     const auto doc=brushDefinition(settings);
@@ -320,8 +366,13 @@ BrushPresetOptions readBrushOptions(const KisPaintOpPresetSP &preset) {
     options.ratio=generator.attribute("ratio","1").toDouble();
     options.hardness=qMax(generator.attribute("hfade","1").toDouble(),generator.attribute("vfade","1").toDouble());
     options.density=tip.attribute("density","1").toDouble();
-    options.sizeDynamics=settings->getBool("PressureSize",true)&&settings->getBool("SizeUseCurve",true);
-    options.opacityDynamics=settings->getBool("PressureOpacity",true)&&settings->getBool("OpacityUseCurve",true);
+    options.sizeDynamics=settings->getBool("PressureSize",false)&&settings->getBool("SizeUseCurve",true);
+    options.opacityDynamics=settings->getBool("OpacityUseCurve",true);
+    if(options.pixelDynamics) {
+        options.sizePressureCurve=readPressureCurve(settings,"Size");
+        options.opacityPressureCurve=readPressureCurve(settings,"Opacity");
+        if(tip.attribute("type")=="png_brush")options.pngTipId=tip.attribute("md5sum");
+    }
     options.textureEnabled=settings->getBool("Texture/Pattern/Enabled");
     options.textureScale=settings->getDouble("Texture/Pattern/Scale",1);
     options.textureId=settings->getString("Texture/Pattern/PatternMD5Sum");
@@ -339,17 +390,37 @@ KisPaintOpPresetSP editedPreset(const KisPaintOpPresetSP &base,const BrushPreset
         (previous.automaticTip&&(!within(options.ratio,0.05,1)||!within(options.hardness,0,1)||
          !within(options.density,0.01,1)||(options.shape!=0&&options.shape!=1))) ||
         (previous.pixelDynamics&&!within(options.textureScale,0.05,10))) return {};
+    if(previous.pixelDynamics&&
+       ((!options.sizePressureCurve.isEmpty()&&!validPressureCurve(options.sizePressureCurve))||
+        (!options.opacityPressureCurve.isEmpty()&&!validPressureCurve(options.opacityPressureCurve))))return {};
+    const bool replaceTip=previous.pixelDynamics&&!options.pngTipId.isEmpty()&&options.pngTipId!=previous.pngTipId;
+    if(!previous.pixelDynamics&&!options.pngTipId.isEmpty())return {};
+    QSharedPointer<KisPngBrush> replacement;
+    if(replaceTip) {
+        auto tip=KisGlobalResourcesInterface::instance()->source<KisBrush>(ResourceType::Brushes)
+            .bestMatch(options.pngTipId,QString(),QString()).dynamicCast<KisPngBrush>();
+        if(!tip||tip->md5Sum()!=options.pngTipId||!tip->valid())return {};
+        replacement=tip;
+    }
     auto preset=base->clone().dynamicCast<KisPaintOpPreset>();
     if (!preset) return {};
     auto settings=preset->settings();
     settings->setPaintOpFlow(options.flow);
-    if (previous.tipAvailable) {
+    if (previous.tipAvailable||replacement) {
         auto doc=brushDefinition(settings);
+        if(replacement) {
+            doc=QDomDocument();
+            auto element=doc.createElement("Brush");doc.appendChild(element);
+            replacement->toXML(doc,element);
+            element.setAttribute("brushApplication",int(ALPHAMASK));
+            element.setAttribute("ColorAsMask",1);
+            element.setAttribute("angle",QString::number(qDegreesToRadians(options.angle)));
+        }
         auto tip=doc.firstChildElement("Brush");
         tip.setAttribute("spacing",QString::number(options.spacing));
         tip.setAttribute("useAutoSpacing",options.autoSpacing?1:0);
         tip.setAttribute("autoSpacingCoeff",QString::number(options.autoSpacingCoeff));
-        if (previous.automaticTip) {
+        if (previous.automaticTip&&!replacement) {
             auto generator=tip.firstChildElement("MaskGenerator");
             if(options.shape!=previous.shape)generator.setAttribute("type",options.shape==0?"circle":"rct");
             if(options.ratio!=previous.ratio)generator.setAttribute("ratio",QString::number(options.ratio));
@@ -360,9 +431,13 @@ KisPaintOpPresetSP editedPreset(const KisPaintOpPresetSP &base,const BrushPreset
             tip.setAttribute("density",QString::number(options.density));
         }
         settings->setProperty("brush_definition",doc.toString());
-        if(options.angle!=previous.angle)settings->setPaintOpAngle(options.angle);
+        if(!replacement&&options.angle!=previous.angle)settings->setPaintOpAngle(options.angle);
     }
     if (previous.pixelDynamics) {
+        if(!options.sizePressureCurve.isEmpty()&&options.sizePressureCurve!=previous.sizePressureCurve)
+            writePressureCurve(settings,"Size",options.sizePressureCurve);
+        if(!options.opacityPressureCurve.isEmpty()&&options.opacityPressureCurve!=previous.opacityPressureCurve)
+            writePressureCurve(settings,"Opacity",options.opacityPressureCurve);
         if(options.sizeDynamics!=previous.sizeDynamics) {
             settings->setProperty("PressureSize",options.sizeDynamics);
             settings->setProperty("SizeUseCurve",options.sizeDynamics);
@@ -1506,6 +1581,50 @@ QVector<BrushTexture> Document::brushTextures() const {
     }
     std::sort(textures.begin(),textures.end(),[](const BrushTexture &a,const BrushTexture &b){return a.name.compare(b.name,Qt::CaseInsensitive)<0;});
     return textures;
+}
+QVector<qreal> Document::pressureCurveSamples(const QVector<QPointF> &points) {
+    return validPressureCurve(points)?KisCubicCurve(points).floatTransfer(65):QVector<qreal>{};
+}
+QVector<BrushTip> Document::brushTips() const {
+    QVector<BrushTip> result;
+    if(d->presets.isEmpty())return result;
+    KisResourceModel model(ResourceType::Brushes);
+    for(int row=0;row<model.rowCount();++row) {
+        auto tip=model.resourceForIndex(model.index(row,0)).dynamicCast<KisPngBrush>();
+        if(tip&&tip->valid()&&!tip->md5Sum().isEmpty())
+            result.append({tip->md5Sum(),tip->name(),tip->brushTipImage().scaled(48,48,Qt::KeepAspectRatio,Qt::SmoothTransformation)});
+    }
+    std::sort(result.begin(),result.end(),[](const BrushTip &a,const BrushTip &b){return a.name.compare(b.name,Qt::CaseInsensitive)<0;});
+    return result;
+}
+QString Document::importBrushTip(const QString &pngPath,bool alphaOnly) {
+    if(!initializeNativeBrushResources()||!pngPath.endsWith(".png",Qt::CaseInsensitive))return {};
+    QFile input(pngPath);
+    if(!input.open(QIODevice::ReadOnly)||input.size()<=0||input.size()>16*1024*1024)return {};
+    QImageReader reader(&input,"PNG");
+    const auto dimensions=reader.size();
+    if(!dimensions.isValid()||dimensions.width()>2048||dimensions.height()>2048)return {};
+    auto source=reader.read().convertToFormat(QImage::Format_ARGB32);
+    if(source.isNull()||source.size()!=dimensions)return {};
+    QImage mask(source.size(),QImage::Format_Grayscale8);
+    bool ink=false;
+    for(int y=0;y<source.height();++y) {
+        const auto *src=reinterpret_cast<const QRgb*>(source.constScanLine(y));
+        auto *dst=mask.scanLine(y);
+        for(int x=0;x<source.width();++x) {
+            const int coverage=alphaOnly?qAlpha(src[x]):((255-qGray(src[x]))*qAlpha(src[x])+127)/255;
+            dst[x]=uchar(255-coverage);ink=ink||coverage>0;
+        }
+    }
+    if(!ink)return {};
+    const auto name=QFileInfo(pngPath).completeBaseName().left(128);
+    mask.setText("brush_name",name);
+    QBuffer buffer;buffer.open(QIODevice::ReadWrite);
+    if(!mask.save(&buffer,"PNG")||!buffer.seek(0))return {};
+    const auto filename="Rebuild-tip-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".png";
+    KisResourceModel model(ResourceType::Brushes);
+    auto stored=model.importResource(filename,&buffer,false).dynamicCast<KisPngBrush>();
+    return stored&&stored->valid()?stored->md5Sum():QString{};
 }
 QString Document::createBrushVariant(const QString &id,const QString &name,const BrushPresetOptions &options) {
     if(name.trimmed().isEmpty()||name.size()>128) return {};

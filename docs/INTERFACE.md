@@ -102,3 +102,24 @@ uma captura PNG da janela após as transformações de texto. Também verifica
 a prévia nativa de traços sem confirmação, cancelamento, perfis independentes,
 busca, favoritos, recentes, edição e persistência de variantes .kpp, motores adicionais e prévia esparsa em canvas 4096 × 4096. Isso não substitui
 testes manuais em diferentes resoluções e com hardware real.
+
+
+### Curvas de pressão e pontas PNG
+
+O editor de pincéis de pixel oferece curvas independentes de tamanho e
+opacidade. Clique no gráfico para inserir um ponto; arraste para ajustar e
+use o botão direito para remover pontos internos. Os extremos mantêm pressão
+0 e 100%; são permitidos até 16 pontos. O gráfico usa a interpolação cúbica
+nativa do Krita. **Original** restaura a configuração do preset; editar uma
+curva que possui sensores avançados substitui esses sensores por pressão.
+
+Na seção **Ponta de imagem**, selecione uma ponta PNG instalada ou importe
+uma nova imagem PNG (até 2048 × 2048 pixels, 16 MiB). Em luminosidade, pixels
+escuros produzem tinta; em silhueta, o canal alfa define a cobertura.
+A importação registra uma máscara no catálogo nativo e a cópia do preset
+referencia esse recurso; o pincel original não é alterado. A importação
+persiste a ponta mesmo que o editor seja cancelado. Formas automáticas são
+substituídas quando se escolhe uma ponta de imagem; espaçamento e ângulo
+continuam disponíveis. A troca de pontas e edição de pressão são restritas
+ao motor Pixel, não aos motores especiais. O export .kpp usa a serialização
+nativa do Krita.

@@ -1115,6 +1115,62 @@ static int test_presets() {
     options.spacing=0;
     CHECK(live.createBrushVariant(nativeId,"Invalid",options).isEmpty());
 
+    // Pressure curves use native interpolation and change actual rendered dabs.
+    const QVector<QPointF> lowCurve{{0,0.15},{0.5,0.15},{1,0.15}};
+    const QVector<QPointF> highCurve{{0,1},{1,1}};
+    const auto transfer=rebuild::Document::pressureCurveSamples(lowCurve);
+    CHECK(transfer.size()==65&&qAbs(transfer[32]-0.15)<0.0001);
+    CHECK(rebuild::Document::pressureCurveSamples({{0,0},{0,1},{1,1}}).isEmpty());
+    auto curveOptions=*originalOptions;
+    curveOptions.sizeDynamics=true;curveOptions.opacityDynamics=false;
+    curveOptions.sizePressureCurve=lowCurve;
+    const auto smallDabs=live.previewBrushVariant(nativeId,curveOptions,nativeBrush);
+    curveOptions.sizePressureCurve=highCurve;
+    const auto bigDabs=live.previewBrushVariant(nativeId,curveOptions,nativeBrush);
+    CHECK(!smallDabs.isNull()&&!bigDabs.isNull()&&smallDabs!=bigDabs);
+    curveOptions.sizeDynamics=false;curveOptions.opacityDynamics=true;
+    curveOptions.opacityPressureCurve=lowCurve;
+    const auto faintDabs=live.previewBrushVariant(nativeId,curveOptions,nativeBrush);
+    curveOptions.opacityPressureCurve=highCurve;
+    const auto opaqueDabs=live.previewBrushVariant(nativeId,curveOptions,nativeBrush);
+    CHECK(!faintDabs.isNull()&&!opaqueDabs.isNull()&&faintDabs!=opaqueDabs);
+    curveOptions.sizePressureCurve={{0,0},{0,0.3},{1,1}};
+    CHECK(live.createBrushVariant(nativeId,"Invalid pressure curve",curveOptions).isEmpty());
+    curveOptions.sizePressureCurve=lowCurve;
+    curveOptions.opacityPressureCurve=highCurve;
+
+    // Native PNG tips: reject a blank mask, import a distinct silhouette,
+    // render it through the real pixel engine, and retain the link in KPP.
+    const auto tipFile=brushesFolder.filePath("asymmetric-tip.png");
+    QImage tipMask(48,48,QImage::Format_ARGB32);tipMask.fill(Qt::transparent);
+    for(int y=4;y<44;++y)for(int x=4;x<44;++x)
+        if(x<15||y<15)tipMask.setPixelColor(x,y,Qt::white);
+    CHECK(tipMask.save(tipFile,"PNG"));
+    CHECK(live.importBrushTip(tipFile,false).isEmpty());
+    const auto tipId=live.importBrushTip(tipFile,true);
+    CHECK(!tipId.isEmpty());
+    bool tipFound=false;for(const auto &tip:live.brushTips())if(tip.id==tipId)tipFound=!tip.thumbnail.isNull();
+    CHECK(tipFound);
+    const auto beforeTip=live.previewBrushVariant(nativeId,curveOptions,nativeBrush);
+    curveOptions.pngTipId=tipId;
+    const auto withTip=live.previewBrushVariant(nativeId,curveOptions,nativeBrush);
+    CHECK(!beforeTip.isNull()&&!withTip.isNull()&&withTip!=beforeTip);
+    const auto tipPreset=live.createBrushVariant(nativeId,"PNG pressure variant",curveOptions);
+    CHECK(!tipPreset.isEmpty());
+    auto persisted=live.brushPresetOptions(tipPreset);
+    CHECK(persisted&&persisted->pngTipId==tipId&&!persisted->automaticTip);
+    CHECK(persisted->sizePressureCurve==lowCurve&&persisted->opacityPressureCurve==highCurve);
+    const auto tipPresetFile=brushesFolder.filePath("tip-variant.kpp");
+    CHECK(live.exportBrushPreset(tipPreset,tipPresetFile));
+    const auto importedTipPreset=live.importBrushPreset(tipPresetFile);
+    CHECK(!importedTipPreset.isEmpty());
+    persisted=live.brushPresetOptions(importedTipPreset);
+    CHECK(persisted&&persisted->pngTipId==tipId&&persisted->opacityPressureCurve==highCurve);
+    CHECK(live.initializeBrushPresets()&&live.brushPresetOptions(tipPreset).has_value());
+    curveOptions.pngTipId="unknown";
+    CHECK(live.createBrushVariant(nativeId,"Invalid tip",curveOptions).isEmpty());
+    CHECK(live.brushPresetOptions(nativeId)->pngTipId==originalOptions->pngTipId);
+
     // Additional installed engines must render native strokes, and pixel
     // replacement engines are deliberately excluded from eraser selection.
     QSet<QString> testedEngines, visibleEngines;
