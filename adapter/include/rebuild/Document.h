@@ -64,6 +64,15 @@ struct Brush {
 };
 
 enum class DrawingShape { Line, Rectangle, Ellipse };
+enum class GradientShape { Linear, Radial, Square, Conical, Bilinear };
+enum class GradientRepeat { None, Repeat, Reflect };
+struct GradientSettings {
+    QColor first=Qt::black, last=Qt::transparent;
+    GradientShape shape=GradientShape::Linear;
+    GradientRepeat repeat=GradientRepeat::None;
+    int opacity=100;
+    bool reverse=false;
+};
 
 struct StrokeSample {
     QPointF position;
@@ -244,6 +253,11 @@ public:
     // Native merged preview, without changing layer pixels, mask or history.
     QImage previewSelectionTransform(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
                                      qreal clockwiseDegrees = 0);
+    // If no explicit selection exists, transform the visible canvas pixels
+    // of the active paint layer as one object, without creating a selection.
+    QRect activePixelBounds() const;
+    bool transformActivePixels(QPointF translation,qreal scaleX=1,qreal scaleY=1,qreal clockwiseDegrees=0);
+    QImage previewActivePixels(QPointF translation,qreal scaleX=1,qreal scaleY=1,qreal clockwiseDegrees=0);
     // Four perspective corners or nine native Bézier mesh nodes (3×3).
     static QVector<QPointF> deformationPoints(const QRectF &bounds, SelectionDeformation mode);
     bool deformSelection(SelectionDeformation mode, const QVector<QPointF> &targets);
@@ -297,6 +311,12 @@ public:
     QVector<QPointF> snapStroke(const QVector<QPointF> &points) const;
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
     bool drawShape(DrawingShape shape,QPointF start,QPointF end,const Brush &brush,bool filled=false);
+    bool paintGradient(QPointF start,QPointF end,const GradientSettings &settings);
+    QImage previewGradient(QPointF start,QPointF end,const GradientSettings &settings) const;
+    // Native masked pixel copy; placement is the original bounds' top-left.
+    // Pasting creates a separate raster layer; vector source is not flattened.
+    QImage copyPixels(bool merged=false,QPoint *placement=nullptr) const;
+    bool pastePixels(const QImage &pixels,QPoint placement,const QString &name);
     // Synchronous native filter execution. Preview returns the merged image
     // without mutating the document. Null image/false means invalid request.
     QVector<FilterInfo> filters() const;
@@ -329,11 +349,12 @@ private:
     std::optional<TextSettings> transformedTextSettings(int index, QPointF translation,
         qreal scaleX, qreal scaleY, qreal clockwiseDegrees) const;
     bool transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
-                                    qreal clockwiseDegrees, QImage *preview);
+                                    qreal clockwiseDegrees, QImage *preview,bool implicitWholeLayer=false);
     bool deformSelectionInternal(SelectionDeformation mode, const QVector<QPointF> &targets,
                                  QImage *preview);
     bool renderPendingStroke(bool final);
     struct SelectionMapping;
+    bool transformActivePixelsInternal(QPointF translation,qreal scaleX,qreal scaleY,qreal clockwiseDegrees,QImage *preview);
     bool applySelectionMapping(const SelectionMapping &mapping, QImage *preview);
     struct Impl;
     std::unique_ptr<Impl> d;

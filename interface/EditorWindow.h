@@ -25,6 +25,11 @@ private:
     bool confirmDiscard();
     bool saveProject(bool choosePath=false);
     void openProject();
+    void openProjectPath(const QString &path);
+    void showGallery();
+    void rememberProject();
+    void copyPixels(bool merged=false,bool cut=false);
+    void pastePixels();
     void openImage();
     void exportImage();
     void newProject();

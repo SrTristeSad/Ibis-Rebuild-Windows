@@ -288,6 +288,48 @@ static int test_fill() {
     return EXIT_SUCCESS;
 }
 
+static int test_gradient_clipboard() {
+    rebuild::Document doc(96,64);
+    rebuild::GradientSettings gradient;gradient.first=Qt::red;gradient.last=Qt::blue;
+    const QImage blank=doc.projection();
+    const auto preview=doc.previewGradient({8,32},{88,32},gradient);
+    CHECK(!preview.isNull() && doc.projection()==blank && doc.historyIndex()==0);
+    CHECK(preview.pixelColor(8,32).red()>200 && preview.pixelColor(88,32).blue()>200);
+    CHECK(doc.paintGradient({8,32},{88,32},gradient)&&doc.projection()==preview&&doc.historyIndex()==1);
+    CHECK(doc.undo()&&doc.projection()==blank);
+    CHECK(doc.redo()&&doc.projection()==preview);
+    CHECK(doc.addLayer("Masked gradient"));
+    CHECK(doc.selectEllipse(QRectF(16,8,64,48)));
+    gradient.shape=rebuild::GradientShape::Radial;gradient.reverse=true;gradient.opacity=80;
+    const auto maskedPreview=doc.previewGradient({48,32},{76,32},gradient);
+    CHECK(!maskedPreview.isNull() && doc.paintGradient({48,32},{76,32},gradient));
+    CHECK(doc.projection()==maskedPreview);
+    CHECK(doc.sampleColor({4,4},false).alpha()==0 && doc.sampleColor({48,32},false).alpha()>100);
+    QPoint placement;const auto pixels=doc.copyPixels(false,&placement);
+    CHECK(!pixels.isNull() && placement==doc.selectionBounds().topLeft());
+    CHECK(pixels.pixelColor(0,0).alpha()==0 && pixels.pixelColor(pixels.width()/2,pixels.height()/2).alpha()>100);
+    const auto originalSelection=doc.selectionBounds();const auto originalComposition=doc.projection();
+    CHECK(doc.pastePixels(pixels,{0,0},"Pasted"));
+    CHECK(doc.layers().size()==3 && doc.activeLayer()==2 && doc.selectionBounds()==QRect(QPoint(),pixels.size()));
+    CHECK(doc.sampleColor({pixels.width()/2,pixels.height()/2},false).alpha()>100);
+    CHECK(doc.undo() && doc.layers().size()==2 && doc.selectionBounds()==originalSelection && doc.projection()==originalComposition);
+    CHECK(doc.redo() && doc.layers().size()==3);
+    rebuild::Document moving(96,64);
+    rebuild::Brush dot;dot.color=Qt::green;dot.size=12;
+    CHECK(moving.stroke({{20,20}},dot)&&!moving.hasSelection());
+    const auto before=moving.projection();
+    const auto bounds=moving.activePixelBounds();
+    CHECK(!bounds.isEmpty());
+    const auto movePreview=moving.previewActivePixels({20,10});
+    CHECK(!movePreview.isNull()&&moving.projection()==before&&!moving.hasSelection());
+    CHECK(moving.transformActivePixels({20,10})&&moving.projection()==movePreview&&!moving.hasSelection());
+    CHECK(moving.activePixelBounds().topLeft()==bounds.topLeft()+QPoint(20,10));
+    CHECK(moving.undo()&&!moving.hasSelection()&&moving.projection()==before);
+    CHECK(moving.redo()&&!moving.hasSelection()&&moving.projection()==movePreview);
+    CHECK(!doc.paintGradient({1,1},{1,1},gradient));
+    return EXIT_SUCCESS;
+}
+
 static int test_clipping() {
     rebuild::Brush solid; solid.size=12;
     // Native inheritance clips the upper layer against lower composite alpha.
@@ -1413,6 +1455,7 @@ static const TestCase cases[] = {
     {"layers",test_layers},
     {"selection",test_selection},
     {"fill",test_fill},
+    {"gradient_clipboard",test_gradient_clipboard},
     {"clipping",test_clipping},
     {"transform",test_transform},
     {"filters",test_filters},

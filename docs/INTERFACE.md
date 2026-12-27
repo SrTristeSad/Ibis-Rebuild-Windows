@@ -79,6 +79,19 @@ aprovação dos fluxos de uso pelo criador.
   há modos de mesclagem adicionais do motor, com labels em português.
 - A ferramenta Especial oferece presets nativos de deformação, como
   Distort Move, Grow e Shrink, em perfil separado do pincel.
+- Degradê dedicado: arraste a direção na tela, com modos linear, radial,
+  quadrado, cônico e bilinear; repetição, espelhamento, inversão, opacidade
+  e cor final ou transparência. Renderização, máscara e composição nativas,
+  prévia temporária em telas até 4 megapixels; Esc cancela.
+- Clonagem em ferramenta independente, com origem por Ctrl+clique e
+  seleção de origem mesclada ou de camada.
+- Menu contextual de seleção e atalhos Ctrl+X/C/V para copiar pixels da
+  camada ou composição, recortar com máscara e colar em nova camada
+  selecionada e pronta para mover. Texto copiado como pixels não altera sua
+  origem vetorial. Colar preserva a colocação interna ou centraliza imagens
+  externas. O histórico restaura a seleção e a camada.
+- Galeria de projetos recentes com miniaturas dos arquivos salvos/abertos,
+  acesso a novo desenho, presets de dimensões, orientação e abrir arquivo.
 - Laço e varinha mágica acessíveis diretamente. Misturar e Desfocar
   ativam presets Blender Basic e Blender Blur do motor colorsmudge.
   Formas desenha linhas, retângulos e elipses com espessura/opacidade,
@@ -104,6 +117,7 @@ aprovação dos fluxos de uso pelo criador.
   (até 4 megapixels). A prévia usa uma cópia temporária, sem gravar histórico;
   Esc cancela o gesto antes da confirmação. Telas maiores usam apenas a caixa
   durante o arraste.
+- Mover no modo Livre transforma todo o conteúdo raster da camada quando não existe seleção, sem criar uma máscara artificial no documento ou histórico. Uma seleção existente continua limitando a operação.
 - Mover também oferece perspectiva com quatro vértices e deformação com
   malha Bézier nativa 3 × 3. Arraste os pontos da seleção raster, em
   várias etapas; Aplicar ou Enter confirma uma única operação de histórico,
@@ -122,7 +136,7 @@ aprovação dos fluxos de uso pelo criador.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam fluxos dedicados de molduras de quadrinhos, gradientes, edição vetorial genérica, galeria de projetos, alças de tangente e malha de densidade configurável, prévia econômica em telas
+Ainda faltam fluxos dedicados de molduras editáveis de quadrinhos, edição vetorial genérica, galeria completa com gerenciamento de arquivos, alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 

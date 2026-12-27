@@ -26,12 +26,18 @@ CanvasView::CanvasView(QWidget *parent):QWidget(parent) {
     previewTimer.setInterval(80);
     connect(&previewTimer,&QTimer::timeout,this,[this]{
         if(!deformationTargets.isEmpty()) {updateDeformationPreview();return;}
-        if(!doc || !dragging || gestureTool!=Tool::Move || layer!=doc->activeLayer()) return;
+        if(!doc || !dragging || layer!=doc->activeLayer()) return;
+        if(gestureTool==Tool::Gradient) {
+            if(qint64(doc->size().width())*doc->size().height()<=4194304)
+                transformPreview=doc->previewGradient(start,last,gestureGradient);
+            update();return;
+        }
+        if(gestureTool!=Tool::Move)return;
         // Keep large projects responsive: use the transform frame alone there.
         if(qint64(doc->size().width())*doc->size().height()>4194304) return;
         transformPreview=doc->isTextLayer(layer)
             ?doc->previewTextTransform(layer,delta,factorX,factorY,angle)
-            :doc->previewSelectionTransform(delta,factorX,factorY,angle);
+            :doc->previewActivePixels(delta,factorX,factorY,angle);
         update();
     });
 }
@@ -105,12 +111,12 @@ void CanvasView::paintEvent(QPaintEvent *) {
     guide.setColor(QColor(240,150,55,220)); guide.setStyle(Qt::DashLine); p.setPen(guide);
     for(const auto &line:doc->symmetryAxes()) p.drawLine(line);
     if(!selectionOutline.isEmpty() && deformationTargets.isEmpty()) {
-        const bool rasterPreview=!transformPreview.isNull()&&!doc->isTextLayer(layer);
+        const bool rasterPreview=gestureTool==Tool::Move&&!transformPreview.isNull()&&!doc->isTextLayer(layer);
         const auto outline=rasterPreview?pendingTransform().map(selectionOutline):selectionOutline;
         QPen border(Qt::black); border.setCosmetic(true); p.setPen(border); p.setBrush(Qt::NoBrush);
         p.drawPath(outline); border.setColor(Qt::white); border.setStyle(Qt::DashLine); p.setPen(border); p.drawPath(outline);
     }
-    if(tool==Tool::Brush && doc->brushPresetEngine(preset)=="duplicate" && doc->cloneSource()) {
+    if((tool==Tool::Brush||tool==Tool::Clone) && doc->brushPresetEngine(preset)=="duplicate" && doc->cloneSource()) {
         const auto source=*doc->cloneSource();
         QPen marker(QColor("#00a8df"),2);marker.setCosmetic(true);p.setPen(marker);p.setBrush(Qt::NoBrush);
         const qreal r=8/scale;
@@ -130,6 +136,10 @@ void CanvasView::paintEvent(QPaintEvent *) {
         if(path.size()>=3) p.drawPolygon(path,Qt::OddEvenFill);else p.drawPolyline(path);
         p.setBrush(QColor("#f6fafc"));pen.setStyle(Qt::SolidLine);p.setPen(pen);
         for(const auto &point:polygonPoints) p.drawEllipse(point,3/scale,3/scale);
+    }
+    if(dragging && gestureTool==Tool::Gradient) {
+        QPen line(QColor("#152c39"),2);line.setCosmetic(true);p.setPen(line);p.setBrush(Qt::white);
+        p.drawLine(start,last);p.drawEllipse(start,4/scale,4/scale);p.drawEllipse(last,4/scale,4/scale);
     }
     if(dragging && gestureTool==Tool::Shape) {
         QColor c=gestureBrush.color;c.setAlphaF(c.alphaF()*gestureBrush.opacity/100.0);
@@ -183,7 +193,7 @@ void CanvasView::updateStrokePreview() {
 QRectF CanvasView::transformBounds() const {
     if(!doc) return {};
     if(doc->isTextLayer(doc->activeLayer())) return doc->textBounds(doc->activeLayer());
-    return QRectF(doc->selectionBounds());
+    return QRectF(moveMode==MoveMode::Free?doc->activePixelBounds():doc->selectionBounds());
 }
 QPointF CanvasView::rotationHandle() const {
     const auto bounds=transformBounds();
@@ -376,7 +386,7 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
                 transform=Transform::Translate;
             }
         }
-        if(transform==Transform::None) {if(rejected) rejected(tr("Selecione pixels ou uma camada de texto e use a caixa de transformação."));return;}
+        if(transform==Transform::None) {if(rejected) rejected(tr("Escolha uma camada com conteúdo e use a caixa de transformação."));return;}
         frame=transformBounds();delta={};factorX=factorY=1;angle=0;minFactor=0.05;maxFactor=4;
         gestureKeepProportions=keepProportions;
         if(const auto text=doc->textLayer(doc->activeLayer())) {
@@ -397,17 +407,20 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
         return;
     }
     dragging=true; gestureTool=tool; gestureBrush=brush; gestureBrush.eraser=tool==Tool::Eraser;
-    gesturePreset=preset; gestureStabilization=stabilization; strokeSampleCount=0; clock.start();
+    gesturePreset=preset; gestureStabilization=stabilization;
+    gestureGradient=gradient;gestureGradient.first=brush.color;
+    if(gestureGradient.last.alpha()==0){gestureGradient.last=brush.color;gestureGradient.last.setAlpha(0);}
+    strokeSampleCount=0; clock.start();
     gestureShape=selectionShape; lasso.clear();
     gestureSelectionSettings=selectionSettings;
     gestureSelectionTolerance=selectionTolerance;
     gestureSelectionSampleMerged=selectionSampleMerged;
     if(tool==Tool::Select && gestureShape==SelectionShape::Lasso) lasso.append(start);
     if(usesBrush(tool)) {
-        if((tool==Tool::Blur||tool==Tool::Smudge||tool==Tool::Special)&&preset.isEmpty()){
+        if((tool==Tool::Blur||tool==Tool::Smudge||tool==Tool::Special||tool==Tool::Clone)&&preset.isEmpty()){
             cancelGesture();if(rejected)rejected(tr("Pincel nativo indisponível para esta ferramenta."));return;
         }
-        if(tool==Tool::Brush&&doc->brushPresetEngine(preset)=="duplicate"&&!doc->cloneSource()) {
+        if((tool==Tool::Brush||tool==Tool::Clone)&&doc->brushPresetEngine(preset)=="duplicate"&&!doc->cloneSource()) {
             cancelGesture();if(rejected)rejected(tr("Defina a origem do clone (Ctrl+clique ou botão Origem)."));return;
         }
         if(!doc->beginStroke(gesturePreset,gestureBrush,gestureStabilization)){
@@ -445,6 +458,7 @@ void CanvasView::move(QPointF pos,qreal pressure) {
             angle=std::remainder(qRadiansToDegrees(std::atan2(current.y(),current.x())-std::atan2(initial.y(),initial.x())),360.0);
         if(!previewTimer.isActive()) previewTimer.start();
     }
+    if(gestureTool==Tool::Gradient&&!previewTimer.isActive())previewTimer.start();
     if(gestureTool==Tool::Select && gestureShape==SelectionShape::Lasso &&
        lasso.size()<8192 && (lasso.isEmpty() || lasso.last()!=last)) lasso.append(last);
     if(usesBrush(gestureTool)) addSample(pos,pressure);
@@ -476,12 +490,14 @@ void CanvasView::end(QPointF pos,qreal pressure) {
                 ok=doc->selectRectangle(QRect(start.toPoint(),last.toPoint()).normalized(),gestureSelectionSettings);break;
             case SelectionShape::Polygon: break; // committed separately via clicks
             }
+        } else if(gestureTool==Tool::Gradient) {
+            ok=doc->paintGradient(start,last,gestureGradient);
         } else if(gestureTool==Tool::Shape) {
             ok=doc->drawShape(drawingShape,start,last,gestureBrush,filledShape);
         } else if(gestureTool==Tool::Move) {
             if(delta.isNull()&&qFuzzyCompare(factorX,1.0)&&qFuzzyCompare(factorY,1.0)&&qFuzzyIsNull(angle)) {update();return;}
             if(doc->isTextLayer(layer)) ok=doc->transformTextLayer(layer,delta,factorX,factorY,angle);
-            else ok=doc->transformSelection(delta,factorX,factorY,angle);
+            else ok=doc->transformActivePixels(delta,factorX,factorY,angle);
         } else if(strokeSampleCount>0) {
             ok=doc->finishStroke();
         }
@@ -490,12 +506,12 @@ void CanvasView::end(QPointF pos,qreal pressure) {
     if(ok) {if(changed) changed();} else if(rejected) rejected(tr("A ferramenta não pode ser usada nesta camada ou seleção."));
 }
 void CanvasView::armCloneSource() {
-    if(!doc||tool!=Tool::Brush||doc->brushPresetEngine(preset)!="duplicate")return;
+    if(!doc||(tool!=Tool::Brush&&tool!=Tool::Clone)||doc->brushPresetEngine(preset)!="duplicate")return;
     cancelGesture();cloneSourceArmed=true;
     if(rejected)rejected(tr("Clique no ponto de origem que deseja copiar."));
 }
 bool CanvasView::chooseCloneSource(QPointF pos,Qt::KeyboardModifiers modifiers) {
-    if(!doc||tool!=Tool::Brush||doc->brushPresetEngine(preset)!="duplicate") {
+    if(!doc||(tool!=Tool::Brush&&tool!=Tool::Clone)||doc->brushPresetEngine(preset)!="duplicate") {
         cloneSourceArmed=false;return false;
     }
     if(!cloneSourceArmed&&!(modifiers&Qt::ControlModifier))return false;

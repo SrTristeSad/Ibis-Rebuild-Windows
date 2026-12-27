@@ -13,8 +13,8 @@ class QPainter;
 
 class CanvasView final : public QWidget {
 public:
-    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur, Special };
-    static bool usesBrush(Tool tool) {return tool==Tool::Brush||tool==Tool::Eraser||tool==Tool::Smudge||tool==Tool::Blur||tool==Tool::Special;}
+    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur, Special, Gradient, Clone };
+    static bool usesBrush(Tool tool) {return tool==Tool::Brush||tool==Tool::Eraser||tool==Tool::Smudge||tool==Tool::Blur||tool==Tool::Special||tool==Tool::Clone;}
     enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor, Polygon };
     void setSelectionShape(SelectionShape shape);
     enum class MoveMode { Free, Perspective, Mesh };
@@ -23,6 +23,7 @@ public:
     bool keepProportions=true;
     rebuild::DrawingShape drawingShape=rebuild::DrawingShape::Line;
     bool filledShape=false;
+    rebuild::GradientSettings gradient;
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
     bool hasStrokePreview() const { return !strokeTiles.isEmpty(); }
     explicit CanvasView(QWidget *parent=nullptr);
@@ -107,6 +108,7 @@ private:
     bool gestureSelectionSampleMerged=true;
     Tool tool=Tool::Brush, gestureTool=Tool::Brush;
     rebuild::Brush gestureBrush;
+    rebuild::GradientSettings gestureGradient;
     QString gesturePreset;
     int gestureStabilization=0, layer=-1;
     bool dragging=false, panning=false, fit=true, spacePan=false;

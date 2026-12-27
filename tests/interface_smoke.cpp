@@ -17,6 +17,12 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QSlider>
+#include <QClipboard>
+#include <QMimeData>
+#include <QAction>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QFile>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QTextEdit>
@@ -503,6 +509,44 @@ int main(int argc,char **argv){
     undo->click();CHECK(layers->count()==count);
     auto *blendModes=window.findChild<QComboBox*>("blendMode");
     CHECK(blendModes&&blendModes->count()>=15&&blendModes->findData("diff")>=0);
+    // Native gradient from actual canvas drag, including temporary preview.
+    auto *gradient=window.findChild<QToolButton*>("toolGradient");
+    auto *gradientShape=window.findChild<QComboBox*>("gradientShape");
+    CHECK(gradient&&gradientShape);
+    add->click();select->click();
+    window.findChild<QPushButton*>("clearSelection")->click();
+    gradient->click();CHECK(gradientShape->isVisible());
+    const int beforeGradient=history->currentRow();
+    mouse(canvas,QEvent::MouseButtonPress,map({220,200}),Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,map({620,450}),Qt::NoButton,Qt::LeftButton);
+    QEventLoop gradientWait;QTimer::singleShot(180,&gradientWait,&QEventLoop::quit);gradientWait.exec();
+    CHECK(canvas->hasTransformPreview()&&history->currentRow()==beforeGradient);
+    mouse(canvas,QEvent::MouseButtonRelease,map({620,450}),Qt::LeftButton,Qt::NoButton);
+    CHECK(history->currentRow()==beforeGradient+1&&!canvas->hasTransformPreview());
+    auto *cloneTool=window.findChild<QToolButton*>("toolClone");
+    CHECK(cloneTool);cloneTool->click();CHECK(!canvas->preset.isEmpty()&&origin->isVisible());
+    // System clipboard image paste creates a selected independent layer.
+    QImage copied(32,24,QImage::Format_ARGB32);copied.fill(Qt::magenta);
+    QApplication::clipboard()->setImage(copied);
+    QAction *paste=nullptr;
+    for(auto *a:window.findChildren<QAction*>())if(a->text()=="Colar como camada"&&a->shortcut()==QKeySequence::Paste){paste=a;break;}
+    CHECK(paste);const int beforePaste=layers->count();canvas->setFocus();paste->trigger();
+    CHECK(layers->count()==beforePaste+1&&move->isChecked()&&canvas->transformBounds().size()==QSizeF(32,24));
+    select->click();window.findChild<QPushButton*>("clearSelection")->click();move->click();
+    const auto unselectedBounds=canvas->transformBounds();CHECK(unselectedBounds.size()==QSizeF(32,24));
+    const int beforeLayerMove=history->currentRow();
+    stroke(canvas,unselectedBounds.center(),unselectedBounds.center()+QPointF(40,24));
+    CHECK(history->currentRow()==beforeLayerMove+1&&QLineF(canvas->transformBounds().center(),unselectedBounds.center()+QPointF(40,24)).length()<3);
+    undo->click();undo->click();undo->click();CHECK(layers->count()==beforePaste);
+    auto *gallery=window.findChild<QPushButton*>("projectGallery");CHECK(gallery);
+    bool galleryOpened=false;
+    QTimer::singleShot(0,&window,[&]{
+        auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog)return;
+        galleryOpened=dialog->objectName()=="recentProjectGallery"&&dialog->findChild<QListWidget*>("galleryList");
+        dialog->reject();
+    });
+    dialogWatchdog.start(2500);gallery->click();dialogWatchdog.stop();CHECK(galleryOpened);
     const QString uiCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!uiCapture.isEmpty()){QApplication::processEvents();CHECK(window.grab().save(uiCapture,"PNG"));}
     std::fprintf(stderr,"PASS workspace\n");return 0;

@@ -22,6 +22,7 @@
 #include <kis_paint_device.h>
 #include <kis_painter.h>
 #include <kis_fill_painter.h>
+#include <kis_gradient_painter.h>
 #include <kis_transform_worker.h>
 #include <kis_perspectivetransform_worker.h>
 #include <KisBezierTransformMesh.h>
@@ -58,6 +59,7 @@
 #include <QPainter>
 #include <QXmlStreamWriter>
 #include <QSharedPointer>
+#include <QScopedValueRollback>
 #include <KoSvgTextShape.h>
 #include <KoSvgTextShapeMarkupConverter.h>
 #include <KoShapeManager.h>
@@ -1467,6 +1469,7 @@ struct Document::SelectionMapping {
     QTransform perspective;
     QVector<QPointF> targets;
     QString label;
+    bool implicitWholeLayer=false;
 };
 bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scaleY,
                                   qreal clockwiseDegrees) {
@@ -1479,7 +1482,7 @@ QImage Document::previewSelectionTransform(QPointF translation, qreal scaleX, qr
     return preview;
 }
 bool Document::transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
-                                          qreal clockwiseDegrees, QImage *preview) {
+                                          qreal clockwiseDegrees, QImage *preview,bool implicitWholeLayer) {
     if (!d->paintable(d->active) || !d->selection ||
         !validTransform(translation,scaleX,scaleY,clockwiseDegrees)) return false;
     const QRect source = selectionBounds();
@@ -1501,8 +1504,32 @@ bool Document::transformSelectionInternal(QPointF translation, qreal scaleX, qre
 
     SelectionMapping mapping;
     mapping.offset=offset; mapping.sx=scaleX; mapping.sy=scaleY; mapping.angle=angle;
-    mapping.label=QStringLiteral("Transform selection");
+    mapping.implicitWholeLayer=implicitWholeLayer;
+    mapping.label=implicitWholeLayer?QStringLiteral("Transform layer"):QStringLiteral("Transform selection");
     return applySelectionMapping(mapping,preview);
+}
+QRect Document::activePixelBounds() const {
+    if (!d->paintable(d->active)) return {};
+    if (d->selection) return selectionBounds();
+    d->image->waitForDone();
+    return d->layers[d->active]->paintDevice()->exactBounds().intersected(d->image->bounds());
+}
+bool Document::transformActivePixels(QPointF translation,qreal sx,qreal sy,qreal degrees) {
+    return transformActivePixelsInternal(translation,sx,sy,degrees,nullptr);
+}
+QImage Document::previewActivePixels(QPointF translation,qreal sx,qreal sy,qreal degrees) {
+    QImage preview;
+    if (!transformActivePixelsInternal(translation,sx,sy,degrees,&preview)) return {};
+    return preview;
+}
+bool Document::transformActivePixelsInternal(QPointF translation,qreal sx,qreal sy,qreal degrees,QImage *preview) {
+    if (d->selection) return transformSelectionInternal(translation,sx,sy,degrees,preview);
+    const QRect bounds=activePixelBounds();
+    if (bounds.isEmpty()) return false;
+    QScopedValueRollback<KisSelectionSP> restore(d->selection);
+    auto mask=d->newSelection();mask->pixelSelection()->select(bounds);mask->updateProjection();
+    d->selection=mask;
+    return transformSelectionInternal(translation,sx,sy,degrees,preview,true);
 }
 QVector<QPointF> Document::deformationPoints(const QRectF &bounds, SelectionDeformation mode) {
     if (bounds.isEmpty()) return {};
@@ -1670,10 +1697,10 @@ bool Document::applySelectionMapping(const SelectionMapping &mapping, QImage *pr
         *preview=clone->projection()->convertToQImage(nullptr,clone->bounds());
         return !preview->isNull();
     }
-    const auto before=d->selection;
+    const KisSelectionSP before=mapping.implicitWholeLayer?KisSelectionSP():d->selection;
     KisTransaction transaction(device);
     apply(device);
-    d->selection = bounded;
+    d->selection = mapping.implicitWholeLayer?KisSelectionSP():bounded;
     d->recordSelection(mapping.label,before,transaction.endAndTake());
     node->setDirty(source.united(target));
     d->image->waitForDone();
@@ -2335,6 +2362,103 @@ bool Document::drawShape(DrawingShape shape,QPointF start,QPointF end,const Brus
         node->setDirty(dirty);
     } else transaction.end();
     d->image->waitForDone();
+    return true;
+}
+namespace {
+bool validGradient(const GradientSettings &settings,QPointF start,QPointF end,const QRect &bounds) {
+    return settings.first.isValid() && settings.last.isValid()
+        && settings.opacity>=0 && settings.opacity<=100
+        && int(settings.shape)>=0 && int(settings.shape)<=int(GradientShape::Bilinear)
+        && int(settings.repeat)>=0 && int(settings.repeat)<=int(GradientRepeat::Reflect)
+        && finitePoint(start) && finitePoint(end) && QLineF(start,end).length()>=0.5
+        && QRectF(bounds).contains(start) && QRectF(bounds).contains(end);
+}
+bool renderGradient(KisPaintDeviceSP device,KisSelectionSP selection,const QBitArray &channels,
+                    const QRect &area,QPointF start,QPointF end,const GradientSettings &settings) {
+    if (area.isEmpty() || settings.opacity==0) return true;
+    QLinearGradient colors;
+    colors.setColorAt(0,settings.first);colors.setColorAt(1,settings.last);
+    auto gradient=KoStopGradient::fromQGradient(&colors);
+    if (!gradient) return false;
+    KisGradientPainter painter(device,selection);
+    painter.setGradient(gradient);
+    switch (settings.shape) {
+    case GradientShape::Linear: painter.setGradientShape(KisGradientPainter::GradientShapeLinear);break;
+    case GradientShape::Radial: painter.setGradientShape(KisGradientPainter::GradientShapeRadial);break;
+    case GradientShape::Square: painter.setGradientShape(KisGradientPainter::GradientShapeSquare);break;
+    case GradientShape::Conical: painter.setGradientShape(KisGradientPainter::GradientShapeConical);break;
+    case GradientShape::Bilinear: painter.setGradientShape(KisGradientPainter::GradientShapeBiLinear);break;
+    }
+    const auto repeat=settings.repeat==GradientRepeat::Repeat?KisGradientPainter::GradientRepeatForwards:
+        settings.repeat==GradientRepeat::Reflect?KisGradientPainter::GradientRepeatAlternate:KisGradientPainter::GradientRepeatNone;
+    painter.setCompositeOpId(COMPOSITE_OVER);
+    painter.setChannelFlags(channels);
+    painter.setOpacityF(settings.opacity/100.0);
+    const bool ok=painter.paintGradient(start,end,repeat,0.0,settings.reverse,area,false);
+    painter.end();
+    return ok;
+}
+}
+bool Document::paintGradient(QPointF start,QPointF end,const GradientSettings &settings) {
+    if (!d->paintable(d->active) || !validGradient(settings,start,end,d->image->bounds())) return false;
+    auto node=d->layers[d->active];
+    if (!node->visible() || !node->isEditable(true)) return false;
+    const QRect area=d->selection?selectionBounds():d->image->bounds();
+    if (area.isEmpty() || settings.opacity==0) return true;
+    d->image->waitForDone();
+    KisTransaction transaction(node->paintDevice());
+    if (!renderGradient(node->paintDevice(),d->selection,node->channelLockFlags(),area,start,end,settings)) {
+        transaction.revert();return false;
+    }
+    node->setDirty(area);d->image->waitForDone();
+    d->record("Gradient",{},{},transaction.endAndTake());
+    return true;
+}
+QImage Document::previewGradient(QPointF start,QPointF end,const GradientSettings &settings) const {
+    if (!d->paintable(d->active) || !validGradient(settings,start,end,d->image->bounds())) return {};
+    auto node=d->layers[d->active];
+    if (!node->visible() || !node->isEditable(true)) return {};
+    const QRect area=d->selection?selectionBounds():d->image->bounds();
+    if (area.isEmpty() || settings.opacity==0) return projection();
+    d->image->waitForDone();
+    KisImageSP clone=d->image->clone();clone->waitForDone();
+    auto previewNode=clone->rootLayer()->at(d->active);
+    if (!previewNode || !previewNode->paintDevice() ||
+        !renderGradient(previewNode->paintDevice(),d->selection,node->channelLockFlags(),area,start,end,settings)) return {};
+    previewNode->setDirty(area);clone->refreshGraphAsync();clone->waitForDone();
+    return clone->projection()->convertToQImage(nullptr,clone->bounds());
+}
+QImage Document::copyPixels(bool merged,QPoint *placement) const {
+    const QRect area=d->selection?selectionBounds():d->image->bounds();
+    if (area.isEmpty()) return {};
+    d->image->waitForDone();
+    const auto source=merged?d->image->projection():d->layers[d->active]->paintDevice();
+    if (!source) return {};
+    if (placement) *placement=area.topLeft();
+    if (!d->selection) return source->convertToQImage(nullptr,area);
+    KisPaintDeviceSP copy=new KisPaintDevice(source->colorSpace());
+    KisPainter::copyAreaOptimized(area.topLeft(),source,copy,area,d->selection);
+    return copy->convertToQImage(nullptr,area);
+}
+bool Document::pastePixels(const QImage &pixels,QPoint placement,const QString &name) {
+    if (pixels.isNull() || pixels.width()>8192 || pixels.height()>8192 || !validLayerName(name)
+        || qAbs(qint64(placement.x()))>65536 || qAbs(qint64(placement.y()))>65536) return false;
+    const QRect target(placement,pixels.size());
+    const QRect clipped=target.intersected(d->image->bounds());
+    if (clipped.isEmpty()) return false;
+    const auto before=d->structure();
+    const auto previousSelection=d->selection;
+    if (!d->appendLayer(name)) return false;
+    auto layer=d->layers[d->active];
+    layer->paintDevice()->convertFromQImage(pixels.copy(clipped.translated(-placement)),nullptr,clipped.x(),clipped.y());
+    auto selection=d->newSelection();selection->pixelSelection()->select(clipped);
+    selection->pixelSelection()->invalidateOutlineCache();selection->updateProjection();
+    d->selection=selection;
+    layer->setDirty(clipped);d->refresh();
+    const auto after=d->structure();
+    auto *impl=d.get();
+    d->record("Paste pixels",[impl,before,previousSelection]{impl->restoreStructure(before);impl->selection=previousSelection;},
+                             [impl,after,selection]{impl->restoreStructure(after);impl->selection=selection;});
     return true;
 }
 QVector<FilterInfo> Document::filters() const {
