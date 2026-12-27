@@ -63,6 +63,9 @@
 #include <KoSvgTextShape.h>
 #include <KoSvgTextShapeMarkupConverter.h>
 #include <KoShapeManager.h>
+#include <KoPathShape.h>
+#include <KoShapeStroke.h>
+#include <KoColorBackground.h>
 #include <KoFontRegistry.h>
 #include <KoResourcePaths.h>
 #include <KisResourceLoaderRegistry.h>
@@ -124,8 +127,8 @@ bool clipLine(const QPointF &p, const QPointF &d, const QRectF &bounds,
 // only its projection cache, so it participates in ordinary compositing
 // without loading the Krita window or vector-layer UI.
 struct TextEntry {
-    TextSettings settings;
-    QSharedPointer<KoSvgTextShape> shape;
+    VectorObjectSettings settings;
+    QSharedPointer<KoShape> shape;
     QRectF bounds;
 };
 struct VectorEntry {
@@ -230,14 +233,48 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
     if (!finitePoint(bounds.topLeft()) || !finitePoint(bounds.bottomRight())) return std::nullopt;
     return prepared;
 }
+bool validGeometry(const GeometrySettings &g) {
+    const auto &t=g.transform;
+    const auto bounded=[](qreal value){return qIsFinite(value)&&qAbs(value)<=65536;};
+    return int(g.shape)>=0&&int(g.shape)<=int(DrawingShape::RoundedRectangle)
+        && bounded(g.start.x())&&bounded(g.start.y())&&bounded(g.end.x())&&bounded(g.end.y())
+        && g.fill.isValid()&&g.stroke.isValid()&&qIsFinite(g.strokeWidth)&&g.strokeWidth>=0&&g.strokeWidth<=512
+        && t.isAffine()&&t.isInvertible()&&bounded(t.m11())&&bounded(t.m12())&&bounded(t.m21())
+        && bounded(t.m22())&&bounded(t.dx())&&bounded(t.dy());
+}
+std::optional<PreparedText> prepareGeometry(const GeometrySettings &g) {
+    if (!validGeometry(g)) return std::nullopt;
+    const auto path=Document::geometryPath(g.shape,g.start,g.end);
+    if(path.isEmpty() || ((g.shape==DrawingShape::Line||!g.fill.alpha())&&(!g.stroke.alpha()||g.strokeWidth<=0)))return std::nullopt;
+    PreparedText result;
+    result.entry.settings=g;
+    QSharedPointer<KoPathShape> shape(KoPathShape::createShapeFromPainterPath(path));
+    if(g.fill.alpha()&&g.shape!=DrawingShape::Line)
+        shape->setBackground(QSharedPointer<KoColorBackground>::create(g.fill));
+    if(g.stroke.alpha()&&g.strokeWidth>0) {
+        auto stroke=QSharedPointer<KoShapeStroke>::create(g.strokeWidth,g.stroke);
+        stroke->setCapStyle(Qt::RoundCap);stroke->setJoinStyle(Qt::RoundJoin);
+        shape->setStroke(stroke);
+    }
+    shape->setTransformation(g.transform);
+    result.entry.shape=shape;
+    result.entry.bounds=shape->boundingRect();
+    if(!finitePoint(result.entry.bounds.topLeft())||!finitePoint(result.entry.bounds.bottomRight()))return std::nullopt;
+    return result;
+}
+std::optional<PreparedText> prepareObject(const VectorObjectSettings &settings,const QRect &canvas) {
+    if(const auto *text=std::get_if<TextSettings>(&settings))return prepareText(*text,canvas);
+    return prepareGeometry(std::get<GeometrySettings>(settings));
+}
 // Rasterize all native shapes together in stacking order, within the canvas.
 // The editable collection remains authoritative, including off-canvas objects.
 std::optional<PreparedText> prepareVector(const VectorEntry &vector,const QRect &canvas) {
     PreparedText prepared;
     for (const auto &object:vector.objects) {
         if (object.bounds.isEmpty()) continue;
-        const auto &t=object.settings;
-        const qreal margin=2+t.outlineWidth*qMax(t.scaleX*(1+qAbs(t.shearX)),t.scaleY);
+        qreal margin=2;
+        if(const auto *t=std::get_if<TextSettings>(&object.settings))
+            margin+=t->outlineWidth*qMax(t->scaleX*(1+qAbs(t->shearX)),t->scaleY);
         const QRect area=object.bounds.adjusted(-margin,-margin,margin,margin)
             .intersected(QRectF(canvas)).toAlignedRect().intersected(canvas);
         prepared.area=prepared.area.united(area);
@@ -994,7 +1031,42 @@ int Document::selectedTextObject(int index) const {
 }
 std::optional<TextSettings> Document::textObject(int index,int object) const {
     if (!isTextLayer(index) || object<0 || object>=textObjectCount(index)) return std::nullopt;
-    return d->texts.value(d->layers[index].data()).objects[object].settings;
+    const auto &settings=d->texts.constFind(d->layers[index].data())->objects[object].settings;
+    if(const auto *text=std::get_if<TextSettings>(&settings))return *text;
+    return std::nullopt;
+}
+std::optional<GeometrySettings> Document::geometryObject(int index,int object) const {
+    if (!isTextLayer(index)||object<0||object>=textObjectCount(index))return std::nullopt;
+    const auto &settings=d->texts.constFind(d->layers[index].data())->objects[object].settings;
+    if(const auto *geometry=std::get_if<GeometrySettings>(&settings))return *geometry;
+    return std::nullopt;
+}
+bool Document::setGeometryObject(int index,int object,const GeometrySettings &geometry) {
+    if(!geometryObject(index,object)||!d->layers[index]->isEditable(true))return false;
+    const auto prepared=prepareGeometry(geometry);
+    if(!prepared)return false;
+    auto vector=d->texts.value(d->layers[index].data());
+    vector.objects[object]=prepared->entry;
+    return d->editVector(index,vector,"Edit vector shape");
+}
+bool Document::addGeometryObjects(int index,const QVector<GeometrySettings> &objects,const QString &name) {
+    if(!d->valid(index)||objects.isEmpty()||objects.size()+textObjectCount(index)>project::MaxVectorTexts
+        ||!d->layers[index]->isEditable(true)||!validLayerName(name))return false;
+    auto vector=d->texts.value(d->layers[index].data());
+    for(const auto &geometry:objects) {
+        const auto prepared=prepareGeometry(geometry);
+        if(!prepared)return false;
+        vector.objects.append(prepared->entry);
+    }
+    vector.selected=int(vector.objects.size())-1;
+    if(isTextLayer(index))return d->editVector(index,vector,"Add vector shapes");
+    const auto pixels=prepareVector(vector,d->image->bounds());
+    if(!pixels)return false;
+    const auto before=d->structure();
+    if(!d->appendLayer(name))return false;
+    d->commitVector(d->active,vector,*pixels);
+    d->recordStructure("Add vector shape layer",before);
+    return true;
 }
 int Document::textObjectAt(int index,QPointF position,qreal tolerance) const {
     if (!isTextLayer(index) || !finitePoint(position) || !qIsFinite(tolerance) || tolerance<0) return -1;
@@ -1029,7 +1101,7 @@ bool Document::addTextObject(int index,const TextSettings &text) {
     return d->editVector(index,vector,"Add text object");
 }
 bool Document::removeTextObject(int index,int object) {
-    if (!textObject(index,object) || !d->layers[index]->isEditable(true)) return false;
+    if (!isTextLayer(index)||object<0||object>=textObjectCount(index)||!d->layers[index]->isEditable(true)) return false;
     auto vector=d->texts.value(d->layers[index].data());
     vector.objects.removeAt(object);
     if (vector.selected>object) --vector.selected;
@@ -1038,7 +1110,7 @@ bool Document::removeTextObject(int index,int object) {
 }
 bool Document::setTextLayer(int index,const TextSettings &text) {
     const int object=selectedTextObject(index);
-    if (object<0 || !d->layers[index]->isEditable(true)) return false;
+    if (!textObject(index,object) || !d->layers[index]->isEditable(true)) return false;
     const auto prepared=prepareText(text,d->image->bounds());
     if (!prepared) return false;
     auto vector=d->texts.value(d->layers[index].data());
@@ -1071,21 +1143,37 @@ std::optional<TextSettings> Document::transformedTextSettings(int index,QPointF 
     return text;
 }
 bool Document::transformTextLayer(int index,QPointF translation,qreal sx,qreal sy,qreal degrees) {
+    if(auto geometry=geometryObject(index,selectedTextObject(index))) {
+        if(!validTransform(translation,sx,sy,degrees))return false;
+        if(translation.isNull()&&sx==1&&sy==1&&std::fmod(degrees,360.0)==0)return true;
+        geometry->transform=geometry->transform*canvasMatrix(textBounds(index).center(),translation,sx,sy,degrees);
+        return setGeometryObject(index,selectedTextObject(index),*geometry);
+    }
     const auto text=transformedTextSettings(index,translation,sx,sy,degrees);
     if (!text) return false;
     if (translation.isNull() && sx==1 && sy==1 && std::fmod(degrees,360.0)==0) return true;
     return setTextLayer(index,*text);
 }
 QImage Document::previewTextTransform(int index,QPointF translation,qreal sx,qreal sy,qreal degrees) const {
+    if(auto geometry=geometryObject(index,selectedTextObject(index))) {
+        if(!d->layers[index]->isEditable(true)||!validTransform(translation,sx,sy,degrees))return {};
+        if(translation.isNull()&&sx==1&&sy==1&&std::fmod(degrees,360.0)==0)return projection();
+        geometry->transform=geometry->transform*canvasMatrix(textBounds(index).center(),translation,sx,sy,degrees);
+        return previewVectorObject(index,selectedTextObject(index),*geometry);
+    }
     const auto text=transformedTextSettings(index,translation,sx,sy,degrees);
     if (!text) return {};
     if (translation.isNull() && sx==1 && sy==1 && std::fmod(degrees,360.0)==0) return projection();
     return previewTextObject(index,selectedTextObject(index),*text);
 }
 QImage Document::previewTextObject(int index,int object,const TextSettings &text) const {
+    if(object>=0&&!textObject(index,object))return {};
+    return previewVectorObject(index,object,text);
+}
+QImage Document::previewVectorObject(int index,int object,const VectorObjectSettings &settings) const {
     if (!d->valid(index) || object< -1 || object>=textObjectCount(index)) return {};
     if (isTextLayer(index) && !d->layers[index]->isEditable(true)) return {};
-    const auto prepared=prepareText(text,d->image->bounds());
+    const auto prepared=prepareObject(settings,d->image->bounds());
     if (!prepared) return {};
     auto vector=d->texts.value(d->layers[index].data());
     if (object<0) {
@@ -2330,20 +2418,55 @@ bool Document::stroke(const QVector<QPointF> &points,const Brush &brush) {
     d->image->waitForDone();
     return true;
 }
+QPainterPath Document::geometryPath(DrawingShape shape,QPointF start,QPointF end) {
+    QPainterPath path;
+    if(!finitePoint(start)||!finitePoint(end))return path;
+    const QRectF r=QRectF(start,end).normalized();
+    if(shape==DrawingShape::Line){path.moveTo(start);path.lineTo(end);return path;}
+    if(r.width()<0.5||r.height()<0.5)return path;
+    switch(shape) {
+    case DrawingShape::Rectangle:path.addRect(r);break;
+    case DrawingShape::Ellipse:path.addEllipse(r);break;
+    case DrawingShape::RoundedRectangle:path.addRoundedRect(r,15,15,Qt::RelativeSize);break;
+    case DrawingShape::Triangle:
+        path.moveTo(r.center().x(),r.top());path.lineTo(r.bottomRight());path.lineTo(r.bottomLeft());path.closeSubpath();break;
+    case DrawingShape::Diamond:
+        path.moveTo(r.center().x(),r.top());path.lineTo(r.right(),r.center().y());
+        path.lineTo(r.center().x(),r.bottom());path.lineTo(r.left(),r.center().y());path.closeSubpath();break;
+    case DrawingShape::Star:
+        for(int i=0;i<10;++i) {
+            const auto angle=qDegreesToRadians(-90.0+36.0*i);const qreal radius=i%2?0.42:1.0;
+            const QPointF point=r.center()+QPointF(std::cos(angle)*r.width()*0.5*radius,std::sin(angle)*r.height()*0.5*radius);
+            if(i==0)path.moveTo(point);else path.lineTo(point);
+        }
+        path.closeSubpath();break;
+    default:break;
+    }
+    return path;
+}
+QVector<GeometrySettings> Document::comicPanels(QRectF area,int rows,int columns,qreal gutter,
+                                               const QColor &fill,const QColor &stroke,qreal width) {
+    QVector<GeometrySettings> result;
+    if(rows<1||rows>8||columns<1||columns>8||!qIsFinite(gutter)||gutter<0||gutter>512)return result;
+    area=area.normalized();
+    const qreal w=(area.width()-(columns-1)*gutter)/columns,h=(area.height()-(rows-1)*gutter)/rows;
+    if(!qIsFinite(w)||!qIsFinite(h)||w<2||h<2)return result;
+    for(int row=0;row<rows;++row)for(int column=0;column<columns;++column) {
+        GeometrySettings g;g.start=area.topLeft()+QPointF(column*(w+gutter),row*(h+gutter));
+        g.end=g.start+QPointF(w,h);g.fill=fill;g.stroke=stroke;g.strokeWidth=width;
+        if(!validGeometry(g))return {};
+        result.append(g);
+    }
+    return result;
+}
 bool Document::drawShape(DrawingShape shape,QPointF start,QPointF end,const Brush &brush,bool filled) {
     if (!d->paintable(d->active) || !validBrush(brush) || !finitePoint(start) || !finitePoint(end) ||
         !QRectF(d->image->bounds()).contains(start) || !QRectF(d->image->bounds()).contains(end)) return false;
     auto node=d->layers[d->active];
     if (!node->visible() || !node->isEditable(true)) return false;
     if (brush.opacity==0 || (d->selection && selectionBounds().isEmpty())) return true;
-    QPainterPath path;
-    const QRectF rect=QRectF(start,end).normalized();
-    switch (shape) {
-    case DrawingShape::Line: path.moveTo(start);path.lineTo(end);filled=false;break;
-    case DrawingShape::Rectangle: path.addRect(rect);break;
-    case DrawingShape::Ellipse: path.addEllipse(rect);break;
-    default: return false;
-    }
+    QPainterPath path=geometryPath(shape,start,end);
+    if(shape==DrawingShape::Line)filled=false;
     if (path.isEmpty()) return false;
     if (!filled) {
         QPainterPathStroker stroker;stroker.setWidth(brush.size);
@@ -2651,7 +2774,7 @@ bool Document::saveProject(const QString &path,QString *error) const {
         if (layer.rect.isEmpty()) layer.rect=QRect();
         if (layer.layer.text)
             for (const auto &object:d->texts.value(node.data()).objects)
-                layer.vectorTexts.append(object.settings);
+                layer.vectorObjects.append(object.settings);
         total+=project::byteCount(layer.rect,4);
         if (total>project::MaxDecodedBytes)
             return project::fail(error,"Project pixel data exceeds the 512 MiB format limit.");
@@ -2711,8 +2834,8 @@ std::unique_ptr<Document> Document::openProject(const QString &path,QString *err
                 return reject("Incompatible native layer color space.");
             if (entry.layer.text) {
                 VectorEntry vector;
-                for (const auto &text:entry.vectorTexts) {
-                    const auto prepared=prepareText(text,canvas);
+                for (const auto &object:entry.vectorObjects) {
+                    const auto prepared=prepareObject(object,canvas);
                     if (!prepared) return reject("Invalid or unavailable text source.");
                     vector.objects.append(prepared->entry);
                 }

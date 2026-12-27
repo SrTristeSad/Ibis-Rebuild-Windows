@@ -528,8 +528,7 @@ int main(int argc,char **argv){
     // System clipboard image paste creates a selected independent layer.
     QImage copied(32,24,QImage::Format_ARGB32);copied.fill(Qt::magenta);
     QApplication::clipboard()->setImage(copied);
-    QAction *paste=nullptr;
-    for(auto *a:window.findChildren<QAction*>())if(a->text()=="Colar como camada"&&a->shortcut()==QKeySequence::Paste){paste=a;break;}
+    auto *paste=window.findChild<QAction*>("pastePixelsAction");
     CHECK(paste);const int beforePaste=layers->count();canvas->setFocus();paste->trigger();
     CHECK(layers->count()==beforePaste+1&&move->isChecked()&&canvas->transformBounds().size()==QSizeF(32,24));
     select->click();window.findChild<QPushButton*>("clearSelection")->click();move->click();
@@ -547,6 +546,32 @@ int main(int argc,char **argv){
         dialog->reject();
     });
     dialogWatchdog.start(2500);gallery->click();dialogWatchdog.stop();CHECK(galleryOpened);
+    // Comic frame grid creates independent, editable native path objects.
+    auto *comic=window.findChild<QToolButton*>("toolComicPanel");
+    auto *rows=window.findChild<QSpinBox*>("panelRows"),*columns=window.findChild<QSpinBox*>("panelColumns");
+    CHECK(comic&&rows&&columns);comic->click();CHECK(rows->isVisible()&&columns->isVisible());
+    rows->setValue(2);columns->setValue(2);
+    const int beforePanels=layers->count(),panelHistory=history->currentRow();
+    mouse(canvas,QEvent::MouseButtonPress,map({80,80}),Qt::LeftButton,Qt::LeftButton);
+    mouse(canvas,QEvent::MouseMove,map({700,550}),Qt::NoButton,Qt::LeftButton);
+    QApplication::sendEvent(canvas,&liveEscape);
+    mouse(canvas,QEvent::MouseButtonRelease,map({700,550}),Qt::LeftButton,Qt::NoButton);
+    CHECK(layers->count()==beforePanels&&history->currentRow()==panelHistory);
+    stroke(canvas,{80,80},{700,550});
+    CHECK(layers->count()==beforePanels+1&&objects->count()==4&&history->currentRow()==panelHistory+1);
+    move->click();const auto panelBounds=canvas->transformBounds();CHECK(!panelBounds.isEmpty());
+    stroke(canvas,panelBounds.center(),panelBounds.center()+QPointF(15,10));
+    CHECK(history->currentRow()==panelHistory+2&&objects->count()==4);
+    undo->click();undo->click();CHECK(layers->count()==beforePanels);
+    // Shapes can be raster or native editable vectors.
+    auto *vectorTool=window.findChild<QToolButton*>("toolShape");
+    auto *vectorMode=window.findChild<QCheckBox*>("vectorShape");
+    auto *vectorType=window.findChild<QComboBox*>("drawingShape");
+    CHECK(vectorTool&&vectorMode&&vectorType);
+    vectorTool->click();vectorMode->setChecked(true);vectorType->setCurrentIndex(int(rebuild::DrawingShape::Star));
+    stroke(canvas,{120,150},{250,300});
+    CHECK(layers->count()==beforePanels+1&&objects->count()==1&&objects->currentText().contains("Estrela"));
+    undo->click();CHECK(layers->count()==beforePanels);
     const QString uiCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!uiCapture.isEmpty()){QApplication::processEvents();CHECK(window.grab().save(uiCapture,"PNG"));}
     std::fprintf(stderr,"PASS workspace\n");return 0;

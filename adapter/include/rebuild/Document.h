@@ -10,6 +10,8 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <QTransform>
+#include <variant>
 #include <memory>
 #include <optional>
 
@@ -33,7 +35,7 @@ struct SelectionOptions {
     bool antialias = true;
     int featherPixels = 0; // 0 = disabled; 1–64 = native Gaussian feather.
 };
-// One editable text object per layer. Size and outline are in canvas pixels;
+// Editable text object. Size and outline are in canvas pixels;
 // position anchors the first baseline, rotation is clockwise.
 struct TextSettings {
     QString content;
@@ -63,7 +65,17 @@ struct Brush {
     bool eraser = false;
 };
 
-enum class DrawingShape { Line, Rectangle, Ellipse };
+enum class DrawingShape { Line, Rectangle, Ellipse, Triangle, Diamond, Star, RoundedRectangle };
+// Vector paths share a native layer with editable text. Original endpoints and
+// an affine matrix are retained; the pixel projection is only a cache.
+struct GeometrySettings {
+    DrawingShape shape=DrawingShape::Rectangle;
+    QPointF start,end;
+    QColor fill=Qt::transparent, stroke=Qt::black;
+    qreal strokeWidth=2;
+    QTransform transform;
+};
+using VectorObjectSettings=std::variant<TextSettings,GeometrySettings>;
 enum class GradientShape { Linear, Radial, Square, Conical, Bilinear };
 enum class GradientRepeat { None, Repeat, Reflect };
 struct GradientSettings {
@@ -192,12 +204,22 @@ public:
     // Vector layers contain independently editable objects; their projection
     // is a cache, never the source of text geometry or properties.
     bool addVectorLayer(const QString &name);
+    // Legacy-named accessors address all objects in their stacking order.
+    // textObject returns null for a path; geometryObject returns null for text.
     int textObjectCount(int layer) const;
     int selectedTextObject(int layer) const;
     int textObjectAt(int layer, QPointF position, qreal tolerance=0) const;
     bool selectTextObject(int layer, int object);
     std::optional<TextSettings> textObject(int layer, int object) const;
     bool addTextObject(int layer, const TextSettings &text);
+    std::optional<GeometrySettings> geometryObject(int layer,int object) const;
+    bool setGeometryObject(int layer,int object,const GeometrySettings &geometry);
+    // Insert one or several paths atomically; create a vector layer when the
+    // active layer is raster. Existing vector objects are not replaced.
+    bool addGeometryObjects(int layer,const QVector<GeometrySettings> &objects,const QString &name);
+    static QPainterPath geometryPath(DrawingShape shape,QPointF start,QPointF end);
+    static QVector<GeometrySettings> comicPanels(QRectF area,int rows,int columns,qreal gutter,
+                                                 const QColor &fill,const QColor &stroke,qreal width);
     QImage previewTextObject(int layer,int object,const TextSettings &text) const;
     bool removeTextObject(int layer, int object);
     bool addTextLayer(const QString &name, const TextSettings &text);
@@ -350,6 +372,7 @@ private:
         qreal scaleX, qreal scaleY, qreal clockwiseDegrees) const;
     bool transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
                                     qreal clockwiseDegrees, QImage *preview,bool implicitWholeLayer=false);
+    QImage previewVectorObject(int index,int object,const VectorObjectSettings &settings) const;
     bool deformSelectionInternal(SelectionDeformation mode, const QVector<QPointF> &targets,
                                  QImage *preview);
     bool renderPendingStroke(bool final);

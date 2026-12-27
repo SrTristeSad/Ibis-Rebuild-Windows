@@ -82,9 +82,18 @@ resize or rotate the selected object, independent of the others. Project
 version 3 stores multiple or empty vector layers; old single-text projects
 remain readable. The adapter owns native Krita SVG text shapes and
 composites their raster cache through the independent paint stack. It does
-not load Krita's UI or claim generic SVG shape editing yet.
+not load Krita's UI or claim arbitrary SVG/node editing yet.
 
 The tool rail also exposes lasso and magic wand directly, native blender
 basic/blur presets, and line, rectangle and ellipse painting (outline/fill).
 These are functional workflow improvements, not complete feature parity
 with other drawing applications.
+
+### Editable vector shapes and comic panels
+
+In **Formas**, enable **Vetorial** to insert a native editable path.
+The **Quadros** tool creates an adjustable rectangular panel grid in one
+drag. The object selector and Move tool operate on individual shapes and
+text in the same vector layer. Project version 4 preserves mixed objects
+while versions 1–3 remain readable; free-form panel divisions, clipping
+per panel, and arbitrary SVG/node editing are not implemented.

@@ -17,6 +17,7 @@ private:
     void refresh();
     void changed();
     void setColor(QColor color);
+    void editVectorObject();
     void editTextAt(QPointF position,bool forceNew=false,bool canvasHit=false);
     void closeTextEditor();
     void choosePreset();

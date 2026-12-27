@@ -184,6 +184,8 @@ QIcon toolIcon(Tool tool) {
         p.drawRoundedRect(QRectF(3,3,13,13),2,2);p.drawRoundedRect(QRectF(9,9,12,12),2,2);break;
     case Tool::Special:
         p.drawEllipse(QRectF(4,4,16,16));p.drawLine(3,13,21,11);p.drawLine(13,3,11,21);break;
+    case Tool::ComicPanel:
+        p.drawRect(QRectF(3,3,18,18));p.drawLine(3,12,21,12);p.drawLine(13,3,13,12);break;
     case Tool::Shape:
         p.drawRect(QRectF(3,4,13,13));p.drawEllipse(QRectF(11,11,11,11));break;
     case Tool::Pan:
@@ -206,7 +208,7 @@ struct EditorWindow::Ui {
     QSpinBox *layerOpacity=nullptr;
     QComboBox *blend=nullptr,*colors=nullptr;
     QPushButton *color=nullptr,*preset=nullptr,*cloneOrigin=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr;
-    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr,*gradientOptions=nullptr;
+    QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr,*gradientOptions=nullptr,*panelOptions=nullptr;
     QLabel *zoomLabel=nullptr,*info=nullptr;
     QWidget *textEditor=nullptr;
     QComboBox *textObjects=nullptr;
@@ -427,11 +429,12 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *textHint=new QLabel("Clique na tela para inserir ou editar um texto");textLayout->addWidget(textHint);
     connect(newText,&QPushButton::clicked,this,[this]{editTextAt(QPointF(24,48),true);});
     ui->shapeOptions=new QWidget;auto *geometryLayout=new QHBoxLayout(ui->shapeOptions);geometryLayout->setContentsMargins(0,0,0,0);
-    auto *geometry=new QComboBox;geometry->setObjectName("drawingShape");geometry->addItems({"Linha","Retângulo","Elipse"});
+    auto *geometry=new QComboBox;geometry->setObjectName("drawingShape");geometry->addItems({"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado"});
     auto *filled=new QCheckBox("Preenchida");filled->setObjectName("filledShape");filled->setEnabled(false);
+    auto *editableShape=new QCheckBox("Vetorial");editableShape->setObjectName("vectorShape");
     auto *shapeSize=spin(1,512,12," px"),*shapeOpacity=spin(0,100,100,"%");
     shapeSize->setObjectName("shapeSize");shapeOpacity->setObjectName("shapeOpacity");
-    geometryLayout->addWidget(geometry);geometryLayout->addWidget(filled);geometryLayout->addWidget(new QLabel("Espessura"));geometryLayout->addWidget(shapeSize);
+    geometryLayout->addWidget(geometry);geometryLayout->addWidget(filled);geometryLayout->addWidget(editableShape);geometryLayout->addWidget(new QLabel("Espessura"));geometryLayout->addWidget(shapeSize);
     geometryLayout->addWidget(new QLabel("Opacidade"));geometryLayout->addWidget(shapeOpacity);optionsLayout->addWidget(ui->shapeOptions);
     connect(geometry,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,filled](int i){
         ui->canvas->cancelGesture();ui->canvas->drawingShape=rebuild::DrawingShape(i);filled->setEnabled(i!=0);
@@ -439,6 +442,24 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(filled,&QCheckBox::toggled,this,[this](bool v){ui->canvas->cancelGesture();ui->canvas->filledShape=v;});
     connect(shapeSize,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.size=v;});
     connect(shapeOpacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.opacity=v;});
+    connect(editableShape,&QCheckBox::toggled,this,[this](bool v){ui->canvas->cancelGesture();ui->canvas->vectorShape=v;});
+    ui->panelOptions=new QWidget;auto *panelConfig=new QHBoxLayout(ui->panelOptions);panelConfig->setContentsMargins(0,0,0,0);
+    auto *panelRows=spin(1,8,2),*panelColumns=spin(1,8,2),*panelGutter=spin(0,512,20," px"),*panelWidth=spin(1,128,3," px");
+    panelRows->setObjectName("panelRows");panelColumns->setObjectName("panelColumns");
+    panelGutter->setObjectName("panelGutter");panelWidth->setObjectName("panelWidth");
+    auto *whitePanels=new QCheckBox("Fundo branco");whitePanels->setObjectName("panelWhiteFill");
+    panelConfig->addWidget(new QLabel("Linhas"));panelConfig->addWidget(panelRows);
+    panelConfig->addWidget(new QLabel("Colunas"));panelConfig->addWidget(panelColumns);
+    panelConfig->addWidget(new QLabel("Espaço"));panelConfig->addWidget(panelGutter);
+    panelConfig->addWidget(new QLabel("Borda"));panelConfig->addWidget(panelWidth);panelConfig->addWidget(whitePanels);
+    optionsLayout->addWidget(ui->panelOptions);
+    const auto panelChanged=[=]{
+        ui->canvas->cancelGesture();ui->canvas->panelRows=panelRows->value();ui->canvas->panelColumns=panelColumns->value();
+        ui->canvas->panelGutter=panelGutter->value();ui->canvas->panelWidth=panelWidth->value();ui->canvas->panelWhiteFill=whitePanels->isChecked();
+    };
+    for(auto *control:{panelRows,panelColumns,panelGutter,panelWidth})
+        connect(control,qOverload<int>(&QSpinBox::valueChanged),this,panelChanged);
+    connect(whitePanels,&QCheckBox::toggled,this,panelChanged);
     ui->gradientOptions=new QWidget;
     auto *gradientLayout=new QHBoxLayout(ui->gradientOptions);gradientLayout->setContentsMargins(0,0,0,0);
     auto *gradientType=new QComboBox;gradientType->setObjectName("gradientShape");
@@ -480,7 +501,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         {Tool::Smudge,"Misturar","J","toolSmudge"},{Tool::Blur,"Desfocar","K","toolBlur"},
         {Tool::Bucket,"Preencher","G","toolBucket"},{Tool::Picker,"Pipeta","I","toolPicker"},
         {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
-        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Gradient,"Degradê","L","toolGradient"},{Tool::Clone,"Clonar","C","toolClone"},{Tool::Pan,"Navegar","H","toolPan"}};
+        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Gradient,"Degradê","L","toolGradient"},{Tool::Clone,"Clonar","C","toolClone"},{Tool::ComicPanel,"Quadros","Q","toolComicPanel"},{Tool::Pan,"Navegar","H","toolPan"}};
     int tile=0;
     for(const auto &item:items){
         auto *b=new QToolButton;b->setObjectName(item.name);b->setText(QString::fromUtf8(item.label));b->setCheckable(true);
@@ -541,6 +562,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         ui->textOptions->setVisible(ui->tool==Tool::Text);
         ui->shapeOptions->setVisible(ui->tool==Tool::Shape);
         ui->gradientOptions->setVisible(ui->tool==Tool::Gradient);
+        ui->panelOptions->setVisible(ui->tool==Tool::ComicPanel);
         if(ui->tool==Tool::Shape){ui->canvas->brush.size=shapeSize->value();ui->canvas->brush.opacity=shapeOpacity->value();}
         if(ui->tool==Tool::Move) statusBar()->showMessage(mode->currentIndex()==0?
             "Centro move; lados esticam um eixo; cantos escalam; círculo gira.":
@@ -602,8 +624,8 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(ui->raise,&QPushButton::clicked,this,[this]{int i=ui->document->activeLayer();if(ui->document->moveLayer(i,i+1))changed();});
     connect(ui->lower,&QPushButton::clicked,this,[this]{int i=ui->document->activeLayer();if(ui->document->moveLayer(i,i-1))changed();});
     connect(ui->layers,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->selectLayer(ui->document->layers().size()-1-row))refresh();});
-    connect(ui->layers,&QListWidget::itemDoubleClicked,this,[this,rename](QListWidgetItem*){if(ui->document->isTextLayer(ui->document->activeLayer()))editTextAt({});else rename->click();});
-    connect(ui->textEdit,&QPushButton::clicked,this,[this]{editTextAt({});});
+    connect(ui->layers,&QListWidget::itemDoubleClicked,this,[this,rename](QListWidgetItem*){if(ui->document->isTextLayer(ui->document->activeLayer()))editVectorObject();else rename->click();});
+    connect(ui->textEdit,&QPushButton::clicked,this,[this]{editVectorObject();});
     connect(ui->visible,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerVisible(ui->document->activeLayer(),v))changed();else refresh();});
     connect(ui->alpha,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerAlphaLocked(ui->document->activeLayer(),v))changed();else refresh();});
     connect(ui->clip,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerClipping(ui->document->activeLayer(),v))changed();else refresh();});
@@ -623,7 +645,9 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     action(edit,"Recortar pixels",QKeySequence::Cut,[this]{copyPixels(false,true);});
     action(edit,"Copiar pixels",QKeySequence::Copy,[this]{copyPixels();});
     action(edit,"Copiar composição",QKeySequence("Ctrl+Shift+C"),[this]{copyPixels(true);});
-    action(edit,"Colar como camada",QKeySequence::Paste,[this]{pastePixels();});
+    auto *pasteAction=action(edit,"Colar como camada",QKeySequence("Ctrl+V"),[this]{pastePixels();});
+    pasteAction->setParent(this);pasteAction->setObjectName("pastePixelsAction");
+    pasteAction->setShortcuts({QKeySequence("Ctrl+V"),QKeySequence("Shift+Insert")});
     action(file,"Galeria de projetos",{},[this]{showGallery();});
     ui->undo=action(edit,"Desfazer",QKeySequence::Undo,[this]{if(ui->document->undo())changed();});
     ui->redo=action(edit,"Refazer",QKeySequence::Redo,[this]{if(ui->document->redo())changed();});
@@ -635,7 +659,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     action(layer,"Duplicar camada",{},[duplicate]{duplicate->click();});
     action(layer,"Limpar pixels",{},[clearPixelsButton]{clearPixelsButton->click();});
     action(layer,"Novo texto",{},[this]{editTextAt(QPointF(24,48),true);});
-    action(layer,"Rasterizar texto",{},[this]{if(!ui->document->isTextLayer(ui->document->activeLayer()))return;
+    action(layer,"Rasterizar vetores",{},[this]{if(!ui->document->isTextLayer(ui->document->activeLayer()))return;
         if(QMessageBox::question(this,"Rasterizar","O texto deixará de ser editável. Continuar?")==QMessageBox::Yes && ui->document->rasterizeTextLayer(ui->document->activeLayer()))changed();});
     auto *zoomOut=button("−"),*zoomIn=button("+"),*fit=button("Ajustar");
     ui->zoomLabel=new QLabel;ui->info=new QLabel;
@@ -678,11 +702,17 @@ void EditorWindow::refresh(){
         const QSignalBlocker objects(ui->textObjects);ui->textObjects->clear();
         for(int j=0;j<ui->document->textObjectCount(index);++j) {
             const auto text=ui->document->textObject(index,j);
-            QString label=text->content.simplified().left(30);
+            QString label;
+            if(text)label=text->content.simplified().left(30);
+            else if(const auto geometry=ui->document->geometryObject(index,j)) {
+                const QStringList names={"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado"};
+                label=names.value(int(geometry->shape),"Forma");
+            }
             ui->textObjects->addItem(QString("%1. %2").arg(j+1).arg(label.isEmpty()?"Texto vazio":label));
         }
         ui->textObjects->setCurrentIndex(ui->document->selectedTextObject(index));
-        ui->textEdit->setText(ui->textObjects->count()?"Editar texto":"+ Texto");
+        const int selected=ui->document->selectedTextObject(index);
+        ui->textEdit->setText(ui->document->geometryObject(index,selected)?"Editar forma":selected>=0?"Editar texto":"+ Texto");
         ui->deleteText->setEnabled(ui->textObjects->currentIndex()>=0);
     }ui->raise->setEnabled(index<layers.size()-1);ui->lower->setEnabled(index>0);
     ui->remove->setEnabled(layers.size()>1);
@@ -713,6 +743,31 @@ void EditorWindow::closeTextEditor(){
     auto *panel=ui->textEditor;ui->textEditor=nullptr;
     panel->hide();panel->deleteLater();ui->canvas->reload();
 }
+void EditorWindow::editVectorObject() {
+    const int layer=ui->document->activeLayer(),object=ui->document->selectedTextObject(layer);
+    auto geometry=ui->document->geometryObject(layer,object);
+    if(!geometry){editTextAt({});return;}
+    closeTextEditor();
+    QDialog dialog(this);dialog.setWindowTitle("Propriedades da forma");dialog.setObjectName("geometryEditor");
+    QFormLayout form(&dialog);
+    QComboBox type;type.addItems({"Linha","Retângulo","Elipse","Triângulo","Losango","Estrela","Retângulo arredondado"});type.setCurrentIndex(int(geometry->shape));
+    QDoubleSpinBox width;width.setRange(0,512);width.setValue(geometry->strokeWidth);width.setSuffix(" px");
+    QPushButton fillColor("Alterar"),strokeColor("Alterar");fillColor.setIcon(swatch(geometry->fill));strokeColor.setIcon(swatch(geometry->stroke));
+    const auto choose=[&](QPushButton &button,QColor &color){
+        const auto chosen=QColorDialog::getColor(color,&dialog,"Cor da forma",QColorDialog::ShowAlphaChannel);
+        if(chosen.isValid()){color=chosen;button.setIcon(swatch(color));}
+    };
+    connect(&fillColor,&QPushButton::clicked,&dialog,[&]{choose(fillColor,geometry->fill);});
+    connect(&strokeColor,&QPushButton::clicked,&dialog,[&]{choose(strokeColor,geometry->stroke);});
+    form.addRow("Forma",&type);form.addRow("Espessura",&width);form.addRow("Preenchimento",&fillColor);form.addRow("Contorno",&strokeColor);
+    QDialogButtonBox controls(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    form.addRow(&controls);connect(&controls,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(&controls,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return;
+    geometry->shape=rebuild::DrawingShape(type.currentIndex());geometry->strokeWidth=width.value();
+    if(ui->document->setGeometryObject(layer,object,*geometry))changed();
+    else warn("Forma inválida.");
+}
 void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
     if(ui->textEditor){ui->textEditor->raise();ui->textEditor->findChild<QTextEdit*>("canvasTextInput")->setFocus();return;}
     if(ui->tool!=Tool::Text)ui->tools->button(int(Tool::Text))->click();
@@ -720,6 +775,7 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
     int object=forceNew?-1:ui->document->selectedTextObject(index);
     if(canvasHit)object=ui->document->textObjectAt(index,position,4/ui->canvas->zoom());
     const auto existing=ui->document->textObject(index,object);
+    if(!existing)object=-1;
     rebuild::TextSettings initial=existing.value_or(rebuild::TextSettings{});
     if(!existing){
         initial.position=canvasHit||forceNew?position:QPointF(24,48);

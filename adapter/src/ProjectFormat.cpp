@@ -113,16 +113,51 @@ bool decodeText(const QJsonValue &value,TextSettings &t) {
     }
     t.alignment=TextAlignment(alignment); return true;
 }
+QJsonObject encodeGeometry(const GeometrySettings &g) {
+    const auto &t=g.transform;
+    return {{"shape",int(g.shape)},{"start",point(g.start)},{"end",point(g.end)},
+            {"fill",g.fill.name(QColor::HexArgb)},{"stroke",g.stroke.name(QColor::HexArgb)},
+            {"strokeWidth",g.strokeWidth},{"transform",QJsonArray{t.m11(),t.m12(),t.m21(),t.m22(),t.dx(),t.dy()}}};
+}
+bool decodeGeometry(const QJsonValue &value,GeometrySettings &g) {
+    if(!value.isObject())return false;
+    const auto o=value.toObject();int shape;
+    if(!integer(o["shape"],0,int(DrawingShape::RoundedRectangle),shape)
+       ||!readPoint(o["start"],g.start)||!readPoint(o["end"],g.end)
+       ||!color(o["fill"],g.fill)||!color(o["stroke"],g.stroke)
+       ||!real(o["strokeWidth"],g.strokeWidth)||g.strokeWidth<0||g.strokeWidth>512
+       ||!o["transform"].isArray())return false;
+    const auto array=o["transform"].toArray();
+    if(array.size()!=6)return false;
+    qreal values[6];
+    for(int i=0;i<6;++i)if(!real(array[i],values[i])||qAbs(values[i])>65536)return false;
+    for(const auto &p:{g.start,g.end})if(qAbs(p.x())>65536||qAbs(p.y())>65536)return false;
+    g.transform=QTransform(values[0],values[1],values[2],values[3],values[4],values[5]);
+    g.shape=DrawingShape(shape);
+    return g.transform.isInvertible()&&!Document::geometryPath(g.shape,g.start,g.end).isEmpty();
+}
+bool hasGeometry(const LayerRecord &layer) {
+    for(const auto &object:layer.vectorObjects)if(std::holds_alternative<GeometrySettings>(object))return true;
+    return false;
+}
 QByteArray encodeManifest(const Manifest &m) {
     QJsonArray layers,handles;
     for (const auto &r:m.layers) {
         QJsonObject o{{"name",r.layer.name},{"visible",r.layer.visible},{"opacity",r.opacityByte},
                       {"blend",r.layer.blend},{"alphaLocked",r.layer.alphaLocked},
                       {"alphaInherited",r.layer.alphaInherited},{"rect",rect(r.rect)}};
-        if (r.layer.text && r.vectorTexts.size()==1) o["text"]=encodeText(r.vectorTexts.first());
-        else if (r.layer.text) {
+        if(r.layer.text&&hasGeometry(r)) {
             QJsonArray objects;
-            for (const auto &t:r.vectorTexts) objects.append(encodeText(t));
+            for(const auto &object:r.vectorObjects) {
+                if(const auto *text=std::get_if<TextSettings>(&object))objects.append(QJsonObject{{"text",encodeText(*text)}});
+                else objects.append(QJsonObject{{"geometry",encodeGeometry(std::get<GeometrySettings>(object))}});
+            }
+            o["vectorObjects"]=objects;
+        } else if(r.layer.text&&r.vectorObjects.size()==1)
+            o["text"]=encodeText(std::get<TextSettings>(r.vectorObjects.first()));
+        else if(r.layer.text) {
+            QJsonArray objects;
+            for(const auto &object:r.vectorObjects)objects.append(encodeText(std::get<TextSettings>(object)));
             o["vectorTexts"]=objects;
         }
         layers.append(o);
@@ -160,22 +195,38 @@ bool decodeManifest(const QByteArray &data,Manifest &m) {
             || !boolean(l["alphaInherited"],r.layer.alphaInherited)
             || !readRect(l["rect"],m.size,r.rect)) return false;
         r.layer.opacity=qRound(r.opacityByte*100.0/255);
-        r.layer.text=l.contains("text") || l.contains("vectorTexts");
-        if (r.layer.text) {
-            if (r.layer.alphaLocked || (l.contains("text") && l.contains("vectorTexts"))) return false;
-            if (l.contains("vectorTexts")) {
-                if (!l["vectorTexts"].isArray()) return false;
+        const int vectorTypes=int(l.contains("text"))+int(l.contains("vectorTexts"))+int(l.contains("vectorObjects"));
+        r.layer.text=vectorTypes>0;
+        if(r.layer.text) {
+            if(r.layer.alphaLocked||vectorTypes!=1)return false;
+            if(l.contains("vectorObjects")) {
+                if(!l["vectorObjects"].isArray())return false;
+                const auto objects=l["vectorObjects"].toArray();
+                if(objects.size()>MaxVectorTexts)return false;
+                for(const auto &value:objects) {
+                    if(!value.isObject())return false;
+                    const auto obj=value.toObject();
+                    if(obj.size()!=1)return false;
+                    if(obj.contains("text")) {
+                        TextSettings t;if(!decodeText(obj["text"],t))return false;
+                        r.vectorObjects.append(t);
+                    } else if(obj.contains("geometry")) {
+                        GeometrySettings g;if(!decodeGeometry(obj["geometry"],g))return false;
+                        r.vectorObjects.append(g);
+                    } else return false;
+                }
+                if(!hasGeometry(r))return false;
+            } else if(l.contains("vectorTexts")) {
+                if(!l["vectorTexts"].isArray())return false;
                 const auto objects=l["vectorTexts"].toArray();
-                if (objects.size()>MaxVectorTexts) return false;
-                for (const auto &object:objects) {
-                    TextSettings t;
-                    if (!decodeText(object,t)) return false;
-                    r.vectorTexts.append(t);
+                if(objects.size()>MaxVectorTexts)return false;
+                for(const auto &object:objects) {
+                    TextSettings t;if(!decodeText(object,t))return false;
+                    r.vectorObjects.append(t);
                 }
             } else {
-                TextSettings t;
-                if (!decodeText(l["text"],t)) return false;
-                r.vectorTexts.append(t);
+                TextSettings t;if(!decodeText(l["text"],t))return false;
+                r.vectorObjects.append(t);
             }
         }
         total+=byteCount(r.rect,4);
@@ -215,10 +266,12 @@ bool writeManifest(QIODevice &file,const Manifest &m,QString *error) {
     // Version 3 introduces collections; old readers must reject rather than
     // silently flatten the editable objects.
     quint32 version=LegacyVersion;
-    for (const auto &layer:m.layers) {
-        if (layer.layer.text && layer.vectorTexts.size()!=1) {version=3;break;}
-        for (const auto &t:layer.vectorTexts)
-            if (t.shearX!=0 || t.mirrorX || t.mirrorY) version=AffineTextVersion;
+    for(const auto &layer:m.layers) {
+        if(hasGeometry(layer)){version=4;break;}
+        if(layer.layer.text&&layer.vectorObjects.size()!=1)version=qMax(version,quint32(3));
+        for(const auto &object:layer.vectorObjects)
+            if(const auto *t=std::get_if<TextSettings>(&object);t&&(t->shearX!=0||t->mirrorX||t->mirrorY))
+                version=qMax(version,AffineTextVersion);
     }
     if (!writeExact(file,Magic) || !writeU32(file,version) || !writeChunk(file,data))
         return fail(error,"Could not write project header.");
@@ -228,18 +281,21 @@ bool readManifest(QIODevice &file,Manifest &m,QString *error) {
     quint32 version=0; QByteArray data;
     if (file.read(Magic.size())!=Magic || !readU32(file,version))
         return fail(error,"Invalid Rebuild project header.");
-    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3)
+    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4)
         return fail(error,"Unsupported Rebuild project version.");
     if (!readChunk(file,MaxManifest,data) || !decodeManifest(data,m))
         return fail(error,"Damaged or invalid project manifest.");
+    if(version<4)
+        for(const auto &layer:m.layers)if(hasGeometry(layer))
+            return fail(error,"Vector paths require project version 4.");
     if (version<3)
         for (const auto &layer:m.layers)
-            if(layer.layer.text && layer.vectorTexts.size()!=1)
+            if(layer.layer.text && layer.vectorObjects.size()!=1)
                 return fail(error,"Multiple text objects require project version 3.");
     if (version==LegacyVersion)
         for (const auto &layer:m.layers)
-            for (const auto &t:layer.vectorTexts)
-                if(t.shearX!=0 || t.mirrorX || t.mirrorY)
+            for (const auto &object:layer.vectorObjects)
+                if(const auto *t=std::get_if<TextSettings>(&object);t&&(t->shearX!=0||t->mirrorX||t->mirrorY))
                     return fail(error,"Affine text requires project version 2.");
     return true;
 }

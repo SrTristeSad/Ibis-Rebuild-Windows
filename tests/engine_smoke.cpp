@@ -815,6 +815,49 @@ static int test_vector_objects() {
     return EXIT_SUCCESS;
 }
 
+static int test_vector_geometry() {
+    rebuild::Document doc(240,200);
+    const auto panels=rebuild::Document::comicPanels(QRectF(10,10,220,110),2,2,10,Qt::white,Qt::black,2);
+    CHECK(panels.size()==4);
+    CHECK(rebuild::Document::comicPanels(QRectF(0,0,20,20),2,2,30,Qt::white,Qt::black,2).isEmpty());
+    CHECK(doc.addGeometryObjects(0,panels,"Comic panels"));
+    CHECK(doc.layers().size()==2&&doc.activeLayer()==1&&doc.textObjectCount(1)==4);
+    CHECK(doc.geometryObject(1,0)&&!doc.textObject(1,0));
+    CHECK(doc.sampleColor({40,30},false)==QColor(Qt::white));
+    CHECK(doc.sampleColor({120,30},false).alpha()==0);
+    CHECK(doc.sampleColor({10,30},false).red()<50&&doc.sampleColor({10,30},false).alpha()>200);
+    const auto original=doc.projection();
+    CHECK(doc.undo()&&doc.layers().size()==1);
+    CHECK(doc.redo()&&doc.projection()==original);
+    CHECK(doc.selectTextObject(1,3));
+    const auto panel0=*doc.geometryObject(1,0);
+    const auto oldBounds=doc.textBounds(1);
+    const auto preview=doc.previewTextTransform(1,{0,50},0.8,0.8,12);
+    CHECK(!preview.isNull()&&doc.projection()==original);
+    CHECK(doc.transformTextLayer(1,{0,50},0.8,0.8,12));
+    CHECK(doc.projection()==preview&&doc.textBounds(1)!=oldBounds);
+    CHECK(doc.geometryObject(1,0)->transform==panel0.transform);
+    CHECK(doc.undo()&&doc.projection()==original);
+    rebuild::GeometrySettings star;star.shape=rebuild::DrawingShape::Star;star.start={75,135};star.end={145,190};
+    star.fill=Qt::red;star.stroke=Qt::transparent;
+    CHECK(doc.addGeometryObjects(1,{star},"Unused name"));
+    CHECK(doc.textObjectCount(1)==5);
+    rebuild::TextSettings text;text.content="Panel";text.position={20,45};
+    CHECK(doc.addTextObject(1,text)&&doc.textObjectCount(1)==6);
+    auto revised=*doc.geometryObject(1,4);revised.fill=Qt::blue;
+    CHECK(doc.setGeometryObject(1,4,revised));
+    CHECK(doc.textObject(1,5)->content==text.content);
+    const auto pixels=doc.projection();
+    QTemporaryDir dir;CHECK(dir.isValid());QString error;
+    const auto path=dir.filePath("mixed-vector.rebuild");CHECK(doc.saveProject(path,&error));
+    auto loaded=rebuild::Document::openProject(path,&error);
+    CHECK(loaded&&loaded->projection()==pixels&&loaded->textObjectCount(1)==6);
+    CHECK(loaded->geometryObject(1,4)->fill==QColor(Qt::blue)&&loaded->textObject(1,5)->content==text.content);
+    CHECK(loaded->removeTextObject(1,4)&&loaded->textObjectCount(1)==5);
+    CHECK(loaded->undo()&&loaded->projection()==pixels);
+    return EXIT_SUCCESS;
+}
+
 static int test_guides() {
     // Rulers, perspective and native symmetry are document-local.
     rebuild::Document guides(64,64);
@@ -977,7 +1020,7 @@ static int test_project() {
     corrupted[corrupted.size()-1]=char(corrupted.at(corrupted.size()-1)^1);
     CHECK(rejectFile(corrupted));
     QByteArray unknownVersion=savedBytes;
-    unknownVersion[11]=4; // 3 is the supported vector-object format now.
+    unknownVersion[11]=5; // 4 supports mixed editable text and path objects.
     CHECK(rejectFile(unknownVersion));
     CHECK(rejectFile(savedBytes+QByteArray("extra")));
     CHECK(rebuild::Document::discardRecovery(projectPath,&projectError));
@@ -1462,6 +1505,7 @@ static const TestCase cases[] = {
     {"history",test_history},
     {"text",test_text},
     {"vector_objects",test_vector_objects},
+    {"vector_geometry",test_vector_geometry},
     {"guides",test_guides},
     {"project",test_project},
     {"formats",test_formats},

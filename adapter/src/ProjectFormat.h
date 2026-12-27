@@ -14,7 +14,7 @@ struct LayerRecord {
     Layer layer;
     int opacityByte = 255;
     QRect rect;
-    QVector<TextSettings> vectorTexts;
+    QVector<VectorObjectSettings> vectorObjects;
 };
 struct Manifest {
     QSize size;

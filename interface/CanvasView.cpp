@@ -141,16 +141,13 @@ void CanvasView::paintEvent(QPaintEvent *) {
         QPen line(QColor("#152c39"),2);line.setCosmetic(true);p.setPen(line);p.setBrush(Qt::white);
         p.drawLine(start,last);p.drawEllipse(start,4/scale,4/scale);p.drawEllipse(last,4/scale,4/scale);
     }
-    if(dragging && gestureTool==Tool::Shape) {
-        QColor c=gestureBrush.color;c.setAlphaF(c.alphaF()*gestureBrush.opacity/100.0);
-        p.setRenderHint(QPainter::Antialiasing);
-        const bool filled=filledShape && drawingShape!=rebuild::DrawingShape::Line;
-        p.setPen(filled?QPen(Qt::NoPen):QPen(c,gestureBrush.size,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-        p.setBrush(filled?QBrush(c):QBrush(Qt::NoBrush));
-        const QRectF r=QRectF(start,last).normalized();
-        if(drawingShape==rebuild::DrawingShape::Line)p.drawLine(start,last);
-        else if(drawingShape==rebuild::DrawingShape::Rectangle)p.drawRect(r);
-        else p.drawEllipse(r);
+    if(dragging && (gestureTool==Tool::Shape||gestureTool==Tool::ComicPanel)) {
+        for(const auto &geometry:gestureGeometry()) {
+            p.setPen(geometry.stroke.alpha()&&geometry.strokeWidth>0?
+                QPen(geometry.stroke,geometry.strokeWidth,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin):QPen(Qt::NoPen));
+            p.setBrush(geometry.fill.alpha()?QBrush(geometry.fill):QBrush(Qt::NoBrush));
+            p.drawPath(rebuild::Document::geometryPath(geometry.shape,geometry.start,geometry.end));
+        }
     }
     if(dragging && gestureTool==Tool::Select) {
         QPen pen(QColor("#008bc5")); pen.setCosmetic(true); pen.setStyle(Qt::DashLine); p.setPen(pen);
@@ -355,6 +352,18 @@ void CanvasView::finishPolygon() {
     if(ok) {if(changed) changed();}
     else if(rejected) rejected(tr("Não foi possível fechar a seleção poligonal."));
 }
+QVector<rebuild::GeometrySettings> CanvasView::gestureGeometry() const {
+    QColor c=gestureBrush.color;
+    if(gestureTool==Tool::ComicPanel)
+        return rebuild::Document::comicPanels(QRectF(start,last),panelRows,panelColumns,panelGutter,
+            panelWhiteFill?QColor(Qt::white):QColor(Qt::transparent),c,panelWidth);
+    c.setAlphaF(c.alphaF()*gestureBrush.opacity/100.0);
+    rebuild::GeometrySettings g;g.shape=drawingShape;g.start=start;g.end=last;g.strokeWidth=gestureBrush.size;
+    if(filledShape&&drawingShape!=rebuild::DrawingShape::Line)g.fill=c;
+    else g.stroke=c;
+    if(filledShape&&drawingShape!=rebuild::DrawingShape::Line)g.stroke=Qt::transparent;
+    return {g};
+}
 void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     if(!doc || dragging || panning) return;
     if(pan || spacePan || tool==Tool::Pan) {setFocus(); panning=true; lastScreen=pos; setCursor(Qt::ClosedHandCursor); return;}
@@ -493,7 +502,10 @@ void CanvasView::end(QPointF pos,qreal pressure) {
         } else if(gestureTool==Tool::Gradient) {
             ok=doc->paintGradient(start,last,gestureGradient);
         } else if(gestureTool==Tool::Shape) {
-            ok=doc->drawShape(drawingShape,start,last,gestureBrush,filledShape);
+            ok=vectorShape?doc->addGeometryObjects(layer,gestureGeometry(),"Formas vetoriais"):
+                doc->drawShape(drawingShape,start,last,gestureBrush,filledShape);
+        } else if(gestureTool==Tool::ComicPanel) {
+            ok=doc->addGeometryObjects(layer,gestureGeometry(),"Quadros");
         } else if(gestureTool==Tool::Move) {
             if(delta.isNull()&&qFuzzyCompare(factorX,1.0)&&qFuzzyCompare(factorY,1.0)&&qFuzzyIsNull(angle)) {update();return;}
             if(doc->isTextLayer(layer)) ok=doc->transformTextLayer(layer,delta,factorX,factorY,angle);

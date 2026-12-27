@@ -136,7 +136,7 @@ aprovação dos fluxos de uso pelo criador.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam fluxos dedicados de molduras editáveis de quadrinhos, edição vetorial genérica, galeria completa com gerenciamento de arquivos, alças de tangente e malha de densidade configurável, prévia econômica em telas
+Ainda faltam divisão livre de quadrinhos com cortes e máscaras por quadro, edição de nós e curvas vetoriais, galeria completa com gerenciamento de arquivos, alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 
@@ -173,3 +173,19 @@ substituídas quando se escolhe uma ponta de imagem; espaçamento e ângulo
 continuam disponíveis. A troca de pontas e edição de pressão são restritas
 ao motor Pixel, não aos motores especiais. O export .kpp usa a serialização
 nativa do Krita.
+
+### Formas vetoriais e quadros
+
+**Formas** oferece linha, retângulo, elipse, triângulo, losango, estrela e
+retângulo arredondado. Marque **Vetorial** para criar um objeto de caminho
+privado do adaptador, renderizado pelo KoPathShape nativo. Sem essa opção,
+a ferramenta pinta na camada raster usando as operações existentes.
+A ferramenta **Quadros** cria uma grade de retângulos vetoriais pelo gesto
+de arrastar, com quantidade de linhas e colunas, espaço, borda e fundo
+branco ou transparente. A grade inteira é uma mudança de histórico.
+Cada quadro pode ser selecionado, movido, redimensionado, girado, excluído
+ou editado pelo seletor de objetos. Textos e formas coexistem na mesma camada.
+O formato .rebuild v4 preserva a ordem e as propriedades de ambos.
+Por enquanto, quadros não recortam automaticamente as camadas de arte e
+não oferecem divisão livre ou edição individual de vértices. Formas
+vetoriais não são limitadas pela seleção raster ou simetria.

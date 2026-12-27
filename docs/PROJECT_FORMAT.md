@@ -41,3 +41,12 @@ chunk lengths and hashes, metadata, geometry, supported native blend modes
 and exact decompressed byte counts. These hashes detect accidental damage;
 they are not signatures or proof of authorship. Future versions must use a
 new version field if they change the envelope or incompatible semantics.
+
+## Version 4: mixed vector objects
+
+Layers containing native path objects use the ordered `vectorObjects`
+array. Each entry has one property, `text` (the existing text schema) or
+`geometry` (shape enum 0–6, endpoints, ARGB fill/stroke, stroke width,
+and six affine matrix coefficients in Qt order). The same native raster
+projection cache remains in the pixel block. Text-only projects continue
+using versions 1–3 as appropriate. Older readers reject version 4 explicitly.

@@ -13,7 +13,7 @@ class QPainter;
 
 class CanvasView final : public QWidget {
 public:
-    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur, Special, Gradient, Clone };
+    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur, Special, Gradient, Clone, ComicPanel };
     static bool usesBrush(Tool tool) {return tool==Tool::Brush||tool==Tool::Eraser||tool==Tool::Smudge||tool==Tool::Blur||tool==Tool::Special||tool==Tool::Clone;}
     enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor, Polygon };
     void setSelectionShape(SelectionShape shape);
@@ -23,6 +23,9 @@ public:
     bool keepProportions=true;
     rebuild::DrawingShape drawingShape=rebuild::DrawingShape::Line;
     bool filledShape=false;
+    bool vectorShape=false;
+    int panelRows=2,panelColumns=2,panelGutter=20,panelWidth=3;
+    bool panelWhiteFill=false;
     rebuild::GradientSettings gradient;
     bool hasTransformPreview() const { return !transformPreview.isNull(); }
     bool hasStrokePreview() const { return !strokeTiles.isEmpty(); }
@@ -109,6 +112,7 @@ private:
     Tool tool=Tool::Brush, gestureTool=Tool::Brush;
     rebuild::Brush gestureBrush;
     rebuild::GradientSettings gestureGradient;
+    QVector<rebuild::GeometrySettings> gestureGeometry() const;
     QString gesturePreset;
     int gestureStabilization=0, layer=-1;
     bool dragging=false, panning=false, fit=true, spacePan=false;
