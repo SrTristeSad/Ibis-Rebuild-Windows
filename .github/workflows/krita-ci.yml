@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      desktop_package:
+        description: Generate the relocatable Windows ZIP and installer
+        type: boolean
+        default: false
       full_package:
         description: Build the complete source distribution (slow)
         type: boolean
@@ -23,6 +27,7 @@ jobs:
       - run: bash scripts/prepare-source.sh
       - run: python3 tests/test_architecture.py
       - run: python3 tests/test_smoke_runner.py
+      - run: python3 tests/test_package_windows.py
       - run: bash scripts/check-msys2-recipe.sh
       - run: bash scripts/prepare-windows-source.sh /tmp/rebuild-windows-source
       - run: cmake -S . -B /tmp/rebuild-configure
@@ -53,6 +58,51 @@ jobs:
           set -o pipefail
           mkdir -p artifacts
           bash scripts/validate-msys2.sh 2>&1 | tee artifacts/windows-validation.txt
+      - name: Assemble and test relocatable desktop runtime
+        if: success() && (inputs.desktop_package || contains(github.event.head_commit.message, '[package]'))
+        shell: msys2 {0}
+        run: |
+          mkdir -p desktop-package
+          "$MINGW_PREFIX/bin/python.exe" scripts/package-windows.py \
+            --prefix "$(cygpath -m "$MINGW_PREFIX")" \
+            --root "$(cygpath -m "$PWD")" \
+            --destination "$(cygpath -m "$PWD/desktop-runtime")" \
+            --archive "$(cygpath -m "$PWD/desktop-package/RebuildStudio-Windows-x64-Portable.zip")"
+      - name: Build desktop installer
+        if: success() && (inputs.desktop_package || contains(github.event.head_commit.message, '[package]'))
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --no-progress --yes
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+          }
+          if (!(Test-Path $compiler)) { throw "Inno Setup compiler missing" }
+          & $compiler "/DSourceDir=$pwd\desktop-runtime" "/DOutputDir=$pwd\desktop-package" installer\RebuildStudio.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
+          $setup = Join-Path $pwd 'desktop-package\RebuildStudio-Windows-x64-Setup.exe'
+          if (!(Test-Path $setup)) { throw "Installer output missing" }
+          $target = Join-Path $env:RUNNER_TEMP 'RebuildStudioInstalled'
+          $install = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`"" -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Silent install failed: $($install.ExitCode)" }
+          $exe = Join-Path $target 'bin\rebuild-studio.exe'
+          if (!(Test-Path $exe)) { throw "Installed executable missing" }
+          $env:PATH = "$target\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_PLUGIN_PATH = ''
+          $env:KRITA_PLUGIN_PATH = ''
+          $app = Start-Process -FilePath $exe -ArgumentList '--verify-install' -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill(); throw "Installed app did not start and exit" }
+          if ($app.ExitCode -ne 0) { throw "Installed app failed: $($app.ExitCode)" }
+          $uninstall = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed: $($uninstall.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        if: always() && (inputs.desktop_package || contains(github.event.head_commit.message, '[package]'))
+        with:
+          name: rebuild-studio-windows-x64
+          path: desktop-package/
+          compression-level: 0
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:

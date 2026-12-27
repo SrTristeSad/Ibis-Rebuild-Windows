@@ -32,3 +32,16 @@ from a committed checkout. The Windows CI also builds and executes
 and compiles the independent `rebuild-studio` executable.
 
 License: GPL-3.0-only for new code; upstream individual licenses remain intact.
+
+## Windows desktop distribution (development)
+
+The Windows CI can create a relocatable x64 ZIP and a per-user Setup.exe
+including the validated native runtime, Qt plugins and Krita resources.
+On GitHub Actions, run **Independent Rebuild Studio** with
+`desktop_package` enabled, or include `[package]` in a commit message.
+The `rebuild-studio-windows-x64` artifact contains the ZIP and installer
+after the portable-runtime checks and silent installation test. Extract
+the entire ZIP before launching `RebuildStudio/bin/rebuild-studio.exe`.
+The unsigned development installer may be flagged by Windows SmartScreen;
+verify the artifact comes from this repository. MSYS2 is not needed on
+the end-user PC. The optional full source build remains separate.

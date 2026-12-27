@@ -102,7 +102,7 @@ histórico à direita.
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
 Ainda faltam alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
-mesa digitalizadora no Windows. Não há instalador independente nesta etapa.
+mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 
 A CI compila `rebuild-studio`, executa a suíte do adaptador e um teste de
 interação gráfica offscreen (`rebuild-ui-smoke`). O teste abre a janela,
