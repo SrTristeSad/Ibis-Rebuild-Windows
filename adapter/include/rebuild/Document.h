@@ -175,6 +175,8 @@ public:
     int activeLayer() const;
     bool selectLayer(int index);
     bool addLayer(const QString &name);
+    bool duplicateLayer(int index);
+    bool clearLayerPixels(int index); // Honors selection; rejects vector or alpha-locked layers.
     // Native vector text with a raster projection for the independent layer
     // stack. All edits regenerate the projection from the editable source.
     QStringList fontFamilies() const;

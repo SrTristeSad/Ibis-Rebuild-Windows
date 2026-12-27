@@ -13,8 +13,8 @@ class QPainter;
 
 class CanvasView final : public QWidget {
 public:
-    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur };
-    static bool usesBrush(Tool tool) {return tool==Tool::Brush||tool==Tool::Eraser||tool==Tool::Smudge||tool==Tool::Blur;}
+    enum class Tool { Brush, Eraser, Bucket, Picker, Select, Move, Text, Pan, Shape, Smudge, Blur, Special };
+    static bool usesBrush(Tool tool) {return tool==Tool::Brush||tool==Tool::Eraser||tool==Tool::Smudge||tool==Tool::Blur||tool==Tool::Special;}
     enum class SelectionShape { Rectangle, Ellipse, Lasso, MagicWand, SimilarColor, Polygon };
     void setSelectionShape(SelectionShape shape);
     enum class MoveMode { Free, Perspective, Mesh };

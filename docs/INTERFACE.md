@@ -2,9 +2,10 @@
 
 A interface é um aplicativo Qt Widgets em C++17. Ela consome exclusivamente a
 API pública de `rebuild::Document`; o código original do Krita permanece
-imutável. O visual é independente, com barra de ferramentas à esquerda,
-controles contextuais no topo, área de desenho central e painel de camadas/
-histórico à direita.
+imutável. A apresentação provisória usa uma paleta compacta de ferramentas
+em duas colunas à esquerda, controles contextuais abaixo da área de desenho,
+e painel de camadas/histórico recolhível à direita. Tamanho e opacidade
+podem ser ajustados com sliders ou valores numéricos.
 
 O objetivo de produto e os critérios de aceitação estão em
 [PRODUCT_SCOPE.md](PRODUCT_SCOPE.md). Esta descrição registra o estado atual,
@@ -73,6 +74,11 @@ aprovação dos fluxos de uso pelo criador.
   automaticamente quando a camada atual é raster; na vetorial, clicar
   no vazio insere outro texto e clicar no existente abre seu editor.
   A edição não-modal na tela tem prévia do motor nativo e Aplicar/Cancelar.
+- Duplicar camadas preserva pixels, propriedades e objetos de texto
+  editáveis independentes. Limpar pixels respeita a seleção e bloqueio alfa;
+  há modos de mesclagem adicionais do motor, com labels em português.
+- A ferramenta Especial oferece presets nativos de deformação, como
+  Distort Move, Grow e Shrink, em perfil separado do pincel.
 - Laço e varinha mágica acessíveis diretamente. Misturar e Desfocar
   ativam presets Blender Basic e Blender Blur do motor colorsmudge.
   Formas desenha linhas, retângulos e elipses com espessura/opacidade,
@@ -116,7 +122,7 @@ aprovação dos fluxos de uso pelo criador.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam alças de tangente e malha de densidade configurável, prévia econômica em telas
+Ainda faltam fluxos dedicados de molduras de quadrinhos, gradientes, edição vetorial genérica, galeria de projetos, alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 

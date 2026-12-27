@@ -21,6 +21,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -172,6 +173,8 @@ QIcon toolIcon(Tool tool) {
         p.drawLine(4,19,17,6);p.drawEllipse(QRectF(13,2,8,8));p.drawArc(QRectF(2,10,14,12),180*16,180*16);break;
     case Tool::Blur:
         p.drawEllipse(QRectF(4,4,16,16));p.drawEllipse(QRectF(8,8,8,8));p.drawPoint(12,12);break;
+    case Tool::Special:
+        p.drawEllipse(QRectF(4,4,16,16));p.drawLine(3,13,21,11);p.drawLine(13,3,11,21);break;
     case Tool::Shape:
         p.drawRect(QRectF(3,4,13,13));p.drawEllipse(QRectF(11,11,11,11));break;
     case Tool::Pan:
@@ -206,14 +209,16 @@ struct EditorWindow::Ui {
         QString id,name=QStringLiteral("Pincel básico");
         int size=12,opacity=100,stabilization=0;
     };
-    BrushProfile pen,eraser,smudge,blur;
+    BrushProfile pen,eraser,smudge,blur,special;
     BrushProfile &profile() {
         if(tool==Tool::Eraser)return eraser;
         if(tool==Tool::Smudge)return smudge;
         if(tool==Tool::Blur)return blur;
+        if(tool==Tool::Special)return special;
         return pen;
     }
     QSpinBox *brushSize=nullptr,*brushOpacity=nullptr,*brushStabilization=nullptr;
+    QSlider *sizeSlider=nullptr,*opacitySlider=nullptr;
 };
 EditorWindow::EditorWindow():ui(std::make_unique<Ui>()) {
     resize(1280,850);setMinimumSize(800,540);
@@ -226,6 +231,11 @@ QLabel { color:#e8ebef; } QMenuBar { background:#303640; color:#e8ebef; }
 QMenuBar::item:selected { background:#485868; } QMenu { background:#f2f4f5; color:#18222d; }
 QPushButton, QToolButton { background:#414a57; color:#f1f4f7; border:1px solid #505b69; border-radius:5px; padding:6px; }
 QPushButton:hover, QToolButton:hover { background:#526477; }
+QWidget#toolPalette QToolButton { padding:4px 2px; border-radius:5px; font-size:10px; }
+QWidget#toolPalette QPushButton { padding:5px 2px; font-size:11px; }
+QSlider::groove:horizontal { height:5px; background:#20252e; border-radius:2px; }
+QSlider::sub-page:horizontal { background:#57b5c7; border-radius:2px; }
+QSlider::handle:horizontal { background:#f2f5f7; border:1px solid #637781; width:15px; margin:-5px 0; border-radius:7px; }
 QPushButton:checked, QToolButton:checked { background:#167a91; border-color:#62c6d8; }
 QPushButton:disabled { color:#858d96; background:#353d46; }
 QListWidget { background:#252b34; color:#e6edf2; border:1px solid #4b5461; border-radius:4px; }
@@ -267,8 +277,18 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *size=spin(1,512,12," px"),*opacity=spin(0,100,100,"%"),*stabilization=spin(0,100,0,"%");
     ui->brushSize=size;ui->brushOpacity=opacity;ui->brushStabilization=stabilization;
     size->setObjectName("brushSize");opacity->setObjectName("brushOpacity");stabilization->setObjectName("brushStabilization");
-    brushLayout->addWidget(new QLabel("Tamanho"));brushLayout->addWidget(size);
-    brushLayout->addWidget(new QLabel("Opacidade"));brushLayout->addWidget(opacity);
+    brushLayout->addWidget(new QLabel("Tamanho"));
+    ui->sizeSlider=new QSlider(Qt::Horizontal);ui->sizeSlider->setObjectName("brushSizeSlider");
+    ui->sizeSlider->setRange(1,512);ui->sizeSlider->setValue(12);ui->sizeSlider->setMinimumWidth(70);
+    brushLayout->addWidget(ui->sizeSlider,1);brushLayout->addWidget(size);
+    brushLayout->addWidget(new QLabel("Opacidade"));
+    ui->opacitySlider=new QSlider(Qt::Horizontal);ui->opacitySlider->setObjectName("brushOpacitySlider");
+    ui->opacitySlider->setRange(0,100);ui->opacitySlider->setValue(100);ui->opacitySlider->setMinimumWidth(60);
+    brushLayout->addWidget(ui->opacitySlider,1);brushLayout->addWidget(opacity);
+    connect(ui->sizeSlider,&QSlider::valueChanged,size,&QSpinBox::setValue);
+    connect(size,qOverload<int>(&QSpinBox::valueChanged),ui->sizeSlider,&QSlider::setValue);
+    connect(ui->opacitySlider,&QSlider::valueChanged,opacity,&QSpinBox::setValue);
+    connect(opacity,qOverload<int>(&QSpinBox::valueChanged),ui->opacitySlider,&QSlider::setValue);
     brushLayout->addWidget(new QLabel("Estabilização"));brushLayout->addWidget(stabilization);
     connect(size,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->profile().size=v;ui->canvas->brush.size=v;ui->canvas->update();});
     connect(opacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->profile().opacity=v;ui->canvas->brush.opacity=v;});
@@ -402,28 +422,35 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(filled,&QCheckBox::toggled,this,[this](bool v){ui->canvas->cancelGesture();ui->canvas->filledShape=v;});
     connect(shapeSize,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.size=v;});
     connect(shapeOpacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->brush.opacity=v;});
-    optionsLayout->addStretch();top->addStretch();
+    top->addStretch();
     auto *body=new QHBoxLayout;outer->addLayout(body,1);body->setSpacing(6);
     auto *rail=new QWidget;rail->setObjectName("toolRail");
-    auto *railLayout=new QVBoxLayout(rail);railLayout->setContentsMargins(0,0,0,0);railLayout->setSpacing(3);
+    auto *railLayout=new QVBoxLayout(rail);railLayout->setContentsMargins(0,0,0,0);railLayout->setSpacing(4);
+    auto *palette=new QWidget;palette->setObjectName("toolPalette");auto *toolGrid=new QGridLayout(palette);
+    toolGrid->setContentsMargins(0,0,0,0);toolGrid->setSpacing(3);railLayout->addWidget(palette);
     auto *railScroll=new QScrollArea;railScroll->setWidgetResizable(true);railScroll->setFrameShape(QFrame::NoFrame);
-    railScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);railScroll->setFixedWidth(144);railScroll->setWidget(rail);body->addWidget(railScroll);
+    railScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);railScroll->setFixedWidth(156);railScroll->setWidget(rail);body->addWidget(railScroll);
     ui->tools=new QButtonGroup(this);ui->tools->setExclusive(true);
     struct ToolItem {Tool tool;const char *label;const char *key;const char *name;};
     const ToolItem items[]={{Tool::Brush,"Pincel","B","toolBrush"},{Tool::Eraser,"Borracha","E","toolEraser"},
         {Tool::Smudge,"Misturar","J","toolSmudge"},{Tool::Blur,"Desfocar","K","toolBlur"},
-        {Tool::Bucket,"Preencher","G","toolBucket"},{Tool::Picker,"Conta-gotas","I","toolPicker"},
+        {Tool::Bucket,"Preencher","G","toolBucket"},{Tool::Picker,"Pipeta","I","toolPicker"},
         {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
-        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Pan,"Navegar","H","toolPan"}};
+        {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Pan,"Navegar","H","toolPan"}};
+    int tile=0;
     for(const auto &item:items){
-        auto *b=button(QString::fromUtf8(item.label),item.name);b->setCheckable(true);
-        b->setIcon(toolIcon(item.tool));b->setIconSize(QSize(18,18));b->setMinimumHeight(28);
+        auto *b=new QToolButton;b->setObjectName(item.name);b->setText(QString::fromUtf8(item.label));b->setCheckable(true);
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);b->setIcon(toolIcon(item.tool));b->setIconSize(QSize(23,23));
+        b->setMinimumSize(66,58);b->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
         auto *shortcut=new QAction(this);shortcut->setShortcut(QKeySequence(QString::fromLatin1(item.key)));
-        addAction(shortcut);connect(shortcut,&QAction::triggered,b,&QPushButton::click);
-        b->setToolTip(QString("%1 (%2)").arg(QString::fromUtf8(item.label),QString::fromLatin1(item.key)));ui->tools->addButton(b,int(item.tool));railLayout->addWidget(b);
+        addAction(shortcut);connect(shortcut,&QAction::triggered,b,&QToolButton::click);
+        b->setToolTip(QString("%1 (%2)").arg(QString::fromUtf8(item.label),QString::fromLatin1(item.key)));
+        b->setAccessibleName(QString::fromUtf8(item.label));ui->tools->addButton(b,int(item.tool));
+        toolGrid->addWidget(b,tile/2,tile%2);++tile;
     }
     auto *lasso=button("Laço","toolLasso"),*wand=button("Varinha","toolMagicWand");
-    railLayout->insertWidget(railLayout->count()-4,lasso);railLayout->insertWidget(railLayout->count()-4,wand);
+    toolGrid->addWidget(lasso,tile/2,tile%2);++tile;
+    toolGrid->addWidget(wand,tile/2,tile%2);++tile;
     connect(lasso,&QPushButton::clicked,this,[this,shape]{ui->tools->button(int(Tool::Select))->click();shape->setCurrentIndex(int(CanvasView::SelectionShape::Lasso));});
     connect(wand,&QPushButton::clicked,this,[this,shape]{ui->tools->button(int(Tool::Select))->click();shape->setCurrentIndex(int(CanvasView::SelectionShape::MagicWand));});
     auto *guide=button("Réguas"),*symmetry=button("Simetria"),*effect=button("Filtros");
@@ -438,7 +465,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->canvas->textSelectionChanged=[this]{refresh();};ui->canvas->rejected=[this](QString m){warn(m);};
     connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig,mode,transform,shapeSize,shapeOpacity](int id){
         closeTextEditor();ui->tool=static_cast<Tool>(id);ui->canvas->setTool(ui->tool);
-        if(ui->tool==Tool::Smudge||ui->tool==Tool::Blur) {
+        if(ui->tool==Tool::Smudge||ui->tool==Tool::Blur||ui->tool==Tool::Special) {
             if(!ui->presetsLoaded){
                 statusBar()->showMessage("Carregando pincéis nativos…");QApplication::setOverrideCursor(Qt::WaitCursor);
                 QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
@@ -447,10 +474,11 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
             }
             auto &profile=ui->profile();
             if(profile.id.isEmpty()&&ui->presetsLoaded) {
-                const QString target=ui->tool==Tool::Blur?"Blender Blur":"Blender Basic";
+                const QString target=ui->tool==Tool::Special?"Distort Move":ui->tool==Tool::Blur?"Blender Blur":"Blender Basic";
+                const QString engine=ui->tool==Tool::Special?"deformbrush":"colorsmudge";
                 for(const auto &preset:ui->document->brushPresets()) {
                     QString name=preset.name;name.replace('_',' ');
-                    if(preset.engine=="colorsmudge"&&name.contains(target,Qt::CaseInsensitive)){
+                    if(preset.engine==engine&&name.contains(target,Qt::CaseInsensitive)){
                         profile.id=preset.id;profile.name=preset.name;break;
                     }
                 }
@@ -475,12 +503,16 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         else statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);
     });
     // Tabs keep layers and history reachable without squeezing the canvas.
-    auto *panel=new QWidget;panel->setObjectName("sidePanel");panel->setMinimumWidth(235);panel->setMaximumWidth(285);
+    auto *panel=new QWidget;panel->setObjectName("sidePanel");panel->setMinimumWidth(220);panel->setMaximumWidth(255);
+    outer->removeItem(optionsLayout);outer->addLayout(optionsLayout);
     auto *side=new QVBoxLayout(panel);side->setContentsMargins(0,0,0,0);body->addWidget(panel);
     auto *focusMode=button("Modo desenho","focusMode");focusMode->setCheckable(true);focusMode->setShortcut(QKeySequence("F11"));
     focusMode->setToolTip("Ocultar ou mostrar ferramentas e camadas (F11)");top->insertWidget(top->count()-1,focusMode);
-    connect(focusMode,&QPushButton::toggled,this,[this,railScroll,panel](bool enabled){
-        ui->canvas->cancelGesture();railScroll->setVisible(!enabled);panel->setVisible(!enabled);ui->canvas->setFocus();
+    auto *layerToggle=button("Camadas","toggleLayers");layerToggle->setCheckable(true);layerToggle->setChecked(true);
+    top->insertWidget(top->count()-1,layerToggle);
+    connect(layerToggle,&QPushButton::toggled,this,[panel,focusMode](bool enabled){panel->setVisible(enabled&&!focusMode->isChecked());});
+    connect(focusMode,&QPushButton::toggled,this,[this,railScroll,panel,layerToggle](bool enabled){
+        ui->canvas->cancelGesture();railScroll->setVisible(!enabled);panel->setVisible(!enabled&&layerToggle->isChecked());ui->canvas->setFocus();
     });
     auto *tabs=new QTabWidget;side->addWidget(tabs,1);
     auto *layerPage=new QWidget;layerPage->setObjectName("layerPage");auto *layerLayout=new QVBoxLayout(layerPage);layerLayout->setContentsMargins(5,5,5,5);tabs->addTab(layerPage,"Camadas");
@@ -490,7 +522,12 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->raise=button("↑","raiseLayer");ui->lower=button("↓","lowerLayer");
     for(auto *b:{add,rename,del,ui->raise,ui->lower})row->addWidget(b);
     add->setToolTip("Nova camada de pintura");del->setToolTip("Excluir camada");ui->raise->setToolTip("Subir camada");ui->lower->setToolTip("Descer camada");
-    auto *vectorAdd=button("+ Camada vetorial","addVectorLayer");layerLayout->addWidget(vectorAdd);
+    auto *layerActions=new QHBoxLayout;layerLayout->addLayout(layerActions);
+    auto *duplicate=button("Duplicar","duplicateLayer"),*clear=button("Limpar","clearLayer");
+    layerActions->addWidget(duplicate);layerActions->addWidget(clear);
+    connect(duplicate,&QPushButton::clicked,this,[this]{if(ui->document->duplicateLayer(ui->document->activeLayer()))changed();else warn("Não foi possível duplicar a camada.");});
+    connect(clear,&QPushButton::clicked,this,[this]{if(ui->document->clearLayerPixels(ui->document->activeLayer()))changed();else warn("Selecione uma camada raster sem bloqueio alfa.");});
+    auto *vectorAdd=button("+ Vetorial","addVectorLayer");layerLayout->addWidget(vectorAdd);
     connect(vectorAdd,&QPushButton::clicked,this,[this]{
         if(ui->document->addVectorLayer("Vetorial"))changed();
     });
@@ -526,7 +563,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(ui->alpha,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerAlphaLocked(ui->document->activeLayer(),v))changed();else refresh();});
     connect(ui->clip,&QCheckBox::toggled,this,[this](bool v){if(ui->document->setLayerClipping(ui->document->activeLayer(),v))changed();else refresh();});
     connect(ui->layerOpacity,&QSpinBox::editingFinished,this,[this]{if(ui->document->layers()[ui->document->activeLayer()].opacity==ui->layerOpacity->value())return;if(ui->document->setLayerOpacity(ui->document->activeLayer(),ui->layerOpacity->value()))changed();else refresh();});
-    connect(ui->blend,&QComboBox::currentTextChanged,this,[this](const QString &s){if(ui->document->setLayerBlend(ui->document->activeLayer(),s))changed();else refresh();});
+    connect(ui->blend,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int i){if(i>=0&&ui->document->setLayerBlend(ui->document->activeLayer(),ui->blend->itemData(i).toString()))changed();else refresh();});
     connect(ui->history,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->goToHistory(row)){changed();}});
     auto *file=menuBar()->addMenu("Arquivo");auto *edit=menuBar()->addMenu("Editar");auto *layer=menuBar()->addMenu("Camada");
     auto action=[this](QMenu *menu,const QString &label,const QKeySequence &keys,const std::function<void()> &fn){
@@ -545,6 +582,8 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(ui->redo,&QAction::changed,this,[this,redoButton]{redoButton->setEnabled(ui->redo->isEnabled());});
     action(layer,"Nova camada de pintura",{},[add]{add->click();});
     action(layer,"Nova camada vetorial",{},[vectorAdd]{vectorAdd->click();});
+    action(layer,"Duplicar camada",{},[duplicate]{duplicate->click();});
+    action(layer,"Limpar pixels",{},[clear]{clear->click();});
     action(layer,"Novo texto",{},[this]{editTextAt(QPointF(24,48),true);});
     action(layer,"Rasterizar texto",{},[this]{if(!ui->document->isTextLayer(ui->document->activeLayer()))return;
         if(QMessageBox::question(this,"Rasterizar","O texto deixará de ser editável. Continuar?")==QMessageBox::Yes && ui->document->rasterizeTextLayer(ui->document->activeLayer()))changed();});
@@ -573,7 +612,16 @@ void EditorWindow::refresh(){
     ui->layers->setCurrentRow(layers.size()-1-index);
     const auto &layer=layers[index];ui->visible->setChecked(layer.visible);ui->alpha->setChecked(layer.alphaLocked);
     ui->alpha->setEnabled(!layer.text);ui->clip->setChecked(layer.alphaInherited);ui->clip->setEnabled(index>0);
-    ui->layerOpacity->setValue(layer.opacity);if(ui->blend->count()==0)ui->blend->addItems(ui->document->blendModes());ui->blend->setCurrentText(layer.blend);
+    ui->layerOpacity->setValue(layer.opacity);if(ui->blend->count()==0){
+        const QMap<QString,QString> names{{"normal","Normal"},{"multiply","Multiplicar"},{"screen","Tela"},{"overlay","Sobrepor"},
+            {"darken","Escurecer"},{"lighten","Clarear"},{"dodge","Clareamento de cor"},{"burn","Queima de cor"},
+            {"linear_burn","Queima linear"},{"linear_dodge","Adicionar (luz linear)"},{"subtract","Subtrair"},{"divide","Dividir"},
+            {"diff","Diferença"},{"exclusion","Exclusão"},{"hard_light","Luz forte"},{"soft_light","Luz suave"},
+            {"vivid_light","Luz vívida"},{"linear light","Luz linear"},{"pin_light","Luz pontual"},
+            {"hue","Matiz"},{"saturation","Saturação"},{"color","Cor"},{"luminize","Luminosidade"}};
+        for(const auto &mode:ui->document->blendModes())ui->blend->addItem(names.value(mode,mode),mode);
+    }
+    ui->blend->setCurrentIndex(ui->blend->findData(layer.blend));
     ui->textEdit->setVisible(layer.text);ui->deleteText->setVisible(layer.text);
     ui->textObjects->setVisible(layer.text);
     {
@@ -752,7 +800,7 @@ void EditorWindow::choosePreset(){
     auto populate=[&](const QString &selected){
         list->clear();
         const auto query=search->text().trimmed();
-        if(ui->tool!=Tool::Smudge && ui->tool!=Tool::Blur && scope->currentIndex()==0 && engine->currentData().toString().isEmpty() && QStringLiteral("Pincel básico").contains(query,Qt::CaseInsensitive)) {
+        if(ui->tool!=Tool::Smudge && ui->tool!=Tool::Blur && ui->tool!=Tool::Special && scope->currentIndex()==0 && engine->currentData().toString().isEmpty() && QStringLiteral("Pincel básico").contains(query,Qt::CaseInsensitive)) {
             auto *basic=new QListWidgetItem("Pincel básico",list);
             basic->setData(Qt::UserRole,QString());basic->setData(Qt::UserRole+2,basic->text());
             if(selected.isEmpty())list->setCurrentItem(basic);
@@ -763,6 +811,7 @@ void EditorWindow::choosePreset(){
             if(!preset.name.contains(query,Qt::CaseInsensitive) ||
                (ui->tool==Tool::Eraser&&!preset.eraserCompatible) ||
                ((ui->tool==Tool::Smudge||ui->tool==Tool::Blur)&&preset.engine!="colorsmudge") ||
+               (ui->tool==Tool::Special&&preset.engine!="deformbrush") ||
                (!engine->currentData().toString().isEmpty()&&engine->currentData().toString()!=preset.engine))continue;
             auto *item=new QListWidgetItem(QIcon(QPixmap::fromImage(preset.thumbnail)),(preset.favorite?"★ ":"")+preset.name,list);
             item->setData(Qt::UserRole,preset.id);item->setData(Qt::UserRole+1,preset.favorite);
@@ -927,6 +976,8 @@ void EditorWindow::applyBrushProfile(){
     const auto &profile=ui->profile();
     const QSignalBlocker size(ui->brushSize),opacity(ui->brushOpacity),stabilization(ui->brushStabilization);
     ui->brushSize->setValue(profile.size);ui->brushOpacity->setValue(profile.opacity);
+    const QSignalBlocker ss(ui->sizeSlider),os(ui->opacitySlider);
+    ui->sizeSlider->setValue(profile.size);ui->opacitySlider->setValue(profile.opacity);
     ui->brushStabilization->setValue(profile.stabilization);
     ui->canvas->brush.size=profile.size;ui->canvas->brush.opacity=profile.opacity;
     ui->canvas->stabilization=profile.stabilization;ui->canvas->preset=profile.id;
@@ -945,7 +996,7 @@ void EditorWindow::replaceDocument(std::unique_ptr<rebuild::Document> document,c
         catch(...) {ui->presetsLoaded=false;}
     }
     const auto catalog=ui->document->brushPresets();
-    for(auto *profile:{&ui->pen,&ui->eraser,&ui->smudge,&ui->blur}) {
+    for(auto *profile:{&ui->pen,&ui->eraser,&ui->smudge,&ui->blur,&ui->special}) {
         if(profile->id.isEmpty())continue;
         bool found=false;for(const auto &preset:catalog)if(preset.id==profile->id){found=true;profile->name=preset.name;break;}
         if(!found){profile->id.clear();profile->name="Pincel básico";}

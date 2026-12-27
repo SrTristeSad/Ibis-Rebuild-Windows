@@ -404,7 +404,7 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     gestureSelectionSampleMerged=selectionSampleMerged;
     if(tool==Tool::Select && gestureShape==SelectionShape::Lasso) lasso.append(start);
     if(usesBrush(tool)) {
-        if((tool==Tool::Blur||tool==Tool::Smudge)&&preset.isEmpty()){
+        if((tool==Tool::Blur||tool==Tool::Smudge||tool==Tool::Special)&&preset.isEmpty()){
             cancelGesture();if(rejected)rejected(tr("Pincel nativo indisponível para esta ferramenta."));return;
         }
         if(tool==Tool::Brush&&doc->brushPresetEngine(preset)=="duplicate"&&!doc->cloneSource()) {

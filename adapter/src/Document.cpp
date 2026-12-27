@@ -1129,6 +1129,38 @@ bool Document::removeLayer(int index) {
     d->recordStructure("Remove layer",before);
     return true;
 }
+bool Document::duplicateLayer(int index) {
+    if (!d->valid(index) || d->layers.size()>=project::MaxLayers) return false;
+    d->image->waitForDone();
+    const auto before=d->structure();
+    const auto original=d->layers[index];
+    KisPaintLayerSP copy=new KisPaintLayer(*original);
+    copy->setName(original->name().left(project::MaxLayerName-8)+" (copy)");
+    if (!d->image->addNode(copy,d->image->rootLayer(),original)) return false;
+    d->layers.insert(index+1,copy);
+    if (d->texts.contains(original.data())) d->texts.insert(copy.data(),d->texts.value(original.data()));
+    d->active=index+1;
+    d->refresh();
+    d->recordStructure("Duplicate layer",before);
+    return true;
+}
+bool Document::clearLayerPixels(int index) {
+    if (!d->paintable(index)) return false;
+    auto node=d->layers[index];
+    if (!node->isEditable(true) || node->alphaLocked()) return false;
+    const QRect area=d->selection?selectionBounds():d->image->bounds();
+    if (area.isEmpty()) return true;
+    d->image->waitForDone();
+    KisTransaction transaction(node->paintDevice());
+    KisFillPainter painter(node->paintDevice(),d->selection);
+    painter.setCompositeOpId(COMPOSITE_ERASE);
+    painter.setOpacityF(1.0);
+    painter.fillSelection(area,KoColor(Qt::black,node->paintDevice()->colorSpace()));
+    painter.end();
+    d->record("Clear pixels",{},{},transaction.endAndTake());
+    node->setDirty(area);d->image->waitForDone();
+    return true;
+}
 bool Document::moveLayer(int from, int to) {
     if (!d->valid(from) || !d->valid(to)) return false;
     if (from == to) return true;
@@ -1190,7 +1222,12 @@ bool Document::setLayerOpacity(int index, int percent) {
 }
 QStringList Document::blendModes() const {
     QStringList modes;
-    for (const auto &id : {COMPOSITE_OVER, COMPOSITE_MULT, COMPOSITE_SCREEN, COMPOSITE_OVERLAY, COMPOSITE_DARKEN, COMPOSITE_LIGHTEN})
+    for (const auto &id : {COMPOSITE_OVER, COMPOSITE_MULT, COMPOSITE_SCREEN, COMPOSITE_OVERLAY, COMPOSITE_DARKEN, COMPOSITE_LIGHTEN,
+        COMPOSITE_DODGE, COMPOSITE_BURN, COMPOSITE_LINEAR_BURN, COMPOSITE_LINEAR_DODGE,
+        COMPOSITE_SUBTRACT, COMPOSITE_DIVIDE, COMPOSITE_DIFF, COMPOSITE_EXCLUSION,
+        COMPOSITE_HARD_LIGHT, COMPOSITE_SOFT_LIGHT_PHOTOSHOP, COMPOSITE_VIVID_LIGHT,
+        COMPOSITE_LINEAR_LIGHT, COMPOSITE_PIN_LIGHT, COMPOSITE_HUE, COMPOSITE_SATURATION,
+        COMPOSITE_COLOR, COMPOSITE_LUMINIZE})
         if (const auto *op = d->image->colorSpace()->compositeOp(id); op && op->id() == id) modes.append(id);
     return modes;
 }

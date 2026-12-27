@@ -75,6 +75,31 @@ static int test_layers() {
     CHECK(!layers.moveLayer(0,2));
     CHECK(!layers.sampleColor(QPoint(-1,0)).isValid());
 
+    // Layer copies retain independent native pixels and metadata.
+    rebuild::Document copies(64,64);
+    CHECK(copies.fill(Qt::red));
+    CHECK(copies.duplicateLayer(0)&&copies.layers().size()==2&&copies.activeLayer()==1);
+    CHECK(copies.sampleColor({32,32},false).red()>200);
+    CHECK(copies.selectRectangle(QRect(0,0,32,64)));
+    CHECK(copies.clearLayerPixels(1));
+    CHECK(copies.sampleColor({16,32},false).alpha()==0);
+    CHECK(copies.sampleColor({48,32},false).red()>200);
+    CHECK(copies.selectLayer(0)&&copies.sampleColor({16,32},false).red()>200);
+    CHECK(copies.undo()&&copies.selectLayer(1)&&copies.sampleColor({16,32},false).red()>200);
+    CHECK(copies.redo()&&copies.sampleColor({16,32},false).alpha()==0);
+    CHECK(copies.setLayerAlphaLocked(1,true)&&!copies.clearLayerPixels(1));
+    CHECK(copies.blendModes().size()>=15);
+    CHECK(copies.setLayerBlend(1,"diff")&&copies.layers()[1].blend=="diff");
+    CHECK(copies.undo()&&copies.layers()[1].blend=="normal");
+    rebuild::TextSettings text;text.content="Layer copy";text.position={8,30};
+    CHECK(copies.addTextLayer("Text",text));
+    CHECK(copies.duplicateLayer(2)&&copies.textObjectCount(3)==1);
+    auto edited=*copies.textLayer(3);edited.content="Changed";
+    CHECK(copies.setTextLayer(3,edited));
+    CHECK(copies.textLayer(2)->content==text.content);
+    CHECK(copies.undo()&&copies.textLayer(3)->content==text.content);
+    CHECK(copies.undo()&&copies.layers().size()==3);
+    CHECK(copies.redo()&&copies.textLayer(3)->content==text.content);
     QTemporaryDir temp;
     CHECK(temp.isValid() && doc.exportPng(temp.filePath("result.png")));
     CHECK(QImage(temp.filePath("result.png")).size()==QSize(64,64));

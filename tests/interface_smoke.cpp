@@ -15,6 +15,8 @@
 #include <QKeyEvent>
 #include <QLineF>
 #include <QPushButton>
+#include <QToolButton>
+#include <QSlider>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QTextEdit>
@@ -45,8 +47,8 @@ int main(int argc,char **argv){
     auto *canvas=static_cast<CanvasView*>(window.findChild<QWidget*>("drawingCanvas"));
     auto *layers=window.findChild<QListWidget*>("layerList");auto *history=window.findChild<QListWidget*>("historyList");
     auto *add=window.findChild<QPushButton*>("addLayer");auto *undo=window.findChild<QPushButton*>("undoButton");auto *redo=window.findChild<QPushButton*>("redoButton");
-    auto *select=window.findChild<QPushButton*>("toolSelect");auto *brush=window.findChild<QPushButton*>("toolBrush");
-    auto *text=window.findChild<QPushButton*>("toolText");auto *size=window.findChild<QSpinBox*>("brushSize");
+    auto *select=window.findChild<QToolButton*>("toolSelect");auto *brush=window.findChild<QToolButton*>("toolBrush");
+    auto *text=window.findChild<QToolButton*>("toolText");auto *size=window.findChild<QSpinBox*>("brushSize");
     auto *clip=window.findChild<QCheckBox*>("layerClip");
     CHECK(canvas&&layers&&history&&add&&undo&&redo&&select&&brush&&text&&size&&clip);
     CHECK(layers->count()==1&&history->count()==1&&!undo->isEnabled());
@@ -62,7 +64,7 @@ int main(int argc,char **argv){
     QApplication::sendEvent(canvas,&liveEscape);
     mouse(canvas,QEvent::MouseButtonRelease,livePoint,Qt::LeftButton,Qt::NoButton);
     CHECK(!canvas->hasStrokePreview() && history->currentRow()==0);
-    auto *eraser=window.findChild<QPushButton*>("toolEraser");
+    auto *eraser=window.findChild<QToolButton*>("toolEraser");
     auto *opacity=window.findChild<QSpinBox*>("brushOpacity");
     auto *stabilization=window.findChild<QSpinBox*>("brushStabilization");
     CHECK(eraser&&opacity&&stabilization);
@@ -106,7 +108,7 @@ int main(int argc,char **argv){
     CHECK(window.findChild<QPushButton*>("editText")->isVisible());
     QTimer dialogWatchdog;dialogWatchdog.setSingleShot(true);
     QObject::connect(&dialogWatchdog,&QTimer::timeout,&window,[&]{if(auto *d=qobject_cast<QDialog*>(QApplication::activeModalWidget()))d->reject();});
-    auto *move=window.findChild<QPushButton*>("toolMove");
+    auto *move=window.findChild<QToolButton*>("toolMove");
     auto *focus=window.findChild<QPushButton*>("focusMode");
     CHECK(move&&focus);
     move->click();QApplication::processEvents();
@@ -473,8 +475,8 @@ int main(int argc,char **argv){
     eraser->click();CHECK(!origin->isVisible()&&!cloneMerged->isVisible());
     brush->click();CHECK(origin->isVisible()&&cloneMerged->isVisible()&&cloneMerged->isChecked());
     // Native effect brush shortcuts are distinct from the regular brush.
-    auto *smudge=window.findChild<QPushButton*>("toolSmudge");
-    auto *blur=window.findChild<QPushButton*>("toolBlur");
+    auto *smudge=window.findChild<QToolButton*>("toolSmudge");
+    auto *blur=window.findChild<QToolButton*>("toolBlur");
     CHECK(smudge&&blur);
     smudge->click();const QString smudgePreset=canvas->preset;CHECK(!smudgePreset.isEmpty());
     blur->click();CHECK(!canvas->preset.isEmpty()&&canvas->preset!=smudgePreset);
@@ -482,8 +484,26 @@ int main(int argc,char **argv){
     auto *lasso=window.findChild<QPushButton*>("toolLasso"),*wand=window.findChild<QPushButton*>("toolMagicWand");
     CHECK(lasso&&wand);lasso->click();CHECK(shape->currentIndex()==int(CanvasView::SelectionShape::Lasso));
     wand->click();CHECK(shape->currentIndex()==int(CanvasView::SelectionShape::MagicWand));
-    auto *geometry=window.findChild<QPushButton*>("toolShape");
+    auto *geometry=window.findChild<QToolButton*>("toolShape");
     auto *geometryType=window.findChild<QComboBox*>("drawingShape");
     CHECK(geometry&&geometryType);geometry->click();CHECK(geometryType->isVisible());
+    auto *special=window.findChild<QToolButton*>("toolSpecial");CHECK(special);
+    special->click();CHECK(!canvas->preset.isEmpty()&&canvas->preset!=smudgePreset);
+    auto *sizeSlider=window.findChild<QSlider*>("brushSizeSlider"),*opacitySlider=window.findChild<QSlider*>("brushOpacitySlider");
+    CHECK(sizeSlider&&opacitySlider&&sizeSlider->isVisible());
+    sizeSlider->setValue(43);opacitySlider->setValue(65);
+    CHECK(size->value()==43&&opacity->value()==65&&canvas->brush.size==43&&canvas->brush.opacity==65);
+    brush->click();CHECK(sizeSlider->value()==size->value()&&opacitySlider->value()==opacity->value());
+    auto *toggleLayers=window.findChild<QPushButton*>("toggleLayers");CHECK(toggleLayers);
+    toggleLayers->click();QApplication::processEvents();CHECK(!layers->isVisible()&&canvas->isVisible());
+    toggleLayers->click();QApplication::processEvents();CHECK(layers->isVisible());
+    const int count=layers->count();
+    auto *duplicate=window.findChild<QPushButton*>("duplicateLayer");
+    CHECK(duplicate);duplicate->click();CHECK(layers->count()==count+1);
+    undo->click();CHECK(layers->count()==count);
+    auto *blendModes=window.findChild<QComboBox*>("blendMode");
+    CHECK(blendModes&&blendModes->count()>=15&&blendModes->findData("diff")>=0);
+    const QString uiCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    if(!uiCapture.isEmpty()){QApplication::processEvents();CHECK(window.grab().save(uiCapture,"PNG"));}
     std::fprintf(stderr,"PASS workspace\n");return 0;
 }
