@@ -8,7 +8,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 bash "$root/scripts/prepare-source.sh"
 bash "$root/scripts/check-msys2-recipe.sh"
 work="$root/.msys-validation"
-mkdir -p "$work/source" "$root/artifacts"
+mkdir -p "$work" "$root/artifacts"
+rm -rf "$work/source" "$work/build"
+mkdir -p "$work/source"
 cd "$work"
 MINGW_PACKAGE_PREFIX=mingw-w64-clang-x86_64
 source "$root/scripts/msys2-recipe/PKGBUILD"
@@ -20,7 +22,7 @@ for item in "$root/scripts/msys2-recipe/"*.patch; do
     (cd source; patch --batch -Np1 -i "$item")
 done
 MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" cmake -S source -B build -GNinja \
-    -DCMAKE_INSTALL_PREFIX="$MINGW_PREFIX" \
+    -DCMAKE_INSTALL_PREFIX="$(cygpath -m "$MINGW_PREFIX")" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 \
     -DBUILD_TESTING=OFF -DBUILD_WITH_QT6=ON -DALLOW_UNSTABLE=QT6 \
     -DENABLE_UPDATERS=OFF -DPython_EXECUTABLE="$MINGW_PREFIX/bin/python" \
