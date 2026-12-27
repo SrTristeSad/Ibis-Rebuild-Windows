@@ -1161,7 +1161,7 @@ bool Document::deformSelectionInternal(SelectionDeformation mode, const QVector<
 }
 bool Document::applySelectionMapping(const SelectionMapping &mapping, QImage *preview) {
     const QRect source=selectionBounds();
-    const auto node=d->layers[d->active];
+    auto node=d->layers[d->active];
     d->image->waitForDone();
     auto device = node->paintDevice();
     // Materialize the bounded mask. Inverted selections can otherwise have
