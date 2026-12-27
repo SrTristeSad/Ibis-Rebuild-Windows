@@ -1,3 +1,0 @@
-[submodule "upstream/krita"]
-    path = upstream/krita
-    url = https://github.com/KDE/krita.git
