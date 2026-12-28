@@ -612,7 +612,7 @@ int main(int argc,char **argv){
             return false;
         }
         auto *covered=workspace->childAt(panel->geometry().center());
-        const auto outside=workspace->childAt(QPoint(2,2));
+        const auto outside=workspace->childAt(canvas->geometry().topLeft()+QPoint(2,2));
         if(!covered||(covered!=panel&&!panel->isAncestorOf(covered))||outside!=canvas){
             std::fprintf(stderr,"Overlay hit test: covered=%s outside=%s\n",
                 covered?qPrintable(covered->objectName()):"null",outside?qPrintable(outside->objectName()):"null");
@@ -628,21 +628,30 @@ int main(int argc,char **argv){
     CHECK(verifyOverlay());
     CHECK(canvas->width()>window.width()-110);
     CHECK(commands->mapToGlobal(QPoint()).y()<canvas->mapToGlobal(QPoint()).y());
-    CHECK(optionsStrip->mapToGlobal(QPoint()).y()>=canvas->mapToGlobal(QPoint(0,canvas->height())).y());
-    CHECK(actions->mapToGlobal(QPoint()).y()>optionsStrip->mapToGlobal(QPoint()).y());
+    CHECK(rail->parentWidget()==workspace&&optionsStrip->parentWidget()==workspace&&actions->parentWidget()==workspace);
+    CHECK(workspace->rect().contains(rail->geometry())&&workspace->rect().contains(optionsStrip->geometry())&&workspace->rect().contains(actions->geometry()));
+    CHECK(rail->geometry().right()<canvas->geometry().left());
+    CHECK(actions->geometry().top()>optionsStrip->geometry().bottom()&&actions->width()<workspace->width()-100);
+    CHECK(canvas->geometry().topLeft().y()+canvas->canvasRect().bottom()<optionsStrip->geometry().top());
     window.resize(800,540);settleLayout();
     CHECK(window.width()<=820&&canvas->width()>650&&canvas->height()>200);
     CHECK(actions->viewport()->rect().contains(QRect(toggleLayers->mapTo(actions->viewport(),QPoint()),toggleLayers->size())));
     const QString compactCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!compactCapture.isEmpty())CHECK(window.grab().save(QFileInfo(compactCapture).absolutePath()+"/workspace-compact.png","PNG"));
     CHECK(verifyOverlay());
+    const QRectF beforeContext=canvas->canvasRect();const QRect beforeGeometry=canvas->geometry();
+    const int beforeContextHistory=history->currentRow();
     select->click();settleLayout();
     CHECK(!size->isVisible()&&optionsStrip->isVisible());
+    CHECK(canvas->canvasRect()==beforeContext&&canvas->geometry()==beforeGeometry&&history->currentRow()==beforeContextHistory);
     auto *smallSelection=window.findChild<QPushButton*>("selectionClipboard");
     CHECK(smallSelection&&smallSelection->isVisible());
     optionsStrip->ensureWidgetVisible(smallSelection);
     CHECK(optionsStrip->viewport()->rect().intersects(QRect(smallSelection->mapTo(optionsStrip->viewport(),QPoint()),smallSelection->size())));
-    brush->click();window.resize(1280,850);settleLayout();
+    if(!compactCapture.isEmpty())CHECK(window.grab().save(QFileInfo(compactCapture).absolutePath()+"/workspace-selection-small.png","PNG"));
+    brush->click();settleLayout();
+    CHECK(canvas->canvasRect()==beforeContext&&canvas->geometry()==beforeGeometry);
+    window.resize(1280,850);settleLayout();
     const QString initialCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
     if(!initialCapture.isEmpty()){
         const QString folder=QFileInfo(initialCapture).absolutePath();
@@ -789,8 +798,11 @@ int main(int argc,char **argv){
     QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(canvas,&escape);
     mouse(canvas,QEvent::MouseButtonRelease,screen+QPointF(30,30),Qt::LeftButton,Qt::NoButton);
     CHECK(history->currentRow()==rasterHistory+2&&canvas->transformBounds()==bounds&&!canvas->hasTransformPreview());
+    const auto normalGeometry=canvas->geometry();
     focus->click();QApplication::processEvents();CHECK(!layers->isVisible()&&!brush->isVisible()&&!actions->isVisible()&&!optionsStrip->isVisible());
-    CHECK(canvas->isVisible()&&commands->isVisible());focus->click();QApplication::processEvents();CHECK(layers->isVisible()&&brush->isVisible()&&actions->isVisible()&&optionsStrip->isVisible());
+    CHECK(canvas->isVisible()&&commands->isVisible()&&canvas->width()>normalGeometry.width()&&canvas->height()>normalGeometry.height());
+    focus->click();QApplication::processEvents();CHECK(layers->isVisible()&&brush->isVisible()&&actions->isVisible()&&optionsStrip->isVisible());
+    CHECK(canvas->geometry()==normalGeometry);
     // Holding Space pans instead of applying the active tool.
     brush->click();canvas->setFocus();QApplication::processEvents();
     QKeyEvent spaceDown(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier);QApplication::sendEvent(canvas,&spaceDown);

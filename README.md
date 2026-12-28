@@ -42,8 +42,8 @@ uso ou a conclusão da interface.
 - `legacy/`: previous approach for reference only; not applied or built.
 
 The independent interface is now being reorganized around the artwork,
-with a compact grouped tool rail, contextual bottom controls and a full-width
-local gallery. Existing capabilities remain connected to the validated adapter: contextual tools, canvas navigation, tablet pressure for
+with a floating grouped tool rail, centered contextual controls, a stable
+document viewport and a full-width local gallery. Existing capabilities remain connected to the validated adapter: contextual tools, canvas navigation, tablet pressure for
 native presets, color history, layer thumbnails and properties,
 multi-object editable vector text, selection transforms, guides, live filter previews, undo/redo and
 project/image workflows. See [interface scope and limitations](docs/INTERFACE.md).

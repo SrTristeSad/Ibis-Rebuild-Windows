@@ -3,18 +3,20 @@
 A interface é um aplicativo Qt Widgets em C++17. Ela consome exclusivamente a
 API pública de `rebuild::Document`; o código original do Krita permanece
 imutável. A revisão de experiência congela novas ferramentas e reorganiza
-as existentes. O canvas fica em uma superfície neutra clara, com uma régua
-visual estreita de ferramentas (78 px lógicos): ícone e nome, grupos
-de pintura, seleção, vetor e navegação, rolagem vertical quando necessária.
+as existentes. A área de desenho tem uma superfície contínua, com controles
+independentes do enquadramento: trilho flutuante estreito (82 px lógicos)
+com ícones e nomes lado a lado, grupos funcionais e rolagem vertical; painel
+contextual inferior e uma ilha central de ações de largura limitada.
 O topo concentra Biblioteca, título da obra, assistências, filtros, modo
 desenho, zoom e o menu de documento; Arquivo, Editar e Camada mantêm
-os comandos e atalhos existentes no menu compacto.
-Abaixo do canvas, uma faixa clara apresenta apenas as propriedades
-da ferramenta ativa e uma faixa de ações reúne desfazer/refazer, cor,
-favoritos e camadas. As faixas rolam horizontalmente em janelas estreitas.
-O painel sobreposto de camadas/histórico fica fechado por padrão,
-com miniaturas, botões de visibilidade e fechamento no topo.
-Abrir/fechar não altera dimensões, centro ou zoom do canvas.
+os comandos e atalhos existentes.
+As propriedades aparecem no painel contextual conforme a ferramenta e
+rolam em janelas estreitas. Desfazer/refazer têm ícones próprios e nomes
+acessíveis; cor atual, histórico, favorito e camadas permanecem na ilha
+inferior. O painel claro sobreposto de camadas/histórico fica fechado por
+padrão, com miniaturas, botões de visibilidade e fechamento no topo.
+Os controles têm áreas reservadas: trocar ferramentas, rolar propriedades
+ou abrir/fechar camadas não altera dimensões, centro ou zoom do canvas.
 F7 alterna camadas; F11 oculta ferramentas, painel e faixas inferiores
 sem esconder a navegação. O clique direito com o pincel recolhe a cor
 usando o mesmo adaptador do conta-gotas, sem trocar a ferramenta ou
