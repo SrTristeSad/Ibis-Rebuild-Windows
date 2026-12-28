@@ -41,8 +41,9 @@ uso ou a conclusão da interface.
 - `app/`: application entrypoint and executable targets.
 - `legacy/`: previous approach for reference only; not applied or built.
 
-The first independent interface now connects the validated adapter to the
-drawing workspace: contextual tools, canvas navigation, tablet pressure for
+The independent interface is now being reorganized around the artwork,
+with a compact grouped tool rail, contextual bottom controls and a full-width
+local gallery. Existing capabilities remain connected to the validated adapter: contextual tools, canvas navigation, tablet pressure for
 native presets, color history, layer thumbnails and properties,
 multi-object editable vector text, selection transforms, guides, live filter previews, undo/redo and
 project/image workflows. See [interface scope and limitations](docs/INTERFACE.md).

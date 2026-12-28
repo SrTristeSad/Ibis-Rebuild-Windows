@@ -79,15 +79,18 @@ void CanvasView::setZoom(qreal value) {
 }
 void CanvasView::fitCanvas() {
     fit=true; panOffset={};
-    if(doc) scale=qBound(0.05,qMin((width()-48.0)/doc->size().width(),(height()-48.0)/doc->size().height()),16.0);
+    if(doc) scale=qBound(0.05,qMin((width()-32.0)/doc->size().width(),(height()-32.0)/doc->size().height()),16.0);
     update(); if(zoomChanged) zoomChanged();
 }
 void CanvasView::resizeEvent(QResizeEvent *) { if(fit) fitCanvas(); }
 void CanvasView::paintEvent(QPaintEvent *) {
-    QPainter p(this); p.fillRect(rect(),QColor("#242932"));
+    QPainter p(this); p.fillRect(rect(),QColor("#b8c4cb"));
     if(!doc) return;
     const auto area=canvasRect();
-    p.fillRect(area.adjusted(-1,-1,1,1),QColor("#77808e"));
+    // The working surface and paper edge are view-only; transparent pixels
+    // still use the original checkerboard and export unchanged.
+    p.fillRect(area.translated(3,4).adjusted(-1,-1,1,1),QColor("#97a7b1"));
+    p.fillRect(area.adjusted(-1,-1,1,1),QColor("#768a99"));
     p.save(); p.setClipRect(area);
     // Draw only visible screen tiles, independent of canvas resolution.
     p.fillRect(area,QColor("#f4f4f4"));

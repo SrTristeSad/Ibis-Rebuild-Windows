@@ -18,21 +18,21 @@ namespace {
 class LayerDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
-    QSize sizeHint(const QStyleOptionViewItem &,const QModelIndex &) const override {return QSize(160,64);}
+    QSize sizeHint(const QStyleOptionViewItem &,const QModelIndex &) const override {return QSize(160,60);}
     void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index) const override {
         p->save();p->setRenderHint(QPainter::Antialiasing);
         const QRect r=option.rect;
         const bool selected=option.state&QStyle::State_Selected;
         const bool visible=index.data(LayerList::VisibleRole).toBool();
-        p->fillRect(r,selected?QColor("#305b6a"):(index.row()%2?QColor("#29323b"):QColor("#252d36")));
-        if(selected)p->fillRect(QRect(r.left(),r.top(),3,r.height()),QColor("#78c9d4"));
-        p->setPen(QColor("#465360"));p->drawLine(r.bottomLeft(),r.bottomRight());
+        p->fillRect(r,selected?QColor("#d0e5f2"):(index.row()%2?QColor("#e7eef2"):QColor("#f0f4f6")));
+        if(selected)p->fillRect(QRect(r.left(),r.top(),3,r.height()),QColor("#407a9e"));
+        p->setPen(QColor("#c5d4df"));p->drawLine(r.bottomLeft(),r.bottomRight());
         if(option.state&QStyle::State_HasFocus){
-            p->setPen(QPen(QColor("#9bced4"),1,Qt::DotLine));p->drawRect(r.adjusted(2,2,-2,-2));
+            p->setPen(QPen(QColor("#4b7f9b"),1,Qt::DotLine));p->drawRect(r.adjusted(2,2,-2,-2));
         }
         const auto eye=LayerList::visibilityRect(r);
         const QPointF center=eye.center();
-        p->setPen(QPen(visible?QColor("#e5edf2"):QColor("#8494a1"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(visible?QColor("#3c596b"):QColor("#8b9eac"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p->setBrush(Qt::NoBrush);
         QPainterPath shape;shape.moveTo(center.x()-8,center.y());
         shape.quadTo(center.x(),center.y()-10,center.x()+8,center.y());
         shape.quadTo(center.x(),center.y()+10,center.x()-8,center.y());
@@ -42,9 +42,9 @@ public:
         const QRect thumb(r.left()+30,r.center().y()-22,44,44);
         const auto icon=qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
         if(!icon.isNull())icon.paint(p,thumb);
-        p->setPen(QColor(selected?"#a0d5db":"#667785"));p->drawRect(thumb.adjusted(0,0,-1,-1));
+        p->setPen(QColor(selected?"#4d86a7":"#9aadb9"));p->drawRect(thumb.adjusted(0,0,-1,-1));
         const QRect grip=LayerList::gripRect(r);
-        p->setPen(QPen(QColor("#aebcc7"),1.5,Qt::SolidLine,Qt::RoundCap));
+        p->setPen(QPen(QColor("#728e9f"),1.5,Qt::SolidLine,Qt::RoundCap));
         for(int dy:{-5,0,5})p->drawLine(grip.center()+QPoint(-5,dy),grip.center()+QPoint(5,dy));
         const int left=r.left()+81,right=grip.left()-3,width=qMax(0,right-left);
         QFont main=option.font;main.setBold(selected);
@@ -54,9 +54,9 @@ public:
             const QFontMetrics metrics(font);
             p->drawText(QRect(left,r.top()+y,width,17),Qt::AlignLeft|Qt::AlignVCenter,metrics.elidedText(text,Qt::ElideRight,width));
         };
-        line(index.data(LayerList::NameRole).toString(),4,visible?QColor("#edf4f8"):QColor("#a4b2bd"),main);
-        line(index.data(LayerList::SummaryRole).toString(),23,QColor("#c7d7df"),secondary);
-        line(index.data(LayerList::FlagsRole).toString(),41,QColor("#a2b6c3"),secondary);
+        line(index.data(LayerList::NameRole).toString(),4,visible?QColor("#243847"):QColor("#788e9c"),main);
+        line(index.data(LayerList::SummaryRole).toString(),23,QColor("#415d6f"),secondary);
+        line(index.data(LayerList::FlagsRole).toString(),41,QColor("#516d7e"),secondary);
         p->restore();
     }
 };
@@ -150,7 +150,7 @@ void LayerList::keyPressEvent(QKeyEvent *event) {
 void LayerList::paintEvent(QPaintEvent *event) {
     QListWidget::paintEvent(event);
     if(!dragging||targetRow<0||targetRow>=count()||targetRow==sourceRow)return;
-    QPainter p(viewport());p.setPen(QPen(QColor("#86dbe2"),3));
+    QPainter p(viewport());p.setPen(QPen(QColor("#377ba8"),3));
     const auto r=visualItemRect(item(targetRow));const int y=targetRow<sourceRow?r.top()+1:r.bottom()-1;
     p.drawLine(r.left()+3,y,r.right()-3,y);
 }

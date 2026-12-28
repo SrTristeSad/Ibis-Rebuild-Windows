@@ -4,6 +4,8 @@
 #include "GalleryPage.h"
 #include "LayerList.h"
 #include <QMessageBox>
+#include <QMenu>
+#include <QMenuBar>
 #include <QFileDialog>
 #include <QIcon>
 #include <QDir>
@@ -87,6 +89,14 @@ static int galleryTest(){
     auto *canvas=static_cast<CanvasView*>(window->findChild<QWidget*>("drawingCanvas"));
     CHECK(library&&list&&up&&make&&move&&open&&create&&resume&&canvas);
     CHECK(library->isVisible()&&!canvas->isVisible()&&list->count()==2);
+    auto *selectionBar=window->findChild<QWidget*>("gallerySelectionBar");
+    CHECK(selectionBar);
+    list->clearSelection();settle();
+    const int galleryWidth=list->width();
+    CHECK(!selectionBar->isVisible()&&galleryWidth>library->width()-60);
+    list->setCurrentRow(0);settle();
+    CHECK(selectionBar->isVisible()&&open->isVisible()&&list->width()==galleryWidth);
+    list->clearSelection();settle();CHECK(!selectionBar->isVisible());
     const auto entries=[&](const QString &name){return list->findItems(name,Qt::MatchExactly);};
     const auto createFolder=[&](const QString &name){
         bool handled=false;
@@ -536,7 +546,19 @@ int main(int argc,char **argv){
     auto *closePanel=window.findChild<QPushButton*>("closeLayerPanel");
     auto *optionsStrip=window.findChild<QScrollArea*>("toolOptionsStrip");
     auto *rail=window.findChild<QScrollArea*>("toolRailScroll");
-    CHECK(toggleLayers&&panel&&workspace&&closePanel&&optionsStrip&&rail);
+    auto *actions=window.findChild<QScrollArea*>("actionStrip");
+    auto *commands=window.findChild<QScrollArea*>("commandStrip");
+    auto *documentMenu=window.findChild<QPushButton*>("workspaceMenu");
+    auto *colorButton=window.findChild<QPushButton*>("colorButton");
+    auto *title=window.findChild<QLabel*>("documentTitle");
+    CHECK(toggleLayers&&panel&&workspace&&closePanel&&optionsStrip&&rail&&actions&&commands&&documentMenu&&colorButton&&title);
+    CHECK(documentMenu->menu()&&documentMenu->menu()->actions().size()==3&&!window.menuBar()->isVisible());
+    auto *saveAction=window.findChild<QAction*>("saveProjectAction");
+    auto *root=window.findChild<QWidget*>("workspace");
+    CHECK(saveAction&&root&&root->actions().contains(saveAction)&&saveAction->shortcut()==QKeySequence::Save);
+    CHECK(commands->isAncestorOf(documentMenu)&&commands->isAncestorOf(title));
+    CHECK(actions->isAncestorOf(undo)&&actions->isAncestorOf(redo)&&actions->isAncestorOf(colorButton)&&actions->isAncestorOf(toggleLayers));
+    CHECK(rail->width()<=90);
     CHECK(!toggleLayers->isChecked()&&!panel->isVisible()&&canvas->isVisible());
     // First show/resize can post successive layout and scrollbar events.
     // Compare settled frames, not a half-completed initial relayout.
@@ -576,8 +598,15 @@ int main(int argc,char **argv){
         return closed;
     };
     CHECK(verifyOverlay());
+    CHECK(canvas->width()>window.width()-110);
+    CHECK(commands->mapToGlobal(QPoint()).y()<canvas->mapToGlobal(QPoint()).y());
+    CHECK(optionsStrip->mapToGlobal(QPoint()).y()>=canvas->mapToGlobal(QPoint(0,canvas->height())).y());
+    CHECK(actions->mapToGlobal(QPoint()).y()>optionsStrip->mapToGlobal(QPoint()).y());
     window.resize(800,540);settleLayout();
-    CHECK(window.width()<=820&&canvas->width()>450&&canvas->height()>200);
+    CHECK(window.width()<=820&&canvas->width()>650&&canvas->height()>200);
+    CHECK(actions->viewport()->rect().contains(QRect(toggleLayers->mapTo(actions->viewport(),QPoint()),toggleLayers->size())));
+    const QString compactCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    if(!compactCapture.isEmpty())CHECK(window.grab().save(QFileInfo(compactCapture).absolutePath()+"/workspace-compact.png","PNG"));
     CHECK(verifyOverlay());
     select->click();settleLayout();
     CHECK(!size->isVisible()&&optionsStrip->isVisible());
@@ -732,8 +761,8 @@ int main(int argc,char **argv){
     QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(canvas,&escape);
     mouse(canvas,QEvent::MouseButtonRelease,screen+QPointF(30,30),Qt::LeftButton,Qt::NoButton);
     CHECK(history->currentRow()==rasterHistory+2&&canvas->transformBounds()==bounds&&!canvas->hasTransformPreview());
-    focus->click();QApplication::processEvents();CHECK(!layers->isVisible()&&!brush->isVisible());
-    CHECK(canvas->isVisible());focus->click();QApplication::processEvents();CHECK(layers->isVisible()&&brush->isVisible());
+    focus->click();QApplication::processEvents();CHECK(!layers->isVisible()&&!brush->isVisible()&&!actions->isVisible()&&!optionsStrip->isVisible());
+    CHECK(canvas->isVisible()&&commands->isVisible());focus->click();QApplication::processEvents();CHECK(layers->isVisible()&&brush->isVisible()&&actions->isVisible()&&optionsStrip->isVisible());
     // Holding Space pans instead of applying the active tool.
     brush->click();canvas->setFocus();QApplication::processEvents();
     QKeyEvent spaceDown(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier);QApplication::sendEvent(canvas,&spaceDown);

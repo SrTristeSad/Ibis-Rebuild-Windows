@@ -2,25 +2,29 @@
 
 A interface é um aplicativo Qt Widgets em C++17. Ela consome exclusivamente a
 API pública de `rebuild::Document`; o código original do Krita permanece
-imutável. A primeira revisão de experiência usa uma lista compacta de
-ferramentas com ícones e nomes, uma faixa inferior de propriedades da
-ferramenta ativa e um painel sobreposto de camadas/histórico, fechado por
-padrão. Abrir/fechar o painel não altera dimensões, centro ou zoom do canvas.
-Tamanho e opacidade podem ser ajustados com sliders ou valores numéricos.
-Réguas, perspectiva e simetria ficam disponíveis no menu Assistências,
-com filtros acessíveis diretamente. As faixas de comandos e propriedades
-permitem rolagem horizontal em janelas estreitas; a lista de ferramentas e
-o painel de camadas têm rolagem vertical quando necessário. F7 alterna
-camadas, F11 oculta ferramentas, painel e propriedades. O clique direito
-com o pincel recolhe a cor usando o mesmo adaptador do conta-gotas, sem
-trocar a ferramenta ou adicionar uma edição ao histórico. Atalhos de
-uma letra são restritos ao foco do canvas para não capturar texto.
-O histórico e os comandos de camada continuam disponíveis no painel e
-nos menus. O editor de texto na tela fica acima do painel se ambos
-estiverem abertos. A matriz de pesquisa está em
-[EXPERIENCE_REFERENCE.md](EXPERIENCE_REFERENCE.md) (E01, E03 e C02).
-Ainda é preciso validar a ergonomia com captura real e mesa digitalizadora;
-a seleção de camada por conteúdo e a galeria completa continuam pendentes.
+imutável. A revisão de experiência congela novas ferramentas e reorganiza
+as existentes. O canvas fica em uma superfície neutra clara, com uma régua
+visual estreita de ferramentas (78 px lógicos): ícone e nome, grupos
+de pintura, seleção, vetor e navegação, rolagem vertical quando necessária.
+O topo concentra Biblioteca, título da obra, assistências, filtros, modo
+desenho, zoom e o menu de documento; Arquivo, Editar e Camada mantêm
+os comandos e atalhos existentes no menu compacto.
+Abaixo do canvas, uma faixa clara apresenta apenas as propriedades
+da ferramenta ativa e uma faixa de ações reúne desfazer/refazer, cor,
+favoritos e camadas. As faixas rolam horizontalmente em janelas estreitas.
+O painel sobreposto de camadas/histórico fica fechado por padrão,
+com miniaturas, botões de visibilidade e fechamento no topo.
+Abrir/fechar não altera dimensões, centro ou zoom do canvas.
+F7 alterna camadas; F11 oculta ferramentas, painel e faixas inferiores
+sem esconder a navegação. O clique direito com o pincel recolhe a cor
+usando o mesmo adaptador do conta-gotas, sem trocar a ferramenta ou
+adicionar uma edição ao histórico. Atalhos de uma letra são restritos
+ao foco do canvas para não capturar texto. O editor de texto não modal
+usa uma superfície clara com prévia nativa e permanece acima do painel.
+A matriz de pesquisa está em [EXPERIENCE_REFERENCE.md](EXPERIENCE_REFERENCE.md)
+(E01, E03 e C02). As proporções e cores são provisórias; exigem
+validação visual e teste com mesa digitalizadora, não são identidade
+artística definitiva.
 
 O objetivo de produto e os critérios de aceitação estão em
 [PRODUCT_SCOPE.md](PRODUCT_SCOPE.md). Esta descrição registra o estado atual,
@@ -137,6 +141,12 @@ aprovação dos fluxos de uso pelo criador.
 - Biblioteca em tela cheia, aberta na inicialização, separada do editor: projetos
   locais com miniaturas persistentes (sem limite artificial de 24 recentes),
   pastas aninhadas, seleção múltipla para mover entre pastas, prévia e detalhes.
+  A grade ocupa toda a largura da biblioteca; a faixa inferior de seleção
+  aparece apenas quando há obra/pasta selecionada, com miniatura, título,
+  metadados e ações Editar/Abrir pasta, Visualizar, Exportar e Organizar.
+  O caminho físico permanece no tooltip dos detalhes. Não há painel
+  lateral vazio permanente. A visualização ampliada usa superfície
+  neutra clara, sem alterações nas operações de arquivo.
   O menu Organizar renomeia títulos/pastas, duplica um ou mais projetos como
   arquivos .rebuild independentes e permite enviar/restaurar referências da
   lixeira. As pastas e a lixeira são virtuais: não movem nem excluem arquivos

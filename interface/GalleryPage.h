@@ -27,6 +27,7 @@ private:
     bool trashMode=false;
     QLabel *breadcrumb=nullptr,*session=nullptr,*preview=nullptr,*details=nullptr,*empty=nullptr;
     QListWidget *list=nullptr;
+    QWidget *selectionBar=nullptr;
     QPushButton *up=nullptr,*move=nullptr,*open=nullptr,*trashToggle=nullptr,*view=nullptr,*exportButton=nullptr,*options=nullptr;
     QPushButton *newFolder=nullptr,*newDrawing=nullptr,*importFile=nullptr,*openFile=nullptr;
     QAction *renameAction=nullptr,*duplicateAction=nullptr,*trashAction=nullptr,*restoreAction=nullptr;

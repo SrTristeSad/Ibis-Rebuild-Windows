@@ -66,7 +66,7 @@ QPixmap cardIcon(const QImage &image,bool folder) {
     QPixmap pix(160,116);pix.fill(Qt::transparent);
     QPainter p(&pix);p.setRenderHint(QPainter::Antialiasing);
     const QRectF body(4,folder?14:4,152,108-(folder?4:0));
-    p.setPen(QPen(QColor("#536d83"),1));p.setBrush(QColor(folder?"#385269":"#253441"));
+    p.setPen(QPen(QColor("#9fb6c4"),1));p.setBrush(QColor(folder?"#d5e5ee":"#ffffff"));
     if(folder)p.drawRoundedRect(QRectF(4,4,65,20),5,5);
     p.drawRoundedRect(body,6,6);
     if(!image.isNull()){
@@ -74,7 +74,7 @@ QPixmap cardIcon(const QImage &image,bool folder) {
         const QPoint pos((160-scaled.width())/2,int(body.center().y()-scaled.height()/2.));
         p.drawPixmap(pos,scaled);
     }else{
-        p.setPen(QColor("#bacbd8"));p.drawText(body,Qt::AlignCenter,folder?QStringLiteral("Pasta"):QStringLiteral("Projeto"));
+        p.setPen(QColor("#436276"));p.drawText(body,Qt::AlignCenter,folder?QStringLiteral("Pasta"):QStringLiteral("Projeto"));
     }
     return pix;
 }
@@ -82,20 +82,25 @@ QPixmap cardIcon(const QImage &image,bool folder) {
 GalleryPage::GalleryPage(QWidget *parent):QWidget(parent) {
     setObjectName("projectLibrary");
     setStyleSheet(R"(
-        QWidget#projectLibrary {background:#1e2933;}
-        QLabel#galleryEmpty, QLabel#galleryDetails, QLabel#galleryPreview {color:#e8eff5;}
-        QLabel#libraryHeading {font-size:25px;font-weight:600;color:#f0f5f9;}
-        QLabel#galleryBreadcrumb {font-size:16px;font-weight:600;color:#bdd8e6;}
-        QLabel#gallerySession {color:#b5c6d2;}
-        QListWidget#galleryList {background:#253440;border:1px solid #435565;padding:8px;}
+        QWidget#projectLibrary {background:#edf2f5;}
+        QLabel {color:#2b4150;}
+        QLabel#libraryHeading {font-size:22px;font-weight:600;color:#213846;}
+        QLabel#galleryBreadcrumb {font-size:15px;font-weight:600;color:#334e60;}
+        QLabel#gallerySession {color:#587283;}
+        QListWidget#galleryList {background:#edf2f5;color:#293f4d;border:0;padding:3px;}
         QListWidget#galleryList::item {padding:6px;}
-        QListWidget#galleryList::item:selected {background:#32657a;border:1px solid #7fb6cb;border-radius:6px;}
-        QFrame#galleryDetail {background:#293b49;border:1px solid #435565;border-radius:8px;}
-        QPushButton#galleryNew {background:#197b8b;font-weight:600;padding:10px 16px;}
+        QListWidget#galleryList::item:hover {background:#dce9f1;border-radius:7px;}
+        QListWidget#galleryList::item:selected {background:#d0e5f3;color:#203b4c;border:1px solid #76a7c5;border-radius:7px;}
+        QFrame#gallerySelectionBar {background:#f8fafb;border:1px solid #b8cbd7;border-radius:8px;}
+        QPushButton {background:#f7fafb;color:#2b4150;border:1px solid #a8bfcd;border-radius:5px;padding:6px 10px;}
+        QPushButton:hover {background:#dbe9f0;}
+        QPushButton:disabled {background:#e5ebef;color:#91a3af;border-color:#d2dde4;}
+        QPushButton#galleryNew, QPushButton#galleryOpenSelected {background:#385f7a;color:white;border-color:#385f7a;font-weight:600;}
+        QPushButton#galleryOpenSelected:disabled {background:#e5ebef;color:#91a3af;border-color:#d2dde4;}
     )");
-    auto *layout=new QVBoxLayout(this);layout->setContentsMargins(20,18,20,14);layout->setSpacing(12);
+    auto *layout=new QVBoxLayout(this);layout->setContentsMargins(14,12,14,10);layout->setSpacing(8);
     auto *header=new QHBoxLayout;
-    auto *heading=new QLabel("Biblioteca de desenhos");heading->setObjectName("libraryHeading");
+    auto *heading=new QLabel("Biblioteca");heading->setObjectName("libraryHeading");
     auto *back=button("Continuar desenho","galleryClose");
     newDrawing=button("+ Novo desenho","galleryNew");
     header->addWidget(heading,1);header->addWidget(back);header->addWidget(newDrawing);layout->addLayout(header);
@@ -106,24 +111,24 @@ GalleryPage::GalleryPage(QWidget *parent):QWidget(parent) {
     newFolder=button("+ Pasta","galleryNewFolder");
     move=button("Mover seleção","galleryMove");
     nav->addWidget(up);nav->addWidget(breadcrumb,1);nav->addWidget(newFolder);nav->addWidget(move);layout->addLayout(nav);
-    auto *content=new QHBoxLayout;content->setSpacing(12);
-    auto *grid=new QVBoxLayout;
     empty=new QLabel("Nenhum desenho nesta pasta. Crie ou abra um projeto.");empty->setObjectName("galleryEmpty");
-    empty->setAlignment(Qt::AlignCenter);empty->setWordWrap(true);grid->addWidget(empty);
+    empty->setAlignment(Qt::AlignCenter);empty->setWordWrap(true);layout->addWidget(empty);
     list=new QListWidget;list->setObjectName("galleryList");
     list->setViewMode(QListView::IconMode);list->setResizeMode(QListView::Adjust);list->setMovement(QListView::Static);
-    list->setSelectionMode(QAbstractItemView::ExtendedSelection);list->setIconSize(QSize(160,116));list->setGridSize(QSize(181,162));list->setWordWrap(true);
-    grid->addWidget(list,1);content->addLayout(grid,1);
-    auto *detailScroll=new QScrollArea;detailScroll->setWidgetResizable(true);detailScroll->setFixedWidth(224);
-    detailScroll->setFrameShape(QFrame::NoFrame);detailScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto *detail=new QFrame;detail->setObjectName("galleryDetail");detailScroll->setWidget(detail);
-    auto *side=new QVBoxLayout(detail);side->setContentsMargins(12,12,12,12);
-    preview=new QLabel;preview->setObjectName("galleryPreview");preview->setAlignment(Qt::AlignCenter);preview->setMinimumHeight(130);side->addWidget(preview);
-    details=new QLabel;details->setObjectName("galleryDetails");details->setTextFormat(Qt::PlainText);details->setWordWrap(true);details->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::MinimumExpanding);details->setTextInteractionFlags(Qt::TextSelectableByMouse);side->addWidget(details);
-    side->addStretch();
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);list->setIconSize(QSize(160,116));list->setGridSize(QSize(181,158));list->setWordWrap(true);
+    layout->addWidget(list,1);
+
+    // Keep the full gallery width for artwork and folders. Selection actions
+    // appear below the grid, never in a permanent, empty right-hand column.
+    auto *detail=new QFrame;selectionBar=detail;detail->setObjectName("gallerySelectionBar");
+    auto *side=new QHBoxLayout(detail);side->setContentsMargins(10,7,10,7);side->setSpacing(7);
+    preview=new QLabel;preview->setObjectName("galleryPreview");preview->setAlignment(Qt::AlignCenter);
+    preview->setFixedSize(84,62);side->addWidget(preview);
+    details=new QLabel;details->setObjectName("galleryDetails");details->setTextFormat(Qt::PlainText);details->setWordWrap(true);
+    details->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);details->setTextInteractionFlags(Qt::TextSelectableByMouse);side->addWidget(details,1);
     open=button("Editar desenho","galleryOpenSelected");side->addWidget(open);
     view=button("Visualizar","galleryView");view->setToolTip("Visualizar a última versão salva");
-    exportButton=button("Exportar imagem","galleryExport");exportButton->setToolTip("Exportar a última versão salva, sem alterar a sessão");
+    exportButton=button("Exportar","galleryExport");exportButton->setToolTip("Exportar a última versão salva, sem alterar a sessão");
     side->addWidget(view);side->addWidget(exportButton);
     options=button("Organizar…","galleryOptions");
     auto *menu=new QMenu(options);
@@ -132,7 +137,7 @@ GalleryPage::GalleryPage(QWidget *parent):QWidget(parent) {
     trashAction=menu->addAction("Mover para a lixeira");trashAction->setObjectName("galleryTrash");
     restoreAction=menu->addAction("Restaurar seleção");restoreAction->setObjectName("galleryRestore");
     options->setMenu(menu);side->addWidget(options);
-    content->addWidget(detailScroll);layout->addLayout(content,1);
+    layout->addWidget(detail);detail->hide();
     auto *footer=new QHBoxLayout;
     openFile=button("Abrir projeto…","galleryOpen");
     importFile=button("Importar imagem…","galleryImport");
@@ -214,24 +219,26 @@ void GalleryPage::updateSelection() {
     options->setEnabled(!items.isEmpty());
     view->setEnabled(!trashMode&&files&&items.size()==1);
     exportButton->setEnabled(!trashMode&&files&&items.size()==1);
-    preview->clear();details->clear();open->setEnabled(false);
+    selectionBar->setVisible(!items.isEmpty());
+    preview->clear();details->clear();details->setToolTip({});open->setEnabled(false);
     open->setText("Editar desenho");
     if(items.size()!=1){
         details->setText(items.isEmpty()?"Selecione uma obra ou pasta.":QString("%1 itens selecionados").arg(items.size()));return;
     }
     const auto *item=items.first();
     if(!item->data(folderRole).toString().isEmpty()){
-        details->setText(item->text());preview->setPixmap(item->icon().pixmap(160,116));
+        details->setText(item->text());preview->setPixmap(item->icon().pixmap(84,62));
         open->setText("Abrir pasta");open->setEnabled(true);return;
     }
     const auto path=item->data(pathRole).toString();QSettings settings;
     const QFileInfo info(path);const auto image=thumbnail(settings,path);
-    if(!image.isNull()) preview->setPixmap(artworkPreview(image,QSize(186,190)));
+    if(!image.isNull()) preview->setPixmap(artworkPreview(image,QSize(84,62)));
     details->setTextFormat(Qt::PlainText);
     const QString metadata=info.isFile()?QString("%1 KiB").arg((info.size()+1023)/1024):QStringLiteral("Arquivo não encontrado.");
     const QSize size=settings.value(key("size",path)).toSize();
     const QString dimensions=size.isValid()?QString("\n%1 × %2 px").arg(size.width()).arg(size.height()):QString();
-    details->setText(projectName(settings,path)+dimensions+"\n"+metadata+"\n\n"+QDir::toNativeSeparators(path));
+    details->setText(projectName(settings,path)+dimensions+" · "+metadata);
+    details->setToolTip(QDir::toNativeSeparators(path));
     open->setEnabled(!trashMode&&info.isFile());
 }
 void GalleryPage::activate() {
@@ -365,7 +372,7 @@ void GalleryPage::previewSelected() {
     int index=paths.indexOf(selection.first());if(index<0)return;
     QDialog dialog(this);dialog.setObjectName("galleryViewer");
     dialog.setWindowTitle("Visualizar obra salva");dialog.resize(900,660);
-    dialog.setStyleSheet("QDialog#galleryViewer{background:#24323d;} QLabel#galleryViewerTitle,QLabel#galleryViewerInfo,QLabel#galleryViewerArt{color:#edf5fa;} QScrollArea#galleryViewerScroll{background:#18232e;border:1px solid #536d83;}");
+    dialog.setStyleSheet("QDialog#galleryViewer{background:#edf2f5;} QLabel#galleryViewerTitle,QLabel#galleryViewerInfo,QLabel#galleryViewerArt{color:#293f4d;} QScrollArea#galleryViewerScroll{background:#b8c4cb;border:1px solid #9bafbc;}");
     auto *layout=new QVBoxLayout(&dialog);
     auto *header=new QHBoxLayout;auto *title=new QLabel;title->setTextFormat(Qt::PlainText);title->setObjectName("galleryViewerTitle");
     auto *previous=button("←","galleryPrevious"),*next=button("→","galleryNext");

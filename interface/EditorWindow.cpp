@@ -337,7 +337,7 @@ struct EditorWindow::Ui {
     QComboBox *blend=nullptr,*colors=nullptr;
     QPushButton *color=nullptr,*preset=nullptr,*cloneOrigin=nullptr,*textEdit=nullptr,*remove=nullptr,*raise=nullptr,*lower=nullptr,*layerToggle=nullptr;
     QWidget *brushOptions=nullptr,*bucketOptions=nullptr,*selectionOptions=nullptr,*textOptions=nullptr,*shapeOptions=nullptr,*gradientOptions=nullptr,*panelOptions=nullptr,*nodeOptions=nullptr,*curveOptions=nullptr;
-    QLabel *zoomLabel=nullptr,*info=nullptr,*activeTool=nullptr;
+    QLabel *zoomLabel=nullptr,*info=nullptr,*activeTool=nullptr,*documentTitle=nullptr;
     QWidget *textEditor=nullptr;
     QComboBox *textObjects=nullptr,*textContextObjects=nullptr;
     QPushButton *newText=nullptr,*contextEditText=nullptr,*contextMoveText=nullptr,*contextDuplicateText=nullptr,*contextDeleteText=nullptr;
@@ -367,37 +367,53 @@ struct EditorWindow::Ui {
 };
 EditorWindow::EditorWindow(bool startInGallery):ui(std::make_unique<Ui>()) {
     resize(1280,850);setMinimumSize(800,540);
-    // Original neutral workspace, prioritizing canvas area and context controls.
+    // Provisional, neutral presentation: artwork on a light working surface,
+    // with a narrow tool rail and separate editing/navigation controls.
     setStyleSheet(R"(
-QMainWindow { background:#303640; }
+QMainWindow { background:#273642; }
 QWidget#workspace, QWidget#sidePanel, QWidget#toolRail, QWidget#contextBar,
-QWidget#layerPage, QWidget#historyPage { background:#303640; color:#e8ebef; }
-QLabel { color:#e8ebef; } QMenuBar { background:#303640; color:#e8ebef; }
-QMenuBar::item:selected { background:#485868; } QMenu { background:#f2f4f5; color:#18222d; }
-QPushButton, QToolButton { background:#414a57; color:#f1f4f7; border:1px solid #505b69; border-radius:5px; padding:6px; }
-QPushButton:hover, QToolButton:hover { background:#526477; }
-QWidget#toolRail { background:#303640; }
-QWidget#toolPalette QToolButton { padding:4px 5px; border:1px solid transparent; border-radius:4px; font-size:11px; text-align:left; }
-QWidget#toolPalette QToolButton:checked { background:#186f7e; border-color:#72c7d0; }
-QWidget#toolPalette QPushButton { padding:4px 5px; font-size:11px; }
-QWidget#sidePanel { border:1px solid #63707f; border-radius:6px; }
-QWidget#toolOptions { background:#303640; }
-QScrollArea#commandStrip, QScrollArea#toolOptionsStrip, QScrollArea#layerPageScroll { background:#303640; border:0; }
-QLabel#activeToolLabel { font-weight:600; color:#f0f4f6; }
-QSlider::groove:horizontal { height:5px; background:#20252e; border-radius:2px; }
-QSlider::sub-page:horizontal { background:#57b5c7; border-radius:2px; }
-QSlider::handle:horizontal { background:#f2f5f7; border:1px solid #637781; width:15px; margin:-5px 0; border-radius:7px; }
-QPushButton:checked, QToolButton:checked { background:#167a91; border-color:#62c6d8; }
-QPushButton:disabled { color:#858d96; background:#353d46; }
-QListWidget { background:#252b34; color:#e6edf2; border:1px solid #4b5461; border-radius:4px; }
-QListWidget::item:selected { background:#275d72; color:white; }
-QTabBar::tab { background:#424c59; color:#e6edf2; padding:7px 12px; }
-QTabBar::tab:selected { background:#167a91; }
-QTabWidget::pane { background:#303640; border:1px solid #505b69; border-radius:4px; }
-QWidget#layerPage QComboBox, QWidget#layerPage QSpinBox, QWidget#contextBar QComboBox,
-QWidget#workspace QSpinBox { background:#252b34; color:#f0f3f6; border:1px solid #596373; border-radius:3px; padding:3px; }
-QWidget#layerPage QCheckBox:disabled { color:#87939f; }
-QCheckBox { color:#e6edf2; } QStatusBar { color:#dce6eb; background:#303640; }
+QWidget#actionBar, QWidget#layerPage, QWidget#historyPage { background:#273642; color:#e8eef3; }
+QLabel { color:#e8eef3; } QMenuBar { background:#273642; color:#e8eef3; }
+QMenuBar::item:selected { background:#405769; } QMenu { background:#f3f6f8; color:#172b38; }
+QPushButton, QToolButton { background:#344857; color:#f1f5f7; border:1px solid #4a6070; border-radius:5px; padding:6px 8px; }
+QPushButton:hover, QToolButton:hover { background:#435e70; }
+QWidget#toolRail, QWidget#toolPalette, QScrollArea#toolRailScroll { background:#273642; border:0; }
+QWidget#toolPalette QToolButton, QWidget#toolPalette QPushButton {
+    background:transparent; border:1px solid transparent; border-radius:7px;
+    padding:1px; font-size:10px; color:#dce9ee;
+}
+QWidget#toolPalette QToolButton:hover, QWidget#toolPalette QPushButton:hover { background:#405463; }
+QWidget#toolPalette QToolButton:checked, QWidget#toolPalette QPushButton:checked {
+    background:#385f7a; border:1px solid #83b7d1; color:white;
+}
+QWidget#toolPalette QFrame[toolSeparator="true"] { background:#4c6272; border:0; }
+QWidget#sidePanel { background:#293b49; border:1px solid #587486; border-radius:10px; }
+QWidget#toolOptions { background:#edf2f4; color:#263845; }
+QWidget#toolOptions QLabel, QWidget#toolOptions QCheckBox { color:#263845; }
+QWidget#toolOptions QPushButton { background:#f6f8f9; color:#263845; border:1px solid #b1c2cd; padding:4px 7px; }
+QWidget#toolOptions QPushButton:hover { background:#dbe8f0; }
+QWidget#toolOptions QPushButton:checked { background:#c9e0ee; border-color:#5d91b2; }
+QWidget#toolOptions QPushButton:disabled { color:#95a4ad; background:#e0e7eb; border-color:#ccd5db; }
+QWidget#toolOptions QSpinBox, QWidget#toolOptions QDoubleSpinBox, QWidget#toolOptions QComboBox { background:#fafcfd; color:#263845; border:1px solid #b1c2cd; border-radius:4px; padding:3px; }
+QScrollArea#commandStrip, QScrollArea#actionStrip, QScrollArea#layerPageScroll { background:#273642; border:0; }
+QScrollArea#toolOptionsStrip { background:#edf2f4; border:0; }
+QLabel#activeToolLabel { font-weight:600; color:#263845; }
+QLabel#documentTitle { font-size:14px; font-weight:600; color:#f0f5f7; }
+QSlider::groove:horizontal { height:5px; background:#162b39; border-radius:2px; }
+QSlider::sub-page:horizontal { background:#78b4d4; border-radius:2px; }
+QSlider::handle:horizontal { background:#f3f7fa; border:1px solid #6d8a9d; width:14px; margin:-5px 0; border-radius:7px; }
+QWidget#toolOptions QSlider::groove:horizontal { background:#b9c8d2; }
+QWidget#toolOptions QSlider::sub-page:horizontal { background:#5189b0; }
+QPushButton:checked, QToolButton:checked { background:#385f7a; border-color:#83b7d1; }
+QPushButton:disabled { color:#8c9ba7; background:#2c3c49; border-color:#3d505e; }
+QListWidget { background:#223440; color:#e6edf2; border:1px solid #4b6374; border-radius:5px; }
+QListWidget::item:selected { background:#385f7a; color:white; }
+QTabBar::tab { background:#344857; color:#e6edf2; padding:7px 12px; }
+QTabBar::tab:selected { background:#385f7a; }
+QTabWidget::pane { background:#273642; border:1px solid #4a6070; border-radius:4px; }
+QWidget#layerPage QComboBox, QWidget#layerPage QSpinBox, QWidget#actionBar QComboBox { background:#223440; color:#f0f3f6; border:1px solid #597083; border-radius:4px; padding:3px; }
+QWidget#layerPage QCheckBox:disabled { color:#8b9ba6; }
+QCheckBox { color:#e6edf2; } QStatusBar { color:#e3edf2; background:#273642; }
 QDialog QLabel, QDialog QCheckBox { color:#26313c; }
 )");
     auto *root=new QWidget;root->setObjectName("workspace");
@@ -408,22 +424,31 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->gallery->browse=[this]{openProject();};
     ui->gallery->importImage=[this]{openImage();};
     ui->gallery->edit=[this](const QString &path){openProjectPath(path);};
-    auto *outer=new QVBoxLayout(root);outer->setContentsMargins(6,6,6,3);outer->setSpacing(4);
-    auto *context=new QWidget;context->setObjectName("contextBar");auto *top=new QHBoxLayout(context);top->setContentsMargins(0,0,0,0);top->setSpacing(4);
+    auto *outer=new QVBoxLayout(root);outer->setContentsMargins(3,3,3,0);outer->setSpacing(3);
+    auto *context=new QWidget;context->setObjectName("contextBar");auto *top=new QHBoxLayout(context);top->setContentsMargins(5,2,5,2);top->setSpacing(6);
+    auto *actionBar=new QWidget;actionBar->setObjectName("actionBar");
+    auto *bottom=new QHBoxLayout(actionBar);bottom->setContentsMargins(6,2,6,2);bottom->setSpacing(7);
+    auto *documentMenuButton=button("Menu","workspaceMenu");
+    auto *documentMenu=new QMenu(documentMenuButton);documentMenuButton->setMenu(documentMenu);
     auto *undoButton=button("↶","undoButton"),*redoButton=button("↷","redoButton");
     undoButton->setToolTip("Desfazer (Ctrl+Z)");undoButton->setAccessibleName("Desfazer");
     redoButton->setToolTip("Refazer");redoButton->setAccessibleName("Refazer");
-    auto *galleryButton=button("Projetos","projectGallery");top->addWidget(galleryButton);
+    auto *galleryButton=button("‹ Biblioteca","projectGallery");top->addWidget(galleryButton);
+    ui->documentTitle=new QLabel("Sem título");ui->documentTitle->setObjectName("documentTitle");
+    ui->documentTitle->setTextFormat(Qt::PlainText);
+    ui->documentTitle->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    top->addWidget(ui->documentTitle,1);
     connect(galleryButton,&QPushButton::clicked,this,&EditorWindow::showGallery);
-    top->addWidget(undoButton);top->addWidget(redoButton);
-    ui->color=button("Cor","colorButton");top->addWidget(ui->color);
+    undoButton->setText("↶ Desfazer");redoButton->setText("↷ Refazer");
+    bottom->addWidget(undoButton);bottom->addWidget(redoButton);bottom->addStretch(1);
+    ui->color=button("Cor","colorButton");bottom->addWidget(ui->color);
     connect(ui->color,&QPushButton::clicked,this,[this]{auto c=QColorDialog::getColor(ui->canvas->brush.color,this,"Cor",QColorDialog::ShowAlphaChannel);if(c.isValid())setColor(c);});
     ui->colors=new QComboBox;ui->colors->setToolTip("Cores recentes e favoritas");
     ui->colors->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    ui->colors->setMinimumContentsLength(8);ui->colors->setMaximumWidth(140);top->addWidget(ui->colors);
+    ui->colors->setMinimumContentsLength(8);ui->colors->setMaximumWidth(140);bottom->addWidget(ui->colors);
     ui->favoriteColors=QSettings().value("colors/favorites").toStringList();
     connect(ui->colors,qOverload<int>(&QComboBox::activated),this,[this](int i){const QColor c(ui->colors->itemData(i).toString());if(c.isValid())setColor(c);});
-    auto *fav=button("☆");fav->setToolTip("Adicionar/remover cor dos favoritos");top->addWidget(fav);
+    auto *fav=button("☆","favoriteColor");fav->setToolTip("Adicionar/remover cor dos favoritos");bottom->addWidget(fav);bottom->addStretch(1);
     connect(fav,&QPushButton::clicked,this,[this]{const auto value=ui->canvas->brush.color.name(QColor::HexArgb);
         if(ui->favoriteColors.contains(value))ui->favoriteColors.removeAll(value);else ui->favoriteColors.prepend(value);
         QSettings().setValue("colors/favorites",ui->favoriteColors);setColor(ui->canvas->brush.color);});
@@ -727,15 +752,15 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     });
     connect(reverse,&QCheckBox::toggled,this,[this](bool v){ui->canvas->cancelGesture();ui->canvas->gradient.reverse=v;});
     connect(gradientOpacity,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->gradient.opacity=v;});
-    top->addStretch();
-    auto *body=new QHBoxLayout;outer->addLayout(body,1);body->setSpacing(6);
+    top->addWidget(documentMenuButton);
+    auto *body=new QHBoxLayout;outer->addLayout(body,1);body->setSpacing(3);
     auto *rail=new QWidget;rail->setObjectName("toolRail");
-    auto *railLayout=new QVBoxLayout(rail);railLayout->setContentsMargins(0,0,0,0);railLayout->setSpacing(4);
+    auto *railLayout=new QVBoxLayout(rail);railLayout->setContentsMargins(2,1,2,1);railLayout->setSpacing(2);
     auto *palette=new QWidget;palette->setObjectName("toolPalette");auto *toolGrid=new QGridLayout(palette);
-    toolGrid->setContentsMargins(0,0,0,0);toolGrid->setSpacing(3);railLayout->addWidget(palette);
+    toolGrid->setContentsMargins(0,0,0,0);toolGrid->setSpacing(1);railLayout->addWidget(palette);
     auto *railScroll=new QScrollArea;railScroll->setWidgetResizable(true);railScroll->setFrameShape(QFrame::NoFrame);
     railScroll->setObjectName("toolRailScroll");railScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    railScroll->setFixedWidth(124);railScroll->setWidget(rail);body->addWidget(railScroll);
+    railScroll->setFixedWidth(78);railScroll->setWidget(rail);body->addWidget(railScroll);
     auto *workspace=new WorkspaceSurface;
     auto *canvasLayout=new QVBoxLayout(workspace);canvasLayout->setContentsMargins(0,0,0,0);
     ui->canvas=new CanvasView;canvasLayout->addWidget(ui->canvas);body->addWidget(workspace,1);
@@ -747,10 +772,18 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
         {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Gradient,"Degradê","L","toolGradient"},{Tool::Clone,"Clonar","C","toolClone"},{Tool::ComicPanel,"Quadros","Q","toolComicPanel"},{Tool::VectorNodes,"Vértices","N","toolVectorNodes"},{Tool::Bezier,"Curvas","Y","toolBezier"},{Tool::Pan,"Navegar","H","toolPan"}};
     int tile=0;
+    auto separator=[&]{
+        auto *line=new QFrame;line->setProperty("toolSeparator",true);line->setFixedHeight(1);
+        toolGrid->addWidget(line,tile++,0);
+    };
+    auto *lasso=button("Laço","toolLasso"),*wand=button("Varinha","toolMagicWand");
+    // Both retain their original handlers below. Their placement next to
+    // other selection controls makes selection modes discoverable.
     for(const auto &item:items){
+        if(item.tool==Tool::Select||item.tool==Tool::Text||item.tool==Tool::Pan)separator();
         auto *b=new QToolButton;b->setObjectName(item.name);b->setText(QString::fromUtf8(item.label));b->setCheckable(true);
-        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);b->setIcon(toolIcon(item.tool));b->setIconSize(QSize(19,19));
-        b->setMinimumHeight(30);b->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);b->setIcon(toolIcon(item.tool));b->setIconSize(QSize(19,19));
+        b->setFixedHeight(36);b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         auto *shortcut=new QAction(this);shortcut->setShortcut(QKeySequence(QString::fromLatin1(item.key)));
         // Single-letter shortcuts belong to the drawing surface, never
         // to a text editor or a numeric input field.
@@ -759,10 +792,13 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         b->setToolTip(QString("%1 (%2)").arg(QString::fromUtf8(item.label),QString::fromLatin1(item.key)));
         b->setAccessibleName(QString::fromUtf8(item.label));ui->tools->addButton(b,int(item.tool));
         toolGrid->addWidget(b,tile++,0);
+        if(item.tool==Tool::Select){
+            for(auto *control:{lasso,wand}){
+                control->setFixedHeight(26);control->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+                toolGrid->addWidget(control,tile++,0);
+            }
+        }
     }
-    auto *lasso=button("Laço","toolLasso"),*wand=button("Varinha","toolMagicWand");
-    toolGrid->addWidget(lasso,tile++,0);
-    toolGrid->addWidget(wand,tile++,0);
     connect(lasso,&QPushButton::clicked,this,[this,shape]{ui->tools->button(int(Tool::Select))->click();shape->setCurrentIndex(int(CanvasView::SelectionShape::Lasso));});
     connect(wand,&QPushButton::clicked,this,[this,shape]{ui->tools->button(int(Tool::Select))->click();shape->setCurrentIndex(int(CanvasView::SelectionShape::MagicWand));});
     auto *effect=button("Filtros","filterButton");
@@ -787,7 +823,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     workspace->resized=[this]{QTimer::singleShot(0,this,[this]{positionTextEditor();});};
     ui->canvas->textSelectionChanged=[this]{refresh();};ui->canvas->rejected=[this](QString m){warn(m);};
     auto *optionsStrip=new ContextStrip(optionsContents);outer->addWidget(optionsStrip);
-    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig,mode,transform,shapeSize,shapeOpacity,optionsStrip](int id){
+    connect(ui->tools,&QButtonGroup::idClicked,this,[this,shape,selectionConfig,colorConfig,moveConfig,mode,transform,shapeSize,shapeOpacity,optionsStrip,railScroll](int id){
         if(ui->textEditor){
             ui->tools->button(int(ui->tool))->setChecked(true);
             warn("Aplique ou cancele o texto antes de trocar de ferramenta.");return;
@@ -834,6 +870,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
             "Arraste os pontos; Enter aplica, Esc cancela.",5000);
         else statusBar()->showMessage("Ferramenta: "+ui->tools->checkedButton()->text(),1800);
         ui->activeTool->setText(ui->tools->checkedButton()->text());
+        if(railScroll->isVisible())railScroll->ensureWidgetVisible(ui->tools->checkedButton(),0,8);
         optionsStrip->horizontalScrollBar()->setValue(0);
         optionsStrip->recalculate();
         ui->canvas->setFocus();
@@ -846,16 +883,19 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     // Its scroll areas handle overflow at the size chosen by the workspace.
     side->setSizeConstraint(QLayout::SetNoConstraint);
     auto *focusMode=button("Modo desenho","focusMode");focusMode->setCheckable(true);focusMode->setShortcut(QKeySequence("F11"));
-    focusMode->setToolTip("Ocultar ou mostrar ferramentas, camadas e controles (F11)");top->insertWidget(top->count()-1,focusMode);
+    focusMode->setToolTip("Ocultar ou mostrar ferramentas, camadas e controles inferiores (F11)");top->insertWidget(top->count()-1,focusMode);
     auto *layerToggle=button("Camadas","toggleLayers");ui->layerToggle=layerToggle;
     layerToggle->setCheckable(true);layerToggle->setChecked(false);layerToggle->setShortcut(QKeySequence("F7"));
     layerToggle->setMinimumWidth(116);
     layerToggle->setToolTip("Mostrar camadas e histórico (F7)");
-    top->insertWidget(top->count()-1,layerToggle);
+    bottom->addWidget(layerToggle);
+    auto *actionStrip=new ContextStrip(actionBar);actionStrip->setObjectName("actionStrip");
+    outer->addWidget(actionStrip);
     auto *commandStrip=new ContextStrip(context);commandStrip->setObjectName("commandStrip");
     outer->insertWidget(0,commandStrip);
     auto *tabs=new QTabWidget;side->addWidget(tabs,1);
-    auto *closeInspector=button("Fechar painel","closeLayerPanel");side->addWidget(closeInspector);
+    auto *closeInspector=button("×","closeLayerPanel");closeInspector->setToolTip("Fechar painel");closeInspector->setAccessibleName("Fechar painel");
+    closeInspector->setFixedWidth(32);tabs->setCornerWidget(closeInspector,Qt::TopRightCorner);
     connect(closeInspector,&QPushButton::clicked,layerToggle,[layerToggle]{layerToggle->setChecked(false);});
     connect(layerToggle,&QPushButton::toggled,this,[this,panel,focusMode,workspace](bool enabled){
         const bool show=enabled&&!focusMode->isChecked();
@@ -866,11 +906,12 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
             if(ui->textEditor)ui->textEditor->raise();
         }else if(!ui->textEditor)ui->canvas->setFocus();
     });
-    connect(focusMode,&QPushButton::toggled,this,[this,railScroll,panel,layerToggle,optionsStrip,workspace](bool enabled){
+    connect(focusMode,&QPushButton::toggled,this,[this,railScroll,panel,layerToggle,optionsStrip,actionStrip,workspace](bool enabled){
         ui->canvas->cancelGesture();railScroll->setVisible(!enabled);
-        optionsStrip->setVisible(!enabled);layerToggle->setEnabled(!enabled);
+        optionsStrip->setVisible(!enabled);actionStrip->setVisible(!enabled);layerToggle->setEnabled(!enabled);
         panel->setVisible(!enabled&&layerToggle->isChecked());
         if(panel->isVisible()){workspace->positionInspector();panel->raise();if(ui->textEditor)ui->textEditor->raise();}
+        if(!enabled&&ui->tools->checkedButton())railScroll->ensureWidgetVisible(ui->tools->checkedButton(),0,8);
         if(!ui->textEditor)ui->canvas->setFocus();
         positionTextEditor();
     });
@@ -999,9 +1040,13 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     connect(ui->layerOpacitySlider,&QSlider::sliderReleased,this,[this,commitOpacity]{commitOpacity(ui->layerOpacitySlider->value());});
     connect(ui->blend,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int i){if(i>=0&&ui->document->setLayerBlend(ui->document->activeLayer(),ui->blend->itemData(i).toString()))changed();else refresh();});
     connect(ui->history,&QListWidget::currentRowChanged,this,[this](int row){if(row>=0&&ui->document->goToHistory(row)){changed();}});
-    auto *file=menuBar()->addMenu("Arquivo");auto *edit=menuBar()->addMenu("Editar");auto *layer=menuBar()->addMenu("Camada");
-    auto action=[this](QMenu *menu,const QString &label,const QKeySequence &keys,const std::function<void()> &fn){
-        auto *a=menu->addAction(label);a->setShortcut(keys);const bool layerAction=menu->title()=="Camada";
+    auto *file=documentMenu->addMenu("Arquivo");auto *edit=documentMenu->addMenu("Editar");auto *layer=documentMenu->addMenu("Camada");
+    menuBar()->hide();
+    auto action=[this,root](QMenu *menu,const QString &label,const QKeySequence &keys,const std::function<void()> &fn){
+        auto *a=menu->addAction(label);a->setShortcut(keys);
+        // Register window shortcuts even when the compact document menu is closed.
+        if(!keys.isEmpty()){root->addAction(a);a->setShortcutContext(Qt::WindowShortcut);}
+        const bool layerAction=menu->title()=="Camada";
         connect(a,&QAction::triggered,this,[this,fn,layerAction]{if(ui->pages->currentWidget()!=ui->workspacePage)return;
             if(layerAction&&ui->textEditor){warn("Aplique ou cancele o texto antes de alterar camadas.");return;}fn();});return a;};
     action(file,"Novo",QKeySequence::New,[this]{newProject();});
@@ -1030,9 +1075,14 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     action(layer,"Limpar pixels",{},[clearPixelsButton]{clearPixelsButton->click();});
     action(layer,"Novo texto",{},[this]{armTextPlacement();});
     action(layer,"Rasterizar vetores",{},[this]{ui->rasterizeAction->trigger();});
-    auto *zoomOut=button("−"),*zoomIn=button("+"),*fit=button("Ajustar");
-    ui->zoomLabel=new QLabel;ui->info=new QLabel;
-    statusBar()->addWidget(ui->info,1);statusBar()->addPermanentWidget(zoomOut);statusBar()->addPermanentWidget(ui->zoomLabel);statusBar()->addPermanentWidget(zoomIn);statusBar()->addPermanentWidget(fit);
+    auto *zoomOut=button("−","zoomOut"),*zoomIn=button("+","zoomIn"),*fit=button("Ajustar","fitCanvas");
+    zoomOut->setToolTip("Diminuir zoom");zoomIn->setToolTip("Aumentar zoom");fit->setToolTip("Enquadrar toda a obra");
+    zoomOut->setFixedWidth(30);zoomIn->setFixedWidth(30);
+    ui->zoomLabel=new QLabel;ui->zoomLabel->setObjectName("zoomPercent");ui->zoomLabel->setMinimumWidth(38);ui->zoomLabel->setAlignment(Qt::AlignCenter);
+    ui->info=new QLabel;
+    for(auto *widget:QList<QWidget*>{zoomOut,ui->zoomLabel,zoomIn,fit})top->insertWidget(top->count()-1,widget);
+    statusBar()->setSizeGripEnabled(false);statusBar()->addWidget(ui->info,1);
+    commandStrip->recalculate();
     ui->canvas->zoomChanged=[this]{ui->zoomLabel->setText(QString("%1%").arg(qRound(ui->canvas->zoom()*100)));};
     connect(zoomOut,&QPushButton::clicked,this,[this]{ui->canvas->setZoom(ui->canvas->zoom()/1.25);});connect(zoomIn,&QPushButton::clicked,this,[this]{ui->canvas->setZoom(ui->canvas->zoom()*1.25);});connect(fit,&QPushButton::clicked,ui->canvas,&CanvasView::fitCanvas);
     auto *recovery=new QTimer(this);recovery->setInterval(120000);
@@ -1111,6 +1161,8 @@ void EditorWindow::refresh(bool rebuildLayerRows){
     ui->undo->setEnabled(ui->document->canUndo());ui->redo->setEnabled(ui->document->canRedo());
     const QString name=ui->path.isEmpty()?"Sem título":editor::GalleryPage::displayName(ui->path);
     setWindowTitle(name+(ui->dirty?" *":"")+" — Rebuild Studio");
+    ui->documentTitle->setText(name+(ui->dirty?" •":""));
+    ui->documentTitle->setToolTip(name);
     ui->info->setText(QString("%1 × %2  ·  %3 camadas").arg(ui->document->size().width()).arg(ui->document->size().height()).arg(layers.size()));
     ui->layerToggle->setText(QString("Camadas · %1").arg(layers.size()));
     ui->canvas->reload();
@@ -1231,7 +1283,17 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
     // left to the Move tool. No separate text layer is created on cancel.
     auto *panel=new QFrame(ui->canvas->parentWidget());ui->textEditor=panel;ui->textAnchor=initial.position;refreshTextActions();
     panel->setObjectName("canvasTextEditor");
-    panel->setStyleSheet("QFrame#canvasTextEditor{background:#272d35;border:1px solid #49a7cd;border-radius:6px;} QLabel{color:#edf6fa;}");
+    panel->setStyleSheet(R"(
+QFrame#canvasTextEditor {background:#f3f6f8;border:1px solid #7591a4;border-radius:10px;}
+QLabel,QCheckBox {color:#283c49;}
+QTabWidget::pane {background:#e8eff3;border:1px solid #c3d1db;}
+QTabBar::tab {background:#dce5eb;color:#344a58;padding:7px 10px;}
+QTabBar::tab:selected {background:#bcd8e9;color:#203b4e;}
+QPushButton {background:#f9fbfc;color:#263845;border:1px solid #b6c7d3;padding:5px 7px;}
+QPushButton:hover {background:#d8e8f1;} QPushButton:disabled {color:#92a1ad;background:#e2e9ee;}
+QPushButton#applyTextObject {background:#385f7a;color:white;border-color:#385f7a;}
+QTextEdit {background:white;color:#172b38;border:1px solid #bbcbd6;border-radius:5px;}
+)");
     auto *layout=new QVBoxLayout(panel);layout->setContentsMargins(8,8,8,8);layout->setSpacing(5);
     auto *heading=new QLabel(existing?"Editar objeto de texto":"Novo objeto de texto");layout->addWidget(heading);
     auto *scroll=new QScrollArea;scroll->setObjectName("textEditorScroll");scroll->setWidgetResizable(true);
@@ -1737,7 +1799,7 @@ void EditorWindow::showGallery(){
 }
 void EditorWindow::showEditor(){
     ui->pages->setCurrentWidget(ui->workspacePage);
-    menuBar()->show();statusBar()->show();
+    menuBar()->hide();statusBar()->show();
     if(ui->textEditor)ui->textEditor->findChild<QTextEdit*>("canvasTextInput")->setFocus();else ui->canvas->setFocus();
     const QString name=ui->path.isEmpty()?QStringLiteral("Sem título"):editor::GalleryPage::displayName(ui->path);
     setWindowTitle(name+(ui->dirty?" *":"")+" — Rebuild Studio");
