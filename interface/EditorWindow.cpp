@@ -456,7 +456,7 @@ QWidget#actionBar QPushButton { background:transparent;border:1px solid transpar
 QWidget#actionBar QPushButton:hover { background:#496b7d; }
 QWidget#actionBar QPushButton:disabled { background:#2a414e;color:#91a4ae;border-color:#3f5968; }
 QWidget#actionBar QPushButton:checked { background:#67539b;border-color:#a4ccde; }
-QLabel#activeToolLabel { font-weight:600; color:#284e65; background:#dfebf1; border-radius:6px; padding:6px 9px; }
+QWidget#toolOptions QLabel#activeToolLabel { font-weight:600; color:#f8f7ff; background:#5c4988; border-radius:6px; padding:6px 9px; }
 QLabel#documentTitle { font-size:14px; font-weight:600; color:#f0f5f7; }
 QSlider::groove:horizontal { height:5px; background:#162b39; border-radius:2px; }
 QSlider::sub-page:horizontal { background:#78b4d4; border-radius:2px; }
@@ -851,7 +851,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     struct ToolItem {Tool tool;const char *label;const char *key;const char *name;};
     const ToolItem items[]={{Tool::Brush,"Pincel","B","toolBrush"},{Tool::Eraser,"Borracha","E","toolEraser"},
         {Tool::Smudge,"Misturar","J","toolSmudge"},{Tool::Blur,"Desfocar","K","toolBlur"},
-        {Tool::Bucket,"Preencher","G","toolBucket"},{Tool::Picker,"Pipeta","I","toolPicker"},
+        {Tool::Bucket,"Balde","G","toolBucket"},{Tool::Picker,"Pipeta","I","toolPicker"},
         {Tool::Select,"Seleção","M","toolSelect"},{Tool::Move,"Mover","V","toolMove"},
         {Tool::Text,"Texto","T","toolText"},{Tool::Shape,"Formas","U","toolShape"},{Tool::Special,"Especial","D","toolSpecial"},{Tool::Gradient,"Degradê","L","toolGradient"},{Tool::Clone,"Clonar","C","toolClone"},{Tool::ComicPanel,"Quadros","Q","toolComicPanel"},{Tool::VectorNodes,"Vértices","N","toolVectorNodes"},{Tool::Bezier,"Curvas","Y","toolBezier"},{Tool::Pan,"Navegar","H","toolPan"}};
     int tile=0;
@@ -890,6 +890,7 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
         shortcut->setShortcutContext(Qt::WidgetShortcut);ui->canvas->addAction(shortcut);
         connect(shortcut,&QAction::triggered,b,&QToolButton::click);
         b->setToolTip(QString("%1 (%2)").arg(QString::fromUtf8(item.label),QString::fromLatin1(item.key)));
+        if(item.tool==Tool::Bucket)b->setToolTip("Preencher (G)");
         b->setAccessibleName(QString::fromUtf8(item.label));ui->tools->addButton(b,int(item.tool));
         toolGrid->addWidget(b,tile++,0);
         if(item.tool==Tool::Select){
