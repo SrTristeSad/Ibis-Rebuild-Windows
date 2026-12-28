@@ -54,7 +54,7 @@ void CanvasView::setDocument(rebuild::Document *document) {
 QRectF CanvasView::canvasRect() const {
     if (!doc) return {};
     const QSizeF extent=QSizeF(doc->size())*scale;
-    return {QPointF(width()/2.0,height()/2.0)-QPointF(extent.width()/2,extent.height()/2)+panOffset,extent};
+    return {QRectF(contentsRect()).center()-QPointF(extent.width()/2,extent.height()/2)+panOffset,extent};
 }
 QPointF CanvasView::toDocument(QPointF position) const { return (position-canvasRect().topLeft())/scale; }
 QPointF CanvasView::bounded(QPointF pos) const {
@@ -79,12 +79,12 @@ void CanvasView::setZoom(qreal value) {
 }
 void CanvasView::fitCanvas() {
     fit=true; panOffset={};
-    if(doc) scale=qBound(0.05,qMin((width()-32.0)/doc->size().width(),(height()-32.0)/doc->size().height()),16.0);
+    if(doc) scale=qBound(0.05,qMin((contentsRect().width()-16.0)/doc->size().width(),(contentsRect().height()-16.0)/doc->size().height()),16.0);
     update(); if(zoomChanged) zoomChanged();
 }
 void CanvasView::resizeEvent(QResizeEvent *) { if(fit) fitCanvas(); }
 void CanvasView::paintEvent(QPaintEvent *) {
-    QPainter p(this); p.fillRect(rect(),QColor("#b8c4cb"));
+    QPainter p(this); p.fillRect(rect(),QColor("#bfbfc1"));
     if(!doc) return;
     const auto area=canvasRect();
     // The working surface and paper edge are view-only; transparent pixels

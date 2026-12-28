@@ -78,6 +78,16 @@ static int galleryTest(){
     auto settle=[](){QEventLoop loop;QTimer::singleShot(80,&loop,&QEventLoop::quit);loop.exec();QApplication::processEvents();};
     auto window=std::make_unique<EditorWindow>();
     window->show();settle();
+    auto *home=window->findChild<QWidget*>("studioHome");
+    auto *recentArt=window->findChild<QListWidget*>("recentArt");
+    auto *enter=window->findChild<QPushButton*>("enterGallery");
+    auto *backHome=window->findChild<QPushButton*>("galleryHome");
+    CHECK(home&&home->isVisible()&&recentArt&&recentArt->count()==2&&enter&&backHome);
+    const auto homeCapture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
+    if(!homeCapture.isEmpty())CHECK(window->grab().save(QFileInfo(homeCapture).absolutePath()+"/gallery-home.png","PNG"));
+    enter->click();settle();CHECK(!home->isVisible());
+    backHome->click();settle();CHECK(home->isVisible());
+    enter->click();settle();
     auto *library=window->findChild<QWidget*>("projectLibrary");
     auto *list=window->findChild<QListWidget*>("galleryList");
     auto *up=window->findChild<QPushButton*>("galleryUp");
@@ -217,6 +227,8 @@ static int galleryTest(){
     // and newly created project are persistent, not an in-memory list.
     window.reset();
     window=std::make_unique<EditorWindow>();window->show();settle();
+    CHECK(window->findChild<QPushButton*>("enterGallery"));
+    window->findChild<QPushButton*>("enterGallery")->click();settle();
     list=window->findChild<QListWidget*>("galleryList");
     CHECK(list&&list->count()==3&&window->findChild<QLabel*>("galleryBreadcrumb")->text().contains("Página 1"));
     const auto a=rebuild::Document::openProject(first);CHECK(a&&a->isTextLayer(1)&&a->textObjectCount(1)==2);
@@ -241,6 +253,8 @@ static int galleryManagementTest(){
     const auto saved=bytes(original);CHECK(!saved.isEmpty());
     auto settle=[](){QEventLoop loop;QTimer::singleShot(80,&loop,&QEventLoop::quit);loop.exec();QApplication::processEvents();};
     auto window=std::make_unique<EditorWindow>();window->show();settle();
+    CHECK(window->findChild<QPushButton*>("enterGallery"));
+    window->findChild<QPushButton*>("enterGallery")->click();settle();
     auto *list=window->findChild<QListWidget*>("galleryList");
     auto *rename=window->findChild<QAction*>("galleryRename"),*duplicate=window->findChild<QAction*>("galleryDuplicate");
     auto *trash=window->findChild<QAction*>("galleryTrash"),*restore=window->findChild<QAction*>("galleryRestore");
@@ -278,6 +292,8 @@ static int galleryManagementTest(){
     trash->trigger();CHECK(confirmed&&list->count()==1&&QFileInfo::exists(copied)&&bytes(original)==saved&&rebuild::Document::hasRecovery(original));
     toggle->click();CHECK(list->count()==2&&!view->isEnabled());
     window.reset();window=std::make_unique<EditorWindow>();window->show();settle();
+    CHECK(window->findChild<QPushButton*>("enterGallery"));
+    window->findChild<QPushButton*>("enterGallery")->click();settle();
     list=window->findChild<QListWidget*>("galleryList");
     toggle=window->findChild<QPushButton*>("galleryTrashToggle");restore=window->findChild<QAction*>("galleryRestore");
     CHECK(list->count()==1);toggle->click();CHECK(list->count()==2);
@@ -446,6 +462,8 @@ static int textWorkflowTest(){
     EditorWindow window;window.show();
     auto settle=[](int ms=80){QEventLoop loop;QTimer::singleShot(ms,&loop,&QEventLoop::quit);loop.exec();QApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QApplication::processEvents();};
     settle();
+    CHECK(window.findChild<QPushButton*>("enterGallery"));
+    window.findChild<QPushButton*>("enterGallery")->click();settle();
     auto *gallery=window.findChild<QListWidget*>("galleryList");
     auto *open=window.findChild<QPushButton*>("galleryOpenSelected");
     CHECK(gallery&&open&&gallery->count()==1);gallery->setCurrentRow(0);open->click();settle();
@@ -586,7 +604,15 @@ int main(int argc,char **argv){
     CHECK(saveAction&&root&&root->actions().contains(saveAction)&&saveAction->shortcut()==QKeySequence::Save);
     CHECK(commands->isAncestorOf(documentMenu)&&commands->isAncestorOf(title));
     CHECK(actions->isAncestorOf(undo)&&actions->isAncestorOf(redo)&&actions->isAncestorOf(colorButton)&&actions->isAncestorOf(toggleLayers));
-    CHECK(rail->width()<=90);
+    CHECK(rail->width()<=70&&brush->toolButtonStyle()==Qt::ToolButtonTextUnderIcon);
+    auto *quickSwap=window.findChild<QPushButton*>("swapBrushEraser");
+    auto *sizeUp=window.findChild<QPushButton*>("brushSizePlus");
+    auto *sizeDown=window.findChild<QPushButton*>("brushSizeMinus");
+    CHECK(quickSwap&&sizeUp&&sizeDown&&actions->isAncestorOf(quickSwap));
+    const int baseSize=size->value();
+    sizeUp->click();CHECK(size->value()==baseSize+1);sizeDown->click();CHECK(size->value()==baseSize);
+    quickSwap->click();CHECK(!brush->isChecked());quickSwap->click();CHECK(brush->isChecked());
+    CHECK(history->count()==1);
     CHECK(!toggleLayers->isChecked()&&!panel->isVisible()&&canvas->isVisible());
     // First show/resize can post successive layout and scrollbar events.
     // Compare settled frames, not a half-completed initial relayout.
@@ -630,7 +656,7 @@ int main(int argc,char **argv){
     CHECK(commands->mapToGlobal(QPoint()).y()<canvas->mapToGlobal(QPoint()).y());
     CHECK(rail->parentWidget()==workspace&&optionsStrip->parentWidget()==workspace&&actions->parentWidget()==workspace);
     CHECK(workspace->rect().contains(rail->geometry())&&workspace->rect().contains(optionsStrip->geometry())&&workspace->rect().contains(actions->geometry()));
-    CHECK(rail->geometry().right()<canvas->geometry().left());
+    CHECK(canvas->geometry()==workspace->rect()&&rail->geometry().right()<canvas->contentsRect().left());
     CHECK(actions->geometry().top()>optionsStrip->geometry().bottom()&&actions->width()<workspace->width()-100);
     CHECK(canvas->geometry().topLeft().y()+canvas->canvasRect().bottom()<optionsStrip->geometry().top());
     window.resize(800,540);settleLayout();
@@ -798,11 +824,11 @@ int main(int argc,char **argv){
     QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);QApplication::sendEvent(canvas,&escape);
     mouse(canvas,QEvent::MouseButtonRelease,screen+QPointF(30,30),Qt::LeftButton,Qt::NoButton);
     CHECK(history->currentRow()==rasterHistory+2&&canvas->transformBounds()==bounds&&!canvas->hasTransformPreview());
-    const auto normalGeometry=canvas->geometry();
+    const auto normalGeometry=canvas->contentsRect();
     focus->click();QApplication::processEvents();CHECK(!layers->isVisible()&&!brush->isVisible()&&!actions->isVisible()&&!optionsStrip->isVisible());
-    CHECK(canvas->isVisible()&&commands->isVisible()&&canvas->width()>normalGeometry.width()&&canvas->height()>normalGeometry.height());
+    CHECK(canvas->isVisible()&&commands->isVisible()&&canvas->contentsRect().width()>normalGeometry.width()&&canvas->contentsRect().height()>normalGeometry.height());
     focus->click();QApplication::processEvents();CHECK(layers->isVisible()&&brush->isVisible()&&actions->isVisible()&&optionsStrip->isVisible());
-    CHECK(canvas->geometry()==normalGeometry);
+    CHECK(canvas->contentsRect()==normalGeometry);
     // Holding Space pans instead of applying the active tool.
     brush->click();canvas->setFocus();QApplication::processEvents();
     QKeyEvent spaceDown(QEvent::KeyPress,Qt::Key_Space,Qt::NoModifier);QApplication::sendEvent(canvas,&spaceDown);
@@ -1107,7 +1133,7 @@ int main(int argc,char **argv){
     smudge->click();const QString smudgePreset=canvas->preset;CHECK(!smudgePreset.isEmpty());
     blur->click();CHECK(!canvas->preset.isEmpty()&&canvas->preset!=smudgePreset);
     // Direct shortcuts go to the corresponding selection mode.
-    auto *lasso=window.findChild<QPushButton*>("toolLasso"),*wand=window.findChild<QPushButton*>("toolMagicWand");
+    auto *lasso=window.findChild<QToolButton*>("toolLasso"),*wand=window.findChild<QToolButton*>("toolMagicWand");
     CHECK(lasso&&wand);lasso->click();CHECK(shape->currentIndex()==int(CanvasView::SelectionShape::Lasso));
     wand->click();CHECK(shape->currentIndex()==int(CanvasView::SelectionShape::MagicWand));
     auto *geometry=window.findChild<QToolButton*>("toolShape");
