@@ -143,7 +143,9 @@ aprovação dos fluxos de uso pelo criador.
   pastas aninhadas, seleção múltipla para mover entre pastas, prévia e detalhes.
   A grade ocupa toda a largura da biblioteca; a faixa inferior de seleção
   aparece apenas quando há obra/pasta selecionada, com miniatura, título,
-  metadados e ações Editar/Abrir pasta, Visualizar, Exportar e Organizar.
+  metadados e ações relevantes à seleção (Editar/Abrir pasta, Visualizar,
+  Exportar, Mover seleção e Organizar). Galeria com miniaturas maiores,
+  contagem da pasta, retomada da sessão no cabeçalho e estado vazio centralizado.
   O caminho físico permanece no tooltip dos detalhes. Não há painel
   lateral vazio permanente. A visualização ampliada usa superfície
   neutra clara, sem alterações nas operações de arquivo.
@@ -160,9 +162,12 @@ aprovação dos fluxos de uso pelo criador.
   antes de substituir a sessão atual. O editor continua disponível pelo botão
   «Continuar desenho»; retornar à biblioteca mantém a sessão, incluindo histórico,
   zoom e rascunho de texto. A troca de obra/encerramento solicita confirmação de
-  alterações não salvas. Presets adicionais de ilustração, formato vertical e
-  papel, com dimensões reais em pixels e troca de orientação. O formato de
-  projeto é inalterado.
+  alterações não salvas. A criação de tela separa a lista de presets
+  (ilustração, quadrinhos, papel) da prévia proporcional atualizada em tempo
+  real; permite dimensões personalizadas em pixels, troca de orientação e
+  confirmação/cancelamento explícito. Nenhum DPI fictício é salvo: os presets
+  de papel ainda representam dimensões em pixels. O formato de projeto é
+  inalterado.
 - Laço e varinha mágica acessíveis diretamente. Misturar e Desfocar
   ativam presets Blender Basic e Blender Blur do motor colorsmudge.
   Formas desenha linhas, retângulos e elipses com espessura/opacidade,

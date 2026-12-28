@@ -20,6 +20,11 @@
 #include <QSlider>
 #include <QScrollArea>
 #include <QTimer>
+#include <QListWidget>
+#include <QPainter>
+#include <QSignalBlocker>
+#include <QPaintEvent>
+#include <QFrame>
 
 namespace {
 QDoubleSpinBox *number(double minimum,double maximum,double value,int decimals=1) {
@@ -33,6 +38,108 @@ QDialogButtonBox *buttons(QDialog &dialog) {
 }
 }
 namespace editor {
+namespace {
+class CanvasSizePreview final : public QWidget {
+public:
+    explicit CanvasSizePreview(QWidget *parent=nullptr):QWidget(parent){
+        setObjectName("canvasSizePreview");setMinimumSize(210,160);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+    }
+    void setPixels(QSize value){pixels=value;update();}
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor("#b9c8d1")));painter.setBrush(QColor("#e1e9ee"));
+        painter.drawRoundedRect(rect().adjusted(0,0,-1,-1),8,8);
+        if(pixels.isEmpty())return;
+        const QSize fitted=pixels.scaled(size()-QSize(38,38),Qt::KeepAspectRatio);
+        const QSize visible(qMax(1,fitted.width()),qMax(1,fitted.height()));
+        const QRect paper(QPoint((width()-visible.width())/2,(height()-visible.height())/2),visible);
+        painter.fillRect(paper.translated(2,3),QColor("#b8c5ce"));
+        painter.setPen(QColor("#92a6b5"));painter.setBrush(Qt::white);painter.drawRect(paper);
+    }
+private:
+    QSize pixels{1024,768};
+};
+}
+std::optional<QSize> chooseCanvasSize(QWidget *parent) {
+    QDialog dialog(parent);dialog.setObjectName("newCanvasDialog");dialog.setWindowTitle("Novo desenho");
+    dialog.resize(670,470);dialog.setMinimumSize(540,360);
+    dialog.setStyleSheet(R"(
+        QDialog#newCanvasDialog {background:#f4f7f9;}
+        QDialog#newCanvasDialog QLabel {color:#273d4b;}
+        QLabel#canvasDialogHeading {font-size:21px;font-weight:600;}
+        QLabel#canvasPreviewDimensions {font-size:16px;font-weight:600;}
+        QListWidget#canvasSizePreset {background:white;color:#273d4b;border:1px solid #bdccd5;border-radius:7px;outline:0;}
+        QListWidget#canvasSizePreset::item {padding:7px;}
+        QListWidget#canvasSizePreset::item:selected {background:#d3e5ef;color:#244353;}
+        QListWidget#canvasSizePreset::item:disabled {background:#edf3f6;color:#496575;}
+        QDialog#newCanvasDialog QSpinBox {background:white;color:#273d4b;border:1px solid #afc1cc;border-radius:4px;padding:5px;}
+        QDialog#newCanvasDialog QPushButton {background:#fff;color:#273d4b;border:1px solid #a9bfcc;border-radius:5px;padding:8px 13px;}
+        QDialog#newCanvasDialog QPushButton:hover {background:#dceaf1;}
+        QDialog#newCanvasDialog QPushButton#canvasCreate {background:#385f7a;color:white;border-color:#385f7a;font-weight:600;}
+    )");
+    auto *layout=new QVBoxLayout(&dialog);layout->setContentsMargins(18,14,18,14);layout->setSpacing(12);
+    auto *heading=new QLabel("Novo desenho");heading->setObjectName("canvasDialogHeading");layout->addWidget(heading);
+    auto *body=new QHBoxLayout;body->setSpacing(16);layout->addLayout(body,1);
+    auto *presets=new QListWidget;presets->setObjectName("canvasSizePreset");presets->setMinimumWidth(220);
+    presets->setSelectionMode(QAbstractItemView::SingleSelection);
+    presets->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);presets->setWordWrap(true);
+    body->addWidget(presets,5);
+    auto *custom=new QListWidgetItem("Personalizado",presets);
+    auto group=[&](const QString &name){
+        auto *item=new QListWidgetItem(name,presets);item->setFlags(Qt::NoItemFlags);
+        QFont font=item->font();font.setBold(true);item->setFont(font);
+    };
+    auto preset=[&](const QString &name,QSize size){
+        auto *item=new QListWidgetItem(name+"  ·  "+QString("%1 × %2").arg(size.width()).arg(size.height()),presets);
+        item->setData(Qt::UserRole,size);return item;
+    };
+    group("Ilustração");
+    auto *initial=preset("Paisagem",{1024,768});
+    preset("Quadrado",{1080,1080});preset("Quadrado 2K",{2048,2048});
+    preset("HD",{1280,720});preset("Full HD",{1920,1080});preset("Retrato",{1080,1920});
+    group("Quadrinhos");preset("Página vertical",{690,4096});
+    group("Papel");preset("A4",{1240,1754});preset("A4 — alta resolução",{2480,3508});preset("A5",{1748,2480});
+
+    auto *settings=new QVBoxLayout;settings->setSpacing(9);body->addLayout(settings,6);
+    auto *preview=new CanvasSizePreview;settings->addWidget(preview,1);
+    auto *description=new QLabel;description->setObjectName("canvasPreviewDimensions");description->setAlignment(Qt::AlignCenter);
+    settings->addWidget(description);
+    auto *fields=new QFormLayout;fields->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);settings->addLayout(fields);
+    auto *width=new QSpinBox,*height=new QSpinBox;
+    width->setObjectName("canvasWidth");height->setObjectName("canvasHeight");
+    for(auto *control:{width,height}){control->setRange(1,8192);control->setSuffix(" px");}
+    width->setValue(1024);height->setValue(768);
+    fields->addRow("Largura",width);fields->addRow("Altura",height);
+    auto *swap=new QPushButton("Trocar orientação");swap->setObjectName("canvasSwapOrientation");settings->addWidget(swap);
+    auto updatePreview=[&]{
+        const QSize size(width->value(),height->value());preview->setPixels(size);
+        description->setText(QString("%1 × %2 px").arg(size.width()).arg(size.height()));
+    };
+    QObject::connect(presets,&QListWidget::currentItemChanged,&dialog,[&](QListWidgetItem *item,QListWidgetItem *){
+        if(!item)return;const QSize size=item->data(Qt::UserRole).toSize();
+        if(size.isEmpty())return;
+        const QSignalBlocker w(width),h(height);width->setValue(size.width());height->setValue(size.height());updatePreview();
+    });
+    for(auto *control:{width,height})QObject::connect(control,qOverload<int>(&QSpinBox::valueChanged),&dialog,[&](int){
+        const QSignalBlocker block(presets);presets->setCurrentItem(custom);updatePreview();
+    });
+    QObject::connect(swap,&QPushButton::clicked,&dialog,[&]{
+        const int w=width->value();const QSignalBlocker bw(width),bh(height);
+        width->setValue(height->value());height->setValue(w);
+        const QSignalBlocker bp(presets);presets->setCurrentItem(custom);updatePreview();
+    });
+    presets->setCurrentItem(initial);updatePreview();
+    auto *actions=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    auto *create=actions->button(QDialogButtonBox::Ok);create->setText("Criar desenho");create->setObjectName("canvasCreate");
+    actions->button(QDialogButtonBox::Cancel)->setText("Cancelar");layout->addWidget(actions);
+    QObject::connect(actions,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QObject::connect(actions,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return {};
+    return QSize(width->value(),height->value());
+}
+
 bool exportDrawing(QWidget *parent,const rebuild::Document &document,const QString &suggestedName){
     QString filter;
     const auto path=QFileDialog::getSaveFileName(parent,"Exportar imagem",suggestedName,"PNG (*.png);;JPEG (*.jpg);;WebP (*.webp);;PSD (*.psd)",&filter,QFileDialog::DontUseNativeDialog);

@@ -1830,31 +1830,9 @@ void EditorWindow::exportImage(){
         statusBar()->showMessage("Imagem exportada.",4000);
 }
 void EditorWindow::newProject(){
-    QDialog d(this);d.setObjectName("newCanvasDialog");d.setWindowTitle("Novo desenho");auto *form=new QFormLayout(&d);
-    auto *presets=new QComboBox;presets->setObjectName("canvasSizePreset");presets->addItem("Personalizado");
-    for(const auto &entry:QList<QPair<QString,QSize>>{{"Paisagem 1024 × 768",{1024,768}},
-        {"Quadrado 1080 × 1080",{1080,1080}},{"Quadrado 2K",{2048,2048}},
-        {"HD 1280 × 720",{1280,720}},{"Full HD 1920 × 1080",{1920,1080}},
-        {"Retrato 1080 × 1920",{1080,1920}},{"Quadrinho vertical 690 × 4096",{690,4096}},
-        {"A4 — 1240 × 1754 px",{1240,1754}},{"A4 — 2480 × 3508 px",{2480,3508}},
-        {"A5 — 1748 × 2480 px",{1748,2480}}})
-        presets->addItem(entry.first,entry.second);
-    form->addRow("Tamanho",presets);
-    auto *width=spin(1,8192,1024," px"),*height=spin(1,8192,768," px");
-    width->setObjectName("canvasWidth");height->setObjectName("canvasHeight");
-    form->addRow("Largura",width);form->addRow("Altura",height);
-    auto *swap=button("Trocar orientação","canvasSwapOrientation");form->addRow(swap);
-    connect(presets,qOverload<int>(&QComboBox::currentIndexChanged),&d,[=](int i){
-        if(i<=0)return;const QSize size=presets->itemData(i).toSize();
-        const QSignalBlocker w(width),h(height);width->setValue(size.width());height->setValue(size.height());
-    });
-    for(auto *control:{width,height})connect(control,qOverload<int>(&QSpinBox::valueChanged),&d,[=](int){presets->setCurrentIndex(0);});
-    connect(swap,&QPushButton::clicked,&d,[=]{const int w=width->value();width->setValue(height->value());height->setValue(w);});
-    presets->setCurrentIndex(1);
-    auto *actions=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(actions);
-    connect(actions,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(actions,&QDialogButtonBox::rejected,&d,&QDialog::reject);
-    if(d.exec()!=QDialog::Accepted||!confirmDiscard())return;
-    try{adoptNewDocument(std::make_unique<rebuild::Document>(width->value(),height->value()),false);}
+    const auto size=editor::chooseCanvasSize(this);
+    if(!size||!confirmDiscard())return;
+    try{adoptNewDocument(std::make_unique<rebuild::Document>(size->width(),size->height()),false);}
     catch(const std::exception &e){QMessageBox::warning(this,"Falha ao criar",QString::fromUtf8(e.what()));}
 }
 void EditorWindow::closeEvent(QCloseEvent *event){if(confirmDiscard())event->accept();else event->ignore();}

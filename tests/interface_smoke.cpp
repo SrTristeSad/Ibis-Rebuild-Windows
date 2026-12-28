@@ -95,8 +95,10 @@ static int galleryTest(){
     const int galleryWidth=list->width();
     CHECK(!selectionBar->isVisible()&&galleryWidth>library->width()-60);
     list->setCurrentRow(0);settle();
-    CHECK(selectionBar->isVisible()&&open->isVisible()&&list->width()==galleryWidth);
-    list->clearSelection();settle();CHECK(!selectionBar->isVisible());
+    CHECK(selectionBar->isVisible()&&open->isVisible()&&move->isVisible()&&list->width()==galleryWidth);
+    const auto *viewButton=window->findChild<QPushButton*>("galleryView");
+    CHECK(viewButton&&viewButton->isVisible());
+    list->clearSelection();settle();CHECK(!selectionBar->isVisible()&&!move->isVisible());
     const auto entries=[&](const QString &name){return list->findItems(name,Qt::MatchExactly);};
     const auto createFolder=[&](const QString &name){
         bool handled=false;
@@ -119,7 +121,7 @@ static int galleryTest(){
     for(const auto &name:QStringList{"Quadrinho","Estudo"}){
         const auto found=entries(name);CHECK(found.size()==1);found.first()->setSelected(true);
     }
-    CHECK(move->isEnabled()&&list->selectedItems().size()==2);
+    CHECK(move->isEnabled()&&move->isVisible()&&list->selectedItems().size()==2&&!viewButton->isVisible()&&!open->isVisible());
     bool choseFolder=false;
     QTimer::singleShot(0,window.get(),[&]{
         if(auto *dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){
@@ -136,24 +138,50 @@ static int galleryTest(){
     const auto thumbnail=list->item(0)->icon().pixmap(160,116).toImage();
     CHECK(!thumbnail.isNull()&&thumbnail.pixelColor(20,15).lightness()>180);
     const QString capture=qEnvironmentVariable("REBUILD_UI_SCREENSHOT");
-    if(!capture.isEmpty()){settle();CHECK(window->grab().save(QFileInfo(capture).absolutePath()+"/gallery-library.png","PNG"));}
+    if(!capture.isEmpty()){
+        settle();CHECK(window->grab().save(QFileInfo(capture).absolutePath()+"/gallery-library.png","PNG"));
+        list->setCurrentRow(0);settle();
+        CHECK(window->grab().save(QFileInfo(capture).absolutePath()+"/gallery-selection.png","PNG"));
+        list->clearSelection();settle();
+    }
     window->resize(800,540);settle();
     CHECK(window->width()<=820&&list->viewport()->width()>240&&list->viewport()->height()>180);
     window->resize(1280,850);settle();
+    // Cancel the new-canvas flow without touching the catalogue or session.
+    bool cancelledCreation=false;
+    QTimer::singleShot(0,window.get(),[&]{
+        if(auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget())){
+            cancelledCreation=dialog->objectName()=="newCanvasDialog";dialog->reject();
+        }
+    });
+    create->click();settle();CHECK(cancelledCreation&&library->isVisible()&&list->count()==2);
     // Create by a real preset and orientation, saved in the chosen folder.
     bool chosePreset=false;
     QTimer::singleShot(0,window.get(),[&]{
         auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if(!dialog)return;
-        auto *preset=dialog->findChild<QComboBox*>("canvasSizePreset");
+        auto *preset=dialog->findChild<QListWidget*>("canvasSizePreset");
         auto *swap=dialog->findChild<QPushButton*>("canvasSwapOrientation");
         auto *w=dialog->findChild<QSpinBox*>("canvasWidth"),*h=dialog->findChild<QSpinBox*>("canvasHeight");
-        if(preset&&swap&&w&&h){
-            preset->setCurrentIndex(preset->findData(QSize(1024,768)));swap->click();
-            chosePreset=w->value()==768&&h->value()==1024;
-            if(!capture.isEmpty())dialog->grab().save(QFileInfo(capture).absolutePath()+"/gallery-new-canvas.png","PNG");
-        }
-        dialog->accept();
+        auto *preview=dialog->findChild<QWidget*>("canvasSizePreview");
+        auto *dimensions=dialog->findChild<QLabel*>("canvasPreviewDimensions");
+        auto *confirm=dialog->findChild<QPushButton*>("canvasCreate");
+        if(preset&&swap&&w&&h&&preview&&dimensions&&confirm){
+            auto choose=[&](QSize size){
+                for(int row=0;row<preset->count();++row)
+                    if(preset->item(row)->data(Qt::UserRole).toSize()==size){preset->setCurrentRow(row);return true;}
+                return false;
+            };
+            bool valid=preview->isVisible()&&choose({2480,3508})&&w->value()==2480&&h->value()==3508;
+            valid=valid&&choose({690,4096})&&dimensions->text().contains("690 × 4096");
+            w->setValue(800);
+            valid=valid&&preset->currentRow()==0&&dimensions->text().contains("800 × 4096");
+            valid=valid&&choose({1024,768});
+            swap->click();
+            chosePreset=valid&&w->value()==768&&h->value()==1024&&dimensions->text().contains("768 × 1024");
+            if(!capture.isEmpty()){settle();dialog->grab().save(QFileInfo(capture).absolutePath()+"/gallery-new-canvas.png","PNG");}
+            confirm->click();
+        }else dialog->reject();
     });
     create->click();settle();
     CHECK(chosePreset&&canvas->isVisible()&&!library->isVisible());

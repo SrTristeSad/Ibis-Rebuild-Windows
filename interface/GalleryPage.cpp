@@ -63,15 +63,19 @@ QPixmap artworkPreview(const QImage &image,QSize bounds) {
     p.drawImage(0,0,scaled);return result;
 }
 QPixmap cardIcon(const QImage &image,bool folder) {
-    QPixmap pix(160,116);pix.fill(Qt::transparent);
+    // Spacious artwork tiles; folders have a distinct blue tab and frame.
+    QPixmap pix(190,146);pix.fill(Qt::transparent);
     QPainter p(&pix);p.setRenderHint(QPainter::Antialiasing);
-    const QRectF body(4,folder?14:4,152,108-(folder?4:0));
-    p.setPen(QPen(QColor("#9fb6c4"),1));p.setBrush(QColor(folder?"#d5e5ee":"#ffffff"));
-    if(folder)p.drawRoundedRect(QRectF(4,4,65,20),5,5);
-    p.drawRoundedRect(body,6,6);
+    const QRectF body(5,folder?17:5,180,136-(folder?7:0));
+    p.setPen(Qt::NoPen);p.setBrush(QColor("#d1dde4"));
+    p.drawRoundedRect(body.translated(1,2),7,7);
+    p.setPen(QPen(QColor(folder?"#91adbf":"#c0ced6"),1));
+    p.setBrush(QColor(folder?"#d8e7f0":"#ffffff"));
+    if(folder)p.drawRoundedRect(QRectF(5,5,82,26),5,5);
+    p.drawRoundedRect(body,7,7);
     if(!image.isNull()){
-        const auto scaled=artworkPreview(image,QSize(144,folder?91:100));
-        const QPoint pos((160-scaled.width())/2,int(body.center().y()-scaled.height()/2.));
+        const auto scaled=artworkPreview(image,QSize(168,folder?113:124));
+        const QPoint pos((190-scaled.width())/2,int(body.center().y()-scaled.height()/2.));
         p.drawPixmap(pos,scaled);
     }else{
         p.setPen(QColor("#436276"));p.drawText(body,Qt::AlignCenter,folder?QStringLiteral("Pasta"):QStringLiteral("Projeto"));
@@ -84,8 +88,16 @@ GalleryPage::GalleryPage(QWidget *parent):QWidget(parent) {
     setStyleSheet(R"(
         QWidget#projectLibrary {background:#edf2f5;}
         QLabel {color:#2b4150;}
-        QLabel#libraryHeading {font-size:22px;font-weight:600;color:#213846;}
-        QLabel#galleryBreadcrumb {font-size:15px;font-weight:600;color:#334e60;}
+        QFrame#galleryHeader {background:#273c4a;border-radius:8px;}
+        QLabel#libraryHeading {font-size:22px;font-weight:600;color:#f3f7f9;}
+        QFrame#galleryHeader QLabel#gallerySession {color:#c8d9e4;}
+        QFrame#galleryHeader QPushButton {background:#395261;color:#f5f8fa;border-color:#637e90;}
+        QFrame#galleryHeader QPushButton:hover {background:#4b6677;}
+        QFrame#galleryHeader QPushButton:disabled {background:#395261;color:#9cafbd;border-color:#536d7d;}
+        QFrame#galleryHeader QPushButton#galleryNew {background:#e4f0f7;color:#233e50;border-color:#e4f0f7;font-weight:600;}
+        QFrame#galleryHeader QPushButton#galleryNew:disabled {background:#395261;color:#9cafbd;border-color:#536d7d;}
+        QLabel#galleryEmpty {font-size:16px;color:#647d8d;}
+        QLabel#galleryBreadcrumb {font-size:16px;font-weight:600;color:#334e60;}
         QLabel#gallerySession {color:#587283;}
         QListWidget#galleryList {background:#edf2f5;color:#293f4d;border:0;padding:3px;}
         QListWidget#galleryList::item {padding:6px;}
@@ -99,23 +111,26 @@ GalleryPage::GalleryPage(QWidget *parent):QWidget(parent) {
         QPushButton#galleryOpenSelected:disabled {background:#e5ebef;color:#91a3af;border-color:#d2dde4;}
     )");
     auto *layout=new QVBoxLayout(this);layout->setContentsMargins(14,12,14,10);layout->setSpacing(8);
-    auto *header=new QHBoxLayout;
+    auto *masthead=new QFrame;masthead->setObjectName("galleryHeader");
+    auto *header=new QHBoxLayout(masthead);header->setContentsMargins(14,10,14,10);
     auto *heading=new QLabel("Biblioteca");heading->setObjectName("libraryHeading");
+    auto *titles=new QVBoxLayout;titles->setSpacing(2);titles->addWidget(heading);
+    session=new QLabel;session->setObjectName("gallerySession");session->setTextFormat(Qt::PlainText);
+    session->setWordWrap(true);session->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);titles->addWidget(session);
     auto *back=button("Continuar desenho","galleryClose");
     newDrawing=button("+ Novo desenho","galleryNew");
-    header->addWidget(heading,1);header->addWidget(back);header->addWidget(newDrawing);layout->addLayout(header);
-    session=new QLabel;session->setObjectName("gallerySession");session->setTextFormat(Qt::PlainText);layout->addWidget(session);
+    header->addLayout(titles,1);header->addWidget(back);header->addWidget(newDrawing);layout->addWidget(masthead);
     auto *nav=new QHBoxLayout;
     up=button("↑ Pasta anterior","galleryUp");
     breadcrumb=new QLabel;breadcrumb->setObjectName("galleryBreadcrumb");breadcrumb->setTextFormat(Qt::PlainText);breadcrumb->setWordWrap(true);
     newFolder=button("+ Pasta","galleryNewFolder");
     move=button("Mover seleção","galleryMove");
-    nav->addWidget(up);nav->addWidget(breadcrumb,1);nav->addWidget(newFolder);nav->addWidget(move);layout->addLayout(nav);
+    nav->addWidget(up);nav->addWidget(breadcrumb,1);nav->addWidget(newFolder);layout->addLayout(nav);
     empty=new QLabel("Nenhum desenho nesta pasta. Crie ou abra um projeto.");empty->setObjectName("galleryEmpty");
-    empty->setAlignment(Qt::AlignCenter);empty->setWordWrap(true);layout->addWidget(empty);
+    empty->setAlignment(Qt::AlignCenter);empty->setWordWrap(true);layout->addWidget(empty,1);
     list=new QListWidget;list->setObjectName("galleryList");
     list->setViewMode(QListView::IconMode);list->setResizeMode(QListView::Adjust);list->setMovement(QListView::Static);
-    list->setSelectionMode(QAbstractItemView::ExtendedSelection);list->setIconSize(QSize(160,116));list->setGridSize(QSize(181,158));list->setWordWrap(true);
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);list->setIconSize(QSize(190,146));list->setGridSize(QSize(214,188));list->setWordWrap(true);
     layout->addWidget(list,1);
 
     // Keep the full gallery width for artwork and folders. Selection actions
@@ -129,7 +144,7 @@ GalleryPage::GalleryPage(QWidget *parent):QWidget(parent) {
     open=button("Editar desenho","galleryOpenSelected");side->addWidget(open);
     view=button("Visualizar","galleryView");view->setToolTip("Visualizar a última versão salva");
     exportButton=button("Exportar","galleryExport");exportButton->setToolTip("Exportar a última versão salva, sem alterar a sessão");
-    side->addWidget(view);side->addWidget(exportButton);
+    side->addWidget(view);side->addWidget(exportButton);side->addWidget(move);
     options=button("Organizar…","galleryOptions");
     auto *menu=new QMenu(options);
     renameAction=menu->addAction("Renomear");renameAction->setObjectName("galleryRename");
@@ -158,7 +173,7 @@ GalleryPage::GalleryPage(QWidget *parent):QWidget(parent) {
     connect(newFolder,&QPushButton::clicked,this,[this]{makeFolder();});
     connect(move,&QPushButton::clicked,this,[this]{moveSelected();});
     connect(list,&QListWidget::itemSelectionChanged,this,[this]{updateSelection();});
-    connect(list,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem*){activate();});
+    connect(list,&QListWidget::itemActivated,this,[this](QListWidgetItem*){activate();});
     connect(open,&QPushButton::clicked,this,[this]{activate();});
     QSettings settings;
     currentFolder=settings.value("gallery/currentFolder").toString();
@@ -199,7 +214,8 @@ void GalleryPage::refresh() {
         entry->setData(pathRole,path);entry->setToolTip(path);
     }
     empty->setText(trashMode?QStringLiteral("Nenhuma obra na lixeira."):QStringLiteral("Nenhum desenho nesta pasta. Crie ou abra um projeto."));
-    empty->setVisible(list->count()==0);
+    breadcrumb->setText(breadcrumb->text()+QString("  (%1)").arg(list->count()));
+    empty->setVisible(list->count()==0);list->setVisible(list->count()>0);
     updateSelection();
 }
 void GalleryPage::updateSelection() {
@@ -219,6 +235,13 @@ void GalleryPage::updateSelection() {
     options->setEnabled(!items.isEmpty());
     view->setEnabled(!trashMode&&files&&items.size()==1);
     exportButton->setEnabled(!trashMode&&files&&items.size()==1);
+    const bool one=items.size()==1;
+    // Show only relevant actions; keep selection controls out of the gallery
+    // when no artwork is selected, including in multi-select/trash states.
+    open->setVisible(!trashMode&&one);
+    view->setVisible(!trashMode&&projects&&one);
+    exportButton->setVisible(!trashMode&&projects&&one);
+    move->setVisible(!trashMode&&projects);
     selectionBar->setVisible(!items.isEmpty());
     preview->clear();details->clear();details->setToolTip({});open->setEnabled(false);
     open->setText("Editar desenho");
