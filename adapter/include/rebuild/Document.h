@@ -26,6 +26,14 @@ struct Layer {
     bool text = false; // Editable text, not a paintable raster layer.
 };
 enum class TextAlignment { Left, Center, Right };
+enum class TextWritingMode { Horizontal, VerticalRightToLeft, VerticalLeftToRight };
+// Explicit overrides on disjoint ranges of UTF-16 source text. Zero weight,
+// -1 italic and an invalid color inherit the object's base style.
+struct TextSpan {
+    int start=0, length=0;
+    int weight=0, italic=-1;
+    QColor color;
+};
 // Selection options belong to each operation, not global document state.
 enum class SelectionCombine { Replace, Add, Subtract, Intersect };
 // Destination control points are ordered left-to-right, top-to-bottom.
@@ -62,6 +70,9 @@ struct TextSettings {
     QColor backgroundColor = Qt::transparent;
     qreal marginX = 0;
     qreal marginY = 0;
+    TextWritingMode writingMode = TextWritingMode::Horizontal;
+    QVector<TextSpan> spans;
+    bool validTypography() const;
 };
 struct Brush {
     QColor color = Qt::black;

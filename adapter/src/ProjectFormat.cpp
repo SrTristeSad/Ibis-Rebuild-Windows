@@ -13,6 +13,7 @@ namespace {
 const QByteArray Magic("RBLDPRJ\0",8);
 constexpr quint32 LegacyVersion=1;
 constexpr quint32 AffineTextVersion=2;
+constexpr quint32 TypographyVersion=8;
 constexpr qint64 MaxManifest=4LL*1024*1024;
 constexpr qint64 MaxBlock=270LL*1024*1024;
 
@@ -88,6 +89,9 @@ bool color(const QJsonValue &v,QColor &c) {
 bool hasTextBackground(const TextSettings &t) {
     return t.backgroundColor!=QColor(Qt::transparent)||t.marginX!=0||t.marginY!=0;
 }
+bool hasTypography(const TextSettings &t) {
+    return t.writingMode!=TextWritingMode::Horizontal||!t.spans.isEmpty();
+}
 QJsonObject encodeText(const TextSettings &t) {
     QJsonObject object{{"content",t.content},{"fontFamily",t.fontFamily},{"fontSize",t.fontSize},
             {"color",t.color.name(QColor::HexArgb)},{"outlineColor",t.outlineColor.name(QColor::HexArgb)},
@@ -100,6 +104,16 @@ QJsonObject encodeText(const TextSettings &t) {
     if(hasTextBackground(t)){
         object["backgroundColor"]=t.backgroundColor.name(QColor::HexArgb);
         object["marginX"]=t.marginX;object["marginY"]=t.marginY;
+    }
+    if(hasTypography(t)){
+        object["writingMode"]=int(t.writingMode);
+        QJsonArray spans;
+        for(const auto &span:t.spans){
+            QJsonObject entry{{"start",span.start},{"length",span.length},{"weight",span.weight},{"italic",span.italic}};
+            if(span.color.isValid())entry["color"]=span.color.name(QColor::HexArgb);
+            spans.append(entry);
+        }
+        object["spans"]=spans;
     }
     return object;
 }
@@ -123,7 +137,24 @@ bool decodeText(const QJsonValue &value,TextSettings &t) {
            !real(o["marginX"],t.marginX)||!real(o["marginY"],t.marginY)||
            t.marginX<0||t.marginX>512||t.marginY<0||t.marginY>512)return false;
     }
-    t.alignment=TextAlignment(alignment); return true;
+    if(o.contains("writingMode")||o.contains("spans")){
+        int mode;
+        if(!integer(o["writingMode"],0,int(TextWritingMode::VerticalLeftToRight),mode)||!o["spans"].isArray())return false;
+        t.writingMode=TextWritingMode(mode);
+        const auto spans=o["spans"].toArray();
+        if(spans.size()>4096)return false;
+        for(const auto &value:spans){
+            if(!value.isObject())return false;
+            const auto entry=value.toObject();
+            TextSpan span;
+            if(!integer(entry["start"],0,int(t.content.size()),span.start)||
+               !integer(entry["length"],1,int(t.content.size()),span.length)||
+               !integer(entry["weight"],0,900,span.weight)||!integer(entry["italic"],-1,1,span.italic)||
+               (entry.contains("color")&&!color(entry["color"],span.color)))return false;
+            t.spans.append(span);
+        }
+    }
+    t.alignment=TextAlignment(alignment); return t.validTypography();
 }
 QJsonObject encodeGeometry(const GeometrySettings &g) {
     const auto &t=g.transform;
@@ -322,6 +353,7 @@ bool writeManifest(QIODevice &file,const Manifest &m,QString *error) {
         if(layer.layer.text&&layer.vectorObjects.size()!=1)version=qMax(version,quint32(3));
         for(const auto &object:layer.vectorObjects)
             if(const auto *t=std::get_if<TextSettings>(&object)){
+                if(hasTypography(*t))version=qMax(version,TypographyVersion);
                 if(hasTextBackground(*t))version=qMax(version,quint32(7));
                 if(t->shearX!=0||t->mirrorX||t->mirrorY)version=qMax(version,AffineTextVersion);
             }
@@ -334,10 +366,15 @@ bool readManifest(QIODevice &file,Manifest &m,QString *error) {
     quint32 version=0; QByteArray data;
     if (file.read(Magic.size())!=Magic || !readU32(file,version))
         return fail(error,"Invalid Rebuild project header.");
-    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4 && version!=5 && version!=6 && version!=7)
+    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4 && version!=5 && version!=6 && version!=7 && version!=TypographyVersion)
         return fail(error,"Unsupported Rebuild project version.");
     if (!readChunk(file,MaxManifest,data) || !decodeManifest(data,m))
         return fail(error,"Damaged or invalid project manifest.");
+    if(version<TypographyVersion)
+        for(const auto &layer:m.layers)
+            for(const auto &object:layer.vectorObjects)
+                if(const auto *t=std::get_if<TextSettings>(&object);t&&hasTypography(*t))
+                    return fail(error,"Vertical text and text spans require project version 8.");
     if(version<7)
         for(const auto &layer:m.layers)
             for(const auto &object:layer.vectorObjects)

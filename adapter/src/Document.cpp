@@ -93,6 +93,22 @@
 #include <KisRunnableStrokeJobData.h>
 
 namespace rebuild {
+bool TextSettings::validTypography() const {
+    if(int(writingMode)<0||int(writingMode)>int(TextWritingMode::VerticalLeftToRight)
+       ||spans.size()>4096||(!spans.isEmpty()&&content.contains('\r')))return false;
+    const auto splitsSurrogate=[&](int i){
+        return i>0&&i<content.size()&&content.at(i-1).isHighSurrogate()&&content.at(i).isLowSurrogate();
+    };
+    int end=0;
+    for(const auto &span:spans){
+        if(span.start<end||span.start>content.size()||span.length<=0||span.length>content.size()-span.start||
+           (span.weight!=0&&(span.weight<100||span.weight>900))||span.italic< -1||span.italic>1||
+           (span.weight==0&&span.italic==-1&&!span.color.isValid())||
+           splitsSurrogate(span.start)||splitsSurrogate(span.start+span.length))return false;
+        end=span.start+span.length;
+    }
+    return true;
+}
 namespace {
 bool validLayerName(const QString &name) {
     return !name.trimmed().isEmpty() && name.size() <= project::MaxLayerName;
@@ -146,7 +162,7 @@ bool validText(const TextSettings &t) {
         t.fontFamily.size()>256 || !finitePoint(t.position) ||
         qAbs(t.position.x())>65536 || qAbs(t.position.y())>65536 ||
         !t.color.isValid() || !t.outlineColor.isValid() || !t.backgroundColor.isValid() ||
-        t.fontWeight<100 || t.fontWeight>900) return false;
+        t.fontWeight<100 || t.fontWeight>900 || !t.validTypography()) return false;
     const auto within=[](qreal v,qreal lo,qreal hi) {
         return qIsFinite(v) && v>=lo && v<=hi;
     };
@@ -197,6 +213,11 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
     xml.writeAttribute("font-style",t.italic ? "italic" : "normal");
     xml.writeAttribute("text-anchor",t.alignment==TextAlignment::Center ? "middle" :
         t.alignment==TextAlignment::Right ? "end" : "start");
+    const bool vertical=t.writingMode!=TextWritingMode::Horizontal;
+    if(vertical){
+        xml.writeAttribute("writing-mode",t.writingMode==TextWritingMode::VerticalRightToLeft?"vertical-rl":"vertical-lr");
+        xml.writeAttribute("text-orientation","upright");
+    }
     xml.writeAttribute("letter-spacing",number(t.letterSpacing));
     xml.writeAttribute("fill",t.color.name(QColor::HexRgb));
     xml.writeAttribute("fill-opacity",number(t.color.alphaF()));
@@ -209,12 +230,32 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
     normalized.replace("\r\n","\n").replace('\r','\n');
     const auto lines=normalized.split('\n');
     if (lines.size()>256) return std::nullopt;
+    int offset=0;
     for (int i=0;i<lines.size();++i) {
-        if (lines[i].isEmpty()) continue;
+        const int begin=offset,end=offset+int(lines[i].size());
+        offset=end+1;
+        if (begin==end) continue;
         xml.writeStartElement("tspan");
-        xml.writeAttribute("x","0");
-        xml.writeAttribute("y",number(i*t.fontSize*t.lineSpacing));
-        xml.writeCharacters(lines[i]);
+        const qreal advance=i*t.fontSize*t.lineSpacing;
+        xml.writeAttribute("x",vertical?number(t.writingMode==TextWritingMode::VerticalRightToLeft?-advance:advance):QStringLiteral("0"));
+        xml.writeAttribute("y",vertical?QStringLiteral("0"):number(advance));
+        int pos=begin;
+        for(const auto &span:t.spans){
+            const int start=qMax(begin,span.start),stop=qMin(end,span.start+span.length);
+            if(start>=stop)continue;
+            if(pos<start)xml.writeCharacters(normalized.mid(pos,start-pos));
+            xml.writeStartElement("tspan");
+            if(span.weight)xml.writeAttribute("font-weight",QString::number(span.weight));
+            if(span.italic>=0)xml.writeAttribute("font-style",span.italic?"italic":"normal");
+            if(span.color.isValid()){
+                xml.writeAttribute("fill",span.color.name(QColor::HexRgb));
+                xml.writeAttribute("fill-opacity",number(span.color.alphaF()));
+            }
+            xml.writeCharacters(normalized.mid(start,stop-start));
+            xml.writeEndElement();
+            pos=stop;
+        }
+        if(pos<end)xml.writeCharacters(normalized.mid(pos,end-pos));
         xml.writeEndElement();
     }
     xml.writeEndElement();

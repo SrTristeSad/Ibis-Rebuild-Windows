@@ -1,11 +1,11 @@
-# Rebuild project format v1–v7
+# Rebuild project format v1–v8
 
 Recommended extension: `.rebuild`. This is an independent format, not KRA,
 PSD or ibisPaint's project format. All multibyte envelope integers are
 unsigned 32-bit big-endian.
 
 1. Eight magic bytes: ASCII `RBLDPRJ` followed by NUL.
-2. Version integer: 1–7; the writer selects the minimum version needed.
+2. Version integer: 1–8; the writer selects the minimum version needed.
 3. Manifest chunk: length, 32-byte SHA-256 of payload, UTF-8 JSON payload.
 4. One pixel chunk per manifest layer in bottom-to-top order: length,
    32-byte SHA-256 of payload, zlib-compressed payload. Empty rectangles
@@ -79,3 +79,15 @@ transform and is rendered immediately before its text. Object order is
 stored by the existing ordered collection. Version 7 is required when
 any text uses non-default background or margins, including in mixed
 layers containing curves. Versions 1–6 remain readable.
+
+## Version 8: writing mode and partial typography
+
+Non-default text typography uses `writingMode` (0 horizontal, 1 vertical
+right-to-left columns, 2 vertical left-to-right columns) and `spans`
+(an ordered array of zero-based UTF-16 source ranges). Each span contains
+`start`, `length` (>0), `weight` (0 inherits, 100–900 overrides),
+`italic` (-1 inherits, 0 normal, 1 italic) and optional `color`
+(#AARRGGBB). Ranges cannot overlap, exceed the text, or split a surrogate
+pair. Styled source must use LF rather than CR/CRLF. Missing typography
+defaults to horizontal and no overrides. Older versions remain readable;
+projects with new typography require v8. A version downgrade is rejected.

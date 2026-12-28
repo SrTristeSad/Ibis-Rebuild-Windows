@@ -1095,7 +1095,7 @@ static int test_project() {
     corrupted[corrupted.size()-1]=char(corrupted.at(corrupted.size()-1)^1);
     CHECK(rejectFile(corrupted));
     QByteArray unknownVersion=savedBytes;
-    unknownVersion[11]=7; // 6 supports editable Bezier curves.
+    unknownVersion[11]=127; // Deliberately unsupported future version.
     CHECK(rejectFile(unknownVersion));
     CHECK(rejectFile(savedBytes+QByteArray("extra")));
     CHECK(rebuild::Document::discardRecovery(projectPath,&projectError));
@@ -1635,6 +1635,57 @@ static int test_text_background_and_order(){
     return EXIT_SUCCESS;
 }
 
+static int test_typography(){
+    using namespace rebuild;
+    Document doc(440,440);
+    TextSettings base;base.content="HELLO";base.fontSize=32;base.position={200,60};
+    CHECK(doc.addTextLayer("Text",base));
+    const auto horizontal=doc.projection();const auto horizontalBounds=doc.textBounds(1);
+    CHECK(horizontalBounds.width()>horizontalBounds.height());
+    auto styled=base;styled.spans.append({1,3,700,1,Qt::red});
+    auto preview=doc.previewTextObject(1,0,styled);
+    CHECK(!preview.isNull()&&preview!=horizontal&&doc.projection()==horizontal);
+    CHECK(doc.setTextLayer(1,styled)&&doc.projection()==preview);
+    bool red=false,black=false;
+    for(int y=0;y<preview.height();++y)for(int x=0;x<preview.width();++x){
+        const auto c=preview.pixelColor(x,y);
+        if(c.alpha()>128&&c.red()>180&&c.green()<50&&c.blue()<50)red=true;
+        if(c.alpha()>128&&c.red()<50&&c.green()<50&&c.blue()<50)black=true;
+    }
+    CHECK(red&&black);
+    auto vertical=styled;vertical.writingMode=TextWritingMode::VerticalRightToLeft;
+    const auto upright=doc.previewTextObject(1,0,vertical);
+    CHECK(!upright.isNull()&&upright!=preview&&doc.projection()==preview);
+    CHECK(doc.setTextLayer(1,vertical)&&doc.projection()==upright);
+    const auto verticalBounds=doc.textBounds(1);
+    CHECK(verticalBounds.height()>verticalBounds.width()&&verticalBounds.height()>horizontalBounds.height());
+    CHECK(doc.undo()&&doc.projection()==preview);CHECK(doc.redo()&&doc.projection()==upright);
+    // Explicit newlines advance to new columns in opposite directions.
+    vertical.content="HELLO\nWORLD";
+    CHECK(doc.setTextLayer(1,vertical));const auto rl=doc.textBounds(1);
+    vertical.writingMode=TextWritingMode::VerticalLeftToRight;
+    CHECK(doc.setTextLayer(1,vertical));const auto lr=doc.textBounds(1);
+    CHECK(lr.center().x()>rl.center().x()+10);
+    const auto transformed=doc.previewTextTransform(1,{22,25},1.1,1.1,15);
+    CHECK(!transformed.isNull()&&doc.transformTextLayer(1,{22,25},1.1,1.1,15)&&doc.projection()==transformed);
+    auto saved=doc.textLayer(1);CHECK(saved&&saved->spans.size()==1&&saved->spans[0].color==QColor(Qt::red));
+    auto invalid=*saved;invalid.spans.append({2,2,700,-1,{}});
+    CHECK(!doc.setTextLayer(1,invalid)&&doc.projection()==transformed);
+    invalid=*saved;invalid.spans[0].length=200;
+    CHECK(!doc.setTextLayer(1,invalid));
+    QTemporaryDir dir;CHECK(dir.isValid());auto path=dir.filePath("typography.rebuild");CHECK(doc.saveProject(path));
+    QFile file(path);CHECK(file.open(QIODevice::ReadOnly));auto bytes=file.readAll();file.close();CHECK(bytes.size()>12&&bytes[11]==8);
+    auto restored=Document::openProject(path);CHECK(restored&&restored->projection()==transformed);
+    auto text=restored->textLayer(1);CHECK(text&&text->content==vertical.content&&text->writingMode==TextWritingMode::VerticalLeftToRight);
+    CHECK(text->spans.size()==1&&text->spans[0].start==1&&text->spans[0].length==3&&text->spans[0].weight==700&&text->spans[0].italic==1);
+    CHECK(text->spans[0].color==QColor(Qt::red));
+    text->spans.clear();CHECK(restored->setTextLayer(1,*text)&&restored->projection()!=transformed);
+    CHECK(restored->undo()&&restored->projection()==transformed);
+    bytes[11]=7;QFile wrong(dir.filePath("downgrade.rebuild"));CHECK(wrong.open(QIODevice::WriteOnly));
+    CHECK(wrong.write(bytes)==bytes.size());wrong.close();CHECK(!Document::openProject(wrong.fileName()));
+    return EXIT_SUCCESS;
+}
+
 static const TestCase cases[] = {
     {"layers",test_layers},
     {"selection",test_selection},
@@ -1647,6 +1698,7 @@ static const TestCase cases[] = {
     {"text",test_text},
     {"vector_objects",test_vector_objects},
     {"text_background_order",test_text_background_and_order},
+    {"typography",test_typography},
     {"vector_geometry",test_vector_geometry},
     {"vector_panels",test_vector_panels},
     {"vector_bezier",test_vector_bezier},

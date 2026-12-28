@@ -17,6 +17,10 @@
 #include <QMimeData>
 #include <QFrame>
 #include <QTextEdit>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextCharFormat>
+#include <QTextDocument>
 #include <QFont>
 #include <QShortcut>
 #include <QPointer>
@@ -64,6 +68,40 @@
 
 namespace {
 using Tool=CanvasView::Tool;
+
+// Explicit overrides use private QTextCharFormat properties; ordinary font
+// changes are the object's base style, not a new override on every glyph.
+constexpr int SpanWeight=QTextFormat::UserProperty+1;
+constexpr int SpanItalic=QTextFormat::UserProperty+2;
+constexpr int SpanColor=QTextFormat::UserProperty+3;
+QTextCharFormat spanFormat(const rebuild::TextSpan &span){
+    QTextCharFormat f;
+    if(span.weight){f.setProperty(SpanWeight,span.weight);f.setFontWeight(span.weight);}
+    if(span.italic>=0){f.setProperty(SpanItalic,span.italic);f.setFontItalic(span.italic!=0);}
+    if(span.color.isValid()){f.setProperty(SpanColor,span.color);f.setForeground(span.color);}
+    return f;
+}
+QVector<rebuild::TextSpan> textSpans(const QTextDocument *doc){
+    QVector<rebuild::TextSpan> result;
+    for(auto block=doc->begin();block.isValid();block=block.next())
+        for(auto it=block.begin();!it.atEnd();++it){
+            const auto fragment=it.fragment();if(!fragment.isValid())continue;
+            const auto f=fragment.charFormat();
+            rebuild::TextSpan span;
+            span.start=fragment.position();span.length=fragment.length();
+            if(f.hasProperty(SpanWeight))span.weight=f.intProperty(SpanWeight);
+            if(f.hasProperty(SpanItalic))span.italic=f.intProperty(SpanItalic);
+            if(f.hasProperty(SpanColor))span.color=f.property(SpanColor).value<QColor>();
+            if(span.weight==0&&span.italic==-1&&!span.color.isValid())continue;
+            if(!result.isEmpty()){
+                auto &last=result.last();
+                if(last.start+last.length==span.start&&last.weight==span.weight&&
+                   last.italic==span.italic&&last.color==span.color){last.length+=span.length;continue;}
+            }
+            result.append(span);
+        }
+    return result;
+}
 
 // The inspector is a sibling above the canvas, not part of its layout.
 // Opening/closing it cannot resize the canvas or change its coordinate map.
@@ -1132,7 +1170,7 @@ void EditorWindow::positionTextEditor(){
     const QRect work=ui->canvas->geometry();
     const auto anchor=ui->canvas->canvasRect().topLeft()+ui->textAnchor*ui->canvas->zoom();
     const int w=qMin(384,qMax(0,work.width()-12));
-    const int h=qMin(320,qMax(0,work.height()-12));
+    const int h=qMin(360,qMax(0,work.height()-12));
     // Keep the insertion point on the other side of the editor whenever
     // possible. The panel is re-clamped when the window or focus mode changes.
     const int x=anchor.x()>work.width()/2.0?6:work.width()-w-6;
@@ -1202,7 +1240,25 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
     scroll->setWidget(body);layout->addWidget(scroll,1);
     auto *input=new QTextEdit;input->setObjectName("canvasTextInput");input->setAcceptRichText(false);
     input->setPlainText(initial.content);input->setPlaceholderText("Digite seu texto…");input->setMinimumHeight(58);input->setMaximumHeight(110);
+    for(const auto &span:initial.spans){
+        QTextCursor cursor(input->document());cursor.setPosition(span.start);
+        cursor.setPosition(span.start+span.length,QTextCursor::KeepAnchor);cursor.mergeCharFormat(spanFormat(span));
+    }
+    input->document()->clearUndoRedoStacks();
     bodyLayout->addWidget(input,1);
+    auto *spanRow=new QHBoxLayout;spanRow->setSpacing(4);
+    auto *spanBold=button("Negrito","textSpanBold"),*spanItalic=button("Itálico","textSpanItalic"),
+         *spanColor=button("Cor","textSpanColor"),*spanClear=button("Limpar","textSpanClear");
+    for(auto *control:{spanBold,spanItalic,spanColor,spanClear}){
+        control->setFocusPolicy(Qt::NoFocus);
+        control->setToolTip("Aplica apenas ao trecho selecionado no texto");
+        spanRow->addWidget(control);
+    }
+    bodyLayout->addLayout(spanRow);
+    const auto selectionControls=[=]{
+        for(auto *control:{spanBold,spanItalic,spanColor,spanClear})control->setEnabled(input->textCursor().hasSelection());
+    };
+    connect(input,&QTextEdit::selectionChanged,panel,selectionControls);selectionControls();
     auto *tabs=new QTabWidget;tabs->setObjectName("textStyleTabs");bodyLayout->addWidget(tabs);
     auto *fontPage=new QWidget;auto *fontLayout=new QFormLayout(fontPage);
     fontLayout->setContentsMargins(6,6,6,6);fontLayout->setSpacing(4);
@@ -1237,6 +1293,17 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
     auto *align=new QComboBox;align->setObjectName("textAlignment");align->addItems({"Esquerda","Centro","Direita"});align->setCurrentIndex(int(initial.alignment));
     auto *spacing=new QDoubleSpinBox;spacing->setObjectName("textLetterSpacing");spacing->setRange(-128,128);spacing->setValue(initial.letterSpacing);spacing->setSuffix(" px");
     auto *line=new QDoubleSpinBox;line->setObjectName("textLineSpacing");line->setRange(0.5,4);line->setSingleStep(0.1);line->setValue(initial.lineSpacing);
+    auto *direction=new QComboBox;direction->setObjectName("textWritingMode");
+    direction->addItems({"Horizontal","Vertical ←","Vertical →"});
+    direction->setToolTip("Colunas verticais da direita para a esquerda ou da esquerda para a direita");
+    direction->setCurrentIndex(int(initial.writingMode));
+    const auto alignmentLabels=[=]{
+        const bool vertical=direction->currentIndex()!=0;
+        align->setItemText(0,vertical?"Início":"Esquerda");
+        align->setItemText(2,vertical?"Fim":"Direita");
+    };
+    connect(direction,qOverload<int>(&QComboBox::currentIndexChanged),panel,alignmentLabels);alignmentLabels();
+    paragraphLayout->addRow("Escrita",direction);
     paragraphLayout->addRow("Alinhamento",align);paragraphLayout->addRow("Espaçamento",spacing);paragraphLayout->addRow("Entrelinhas",line);
 
     auto *backgroundPage=new QWidget;auto *backgroundLayout=new QFormLayout(backgroundPage);
@@ -1262,7 +1329,7 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
     actions->addStretch();actions->addWidget(cancel);actions->addWidget(apply);
     const auto previewFont=[=]{
         QFont f(font->currentText());f.setPixelSize(qBound(10,qRound(size->value()*ui->canvas->zoom()),54));
-        f.setWeight(static_cast<QFont::Weight>(weight->currentData().toInt()));f.setItalic(italic->isChecked());input->setFont(f);
+        f.setWeight(static_cast<QFont::Weight>(weight->currentData().toInt()));f.setItalic(italic->isChecked());input->document()->setDefaultFont(f);
     };
     connect(font,&QComboBox::currentTextChanged,panel,previewFont);
     connect(size,qOverload<double>(&QDoubleSpinBox::valueChanged),panel,previewFont);
@@ -1277,6 +1344,8 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
         result.letterSpacing=spacing->value();result.lineSpacing=line->value();
         result.backgroundColor=backgroundEnabled->isChecked()?*backgroundColor:QColor(Qt::transparent);
         result.marginX=marginX->value();result.marginY=marginY->value();
+        result.writingMode=rebuild::TextWritingMode(direction->currentIndex());
+        result.spans=textSpans(input->document());
         return result;
     };
     auto *previewTimer=new QTimer(panel);previewTimer->setSingleShot(true);previewTimer->setInterval(160);
@@ -1286,6 +1355,28 @@ void EditorWindow::editTextAt(QPointF position,bool forceNew,bool canvasHit){
         ui->canvas->reload(image);
     });
     const auto schedule=[=]{previewTimer->start();};
+    connect(spanBold,&QPushButton::clicked,panel,[=]{
+        auto cursor=input->textCursor();if(!cursor.hasSelection())return;
+        auto format=cursor.charFormat();rebuild::TextSpan span;
+        const int current=format.hasProperty(SpanWeight)?format.intProperty(SpanWeight):weight->currentData().toInt();
+        span.weight=current>=700?400:700;cursor.mergeCharFormat(spanFormat(span));schedule();
+    });
+    connect(spanItalic,&QPushButton::clicked,panel,[=]{
+        auto cursor=input->textCursor();if(!cursor.hasSelection())return;
+        auto format=cursor.charFormat();rebuild::TextSpan span;
+        const bool current=format.hasProperty(SpanItalic)?format.intProperty(SpanItalic)!=0:italic->isChecked();
+        span.italic=current?0:1;cursor.mergeCharFormat(spanFormat(span));schedule();
+    });
+    connect(spanColor,&QPushButton::clicked,panel,[=]{
+        auto cursor=input->textCursor();if(!cursor.hasSelection())return;
+        rebuild::TextSpan span;span.color=QColorDialog::getColor(colors->first,this,"Cor do trecho",QColorDialog::ShowAlphaChannel|QColorDialog::DontUseNativeDialog);
+        if(span.color.isValid()){cursor.mergeCharFormat(spanFormat(span));schedule();}
+    });
+    connect(spanClear,&QPushButton::clicked,panel,[=]{
+        auto cursor=input->textCursor();if(!cursor.hasSelection())return;
+        cursor.setCharFormat(QTextCharFormat());schedule();
+    });
+    connect(direction,qOverload<int>(&QComboBox::currentIndexChanged),panel,schedule);
     connect(input,&QTextEdit::textChanged,panel,schedule);
     connect(font,&QComboBox::currentTextChanged,panel,schedule);
     for(auto *control:{size,width,spacing,line,marginX,marginY})connect(control,qOverload<double>(&QDoubleSpinBox::valueChanged),panel,schedule);

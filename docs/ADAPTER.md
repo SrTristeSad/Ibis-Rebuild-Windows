@@ -155,9 +155,14 @@ pixel-selection transforms and alpha lock are rejected on text layers to
 prevent accidental source/projection divergence. Explicit
 `rasterizeTextLayer` discards the editable source and preserves the pixels.
 
-The initial API supports one uniform style per text object. Editable source
-is retained in memory and in independent project files; KRA interoperability, per-range formatting,
-text-on-path and automatic wrapping are not implemented yet.
+The base style applies to text unless overridden by a sorted, disjoint
+`TextSpan` range of UTF-16 source units (weight, italic, fill color/alpha).
+Spans render as nested native SVG tspans. `TextWritingMode` selects horizontal
+or upright vertical layout in either column direction using native SVG
+writing-mode properties. Newlines start new lines/columns; positions are
+explicit. Spans and writing mode are persisted in v8. KRA interoperability,
+font family/size/outline per range, text-on-path and automatic wrapping
+remain unimplemented.
 There is no interface dependency or change to the upstream tree.
 
 ## Native undo, redo and history

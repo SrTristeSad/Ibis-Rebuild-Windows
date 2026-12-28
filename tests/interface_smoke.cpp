@@ -35,6 +35,7 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QTextEdit>
+#include <QTextCursor>
 #include <QTabWidget>
 #include <QTimer>
 #include <QStandardPaths>
@@ -452,6 +453,10 @@ static int textWorkflowTest(){
     cancel()->click();settle();CHECK(!input()&&objects->itemText(2).contains("Primeiro balão")&&history->currentRow()==3);
     edit->click();settle();CHECK(input());
     input()->setPlainText("Terceiro balão");
+    auto cursor=input()->textCursor();cursor.setPosition(0);cursor.setPosition(8,QTextCursor::KeepAnchor);input()->setTextCursor(cursor);
+    auto *bold=window.findChild<QPushButton*>("textSpanBold"),*italic=window.findChild<QPushButton*>("textSpanItalic"),
+         *clear=window.findChild<QPushButton*>("textSpanClear");
+    CHECK(bold&&italic&&clear&&bold->isEnabled());bold->click();italic->click();clear->click();bold->click();italic->click();
     auto *tabs=window.findChild<QTabWidget*>("textStyleTabs");CHECK(tabs&&tabs->count()==4);
     tabs->setCurrentIndex(1);
     window.findChild<QDoubleSpinBox*>("textOutlineWidth")->setValue(2.5);
@@ -494,6 +499,16 @@ static int textWorkflowTest(){
     CHECK(three->fontWeight==600&&three->fontSize==36&&three->outlineWidth==2.5&&three->letterSpacing==2.5&&three->alignment==rebuild::TextAlignment::Center);
     CHECK(one->backgroundColor.alpha()==0&&two->backgroundColor.alpha()==0&&three->backgroundColor==QColor(Qt::white)&&three->marginX==14&&three->marginY==10);
     CHECK(QLineF(one->position,QPointF(140,180)).length()<2&&QLineF(one->position,three->position).length()>30);
+    CHECK(one->spans.isEmpty()&&two->spans.isEmpty()&&three->spans.size()==1);
+    CHECK(three->spans[0].start==0&&three->spans[0].length==8&&three->spans[0].weight==700&&three->spans[0].italic==1);
+    // Re-edit a committed span, change direction and save again.
+    edit->click();settle();CHECK(input()&&input()->toPlainText()=="Terceiro balão");
+    auto *writing=window.findChild<QComboBox*>("textWritingMode");CHECK(writing&&writing->currentIndex()==0);
+    writing->setCurrentIndex(1);settle(300);apply()->click();settle();CHECK(!input());
+    save->trigger();settle();doc=rebuild::Document::openProject(path);CHECK(doc);
+    const auto vertical=doc->textObject(1,2);
+    CHECK(vertical&&vertical->writingMode==rebuild::TextWritingMode::VerticalRightToLeft&&vertical->spans.size()==1);
+    CHECK(vertical->spans[0].length==8&&vertical->spans[0].weight==700&&vertical->spans[0].italic==1);
     std::fprintf(stderr,"PASS text_workflow\n");return 0;
 }
 int main(int argc,char **argv){

@@ -111,8 +111,13 @@ aprovação dos fluxos de uso pelo criador.
   confirmar ou cancelar o rascunho primeiro. Fundo oferece cor com alfa e
   margens horizontais/verticais, com prévia nativa e transformação conjunta.
   O menu contextual Ordem move o objeto dentro da camada vetorial (um nível
-  ou para os extremos), com desfazer/refazer. Não há ainda escrita
-  vertical nem formatação por trecho.
+  ou para os extremos), com desfazer/refazer. Em Parágrafo, Escrita permite
+  horizontal ou colunas verticais com caracteres em pé (da direita para
+  a esquerda ou vice-versa). Selecione caracteres no campo de texto para
+  aplicar negrito, itálico ou cor só ao trecho; Limpar restaura o estilo
+  geral nesse trecho. Fonte/tamanho/contorno continuam globais ao objeto.
+  Os estilos e a direção persistem no projeto v8; quebra automática e
+  formatação de fonte/tamanho por trecho ainda não estão implementadas.
 - Duplicar camadas preserva pixels, propriedades e objetos de texto
   editáveis independentes. Limpar pixels respeita a seleção e bloqueio alfa;
   há modos de mesclagem adicionais do motor, com labels em português.

@@ -101,5 +101,7 @@ and select a closed shape's interior as a native raster selection.
 Version 6 adds editable cubic Bézier paths with independent tangent handles.
 Version 7 adds optional text backgrounds and margins with native vector
 rendering. Text and shapes can be reordered within a vector layer, with
-undo/redo. Projects using only older features retain their earlier format.
+undo/redo. Version 8 adds native upright vertical writing and selected
+text-range weight, italic and color overrides. Projects using only older
+features retain their earlier format.
 Permanent panel-linked masks and arbitrary SVG import/editing remain open.
