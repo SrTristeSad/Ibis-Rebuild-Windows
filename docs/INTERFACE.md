@@ -442,8 +442,7 @@ a substituição por ponta, extremidades, afinamento e histórico.
 
 Em Formas, escolha Reta, Retângulo, Círculo, Polígono, Seta fina, Elipse
 ou Retângulo arredondado. Arraste com Pincel ou Borracha. A guia mostra
-o contorno e o gesto grava pixels na camada raster ativa em uma única
-etapa de histórico. Livre restaura o desenho manual. A seleção e o bloqueio
+o contorno e confirma a forma em uma única etapa de histórico. Livre restaura o desenho manual. A seleção e o bloqueio
 de alfa seguem as regras do pincel e da borracha.
 
 Há preenchimento com cor atual ou independente, suavização do preenchimento,
@@ -459,8 +458,7 @@ até 128 pontos. Em Bézier, arraste ao inserir para definir as tangentes
 simétricas. Backspace remove o último ponto, Esc cancela e Enter, clique
 duplo ou botão direito conclui. As alças aparecem durante a construção.
 Balão usa o retângulo do arraste, com cauda inferior à esquerda.
-A confirmação grava pixels na camada raster em uma etapa de histórico.
-Os pontos não permanecem editáveis após confirmar. O preenchimento de
+A confirmação segue a opção Manter forma editável. O preenchimento de
 um caminho aberto liga as pontas pela reta entre elas.
 
 No modo Livre, ative Forma inteligente. Faça o gesto e mantenha a ponta
@@ -476,3 +474,31 @@ muito longos em relação ao tamanho do desenho ficam livres.
 
 O teste --native-smoke verifica cliques e tangentes, confirmação e cancelamento,
 histórico, cauda do balão, pausa, traço livre e prioridade entre círculo e elipse.
+
+### Editar formas confirmadas
+
+Em Formas, **Manter forma editável** vem habilitado. Ao confirmar uma forma
+com Pincel, o Paint usa a camada vetorial ativa ou cria uma camada **Formas**
+acima da camada raster. Novos objetos reutilizam a camada Formas imediatamente
+acima se ela estiver visível e desbloqueada. O pincel continua na camada de
+origem. A geometria reconhecida pela Forma inteligente também é preservada.
+
+Em **Vetor**, clique no contorno ou no preenchimento de uma forma para
+selecioná-la. Arraste o objeto, um vértice ou uma alça de Bézier. Esc cancela
+o arraste. Atributos da forma altera as cores e a espessura. Os comandos
+permitem espelhar, mudar a ordem, excluir, converter em curva ou polilinha,
+abrir e fechar contornos. Simplificar remove vértices próximos da reta em
+segmentos sem tangentes. A borracha vetorial aceita Linha inteira. O corte
+até a interseção, a seleção múltipla e os estilos de bico ainda estão pendentes.
+
+Objetos e subcaminhos cúbicos são salvos por camada e por quadro. Projetos
+com objetos usam PaintInterface-project-3 e requerem esta versão ou posterior.
+O leitor continua aceitando as versões 1 e 2. Não há vetorização retroativa
+de pixels. Com a opção desligada, Traçar com o pincel, seleção raster, alfa
+bloqueado ou Borracha, use uma camada raster. O resultado nesses casos é
+pintura em pixels. A projeção nativa aceita até 8192 pixels por eixo e traço
+até 512 px. A prévia durante o arraste usa Qt.
+
+O teste --native-smoke confirma duas formas na mesma camada, altera a
+tangente de uma sem modificar a outra, move vértice e objeto, verifica
+ordem, cores, histórico, bloqueio e reedição após importar um .paintproj.
