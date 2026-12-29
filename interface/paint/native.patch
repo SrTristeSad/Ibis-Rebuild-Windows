@@ -1902,7 +1902,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +7311,1107 @@
+@@ -6245,6 +7311,1144 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -1919,6 +1919,43 @@
 +        const auto painted=activeRaster();
 +        if(nativeRaster.commits!=1||painted.isNull()||painted.pixelColor(64,64).alpha()<240)return nativeFailure(__LINE__);
 +        selectTool(5);sizeBox->setValue(12);opacityBox->setValue(100);
++        {
++            const auto saved=optionValues;
++            for(int toolId:{5,4}){
++                selectTool(toolId);
++                brushPanel();
++                if(!optionWindow)return nativeFailure(__LINE__);
++                auto* previewLabel=optionWindow->findChild<QLabel*>("nativeTipPreview");
++                auto* scroll=optionWindow->findChild<QScrollArea*>("brushScroll");
++                if(!previewLabel||!scroll)return nativeFailure(__LINE__);
++                const auto initial=previewLabel->pixmap().toImage();
++                const QString tab=toolId==5?"Textura":"Tipo";
++                for(auto* button:optionWindow->findChildren<QPushButton*>("brushTab"))
++                    if(button->text()==tab)button->click();
++                QComboBox* texture=nullptr;
++                for(auto* box:scroll->widget()->findChildren<QComboBox*>())
++                    if(box->accessibleName()=="Padrão de textura")texture=box;
++                if(!texture||initial.isNull())return nativeFailure(__LINE__);
++                texture->setCurrentIndex(2);
++                if(previewLabel->pixmap().toImage()==initial)return nativeFailure(__LINE__);
++                texture->setCurrentIndex(0);
++                if(toolId==4){
++                    QComboBox* type=nullptr;
++                    for(auto* box:scroll->widget()->findChildren<QComboBox*>())
++                        if(box->findText("Água")==1)type=box;
++                    if(!type)return nativeFailure(__LINE__);
++                    type->setCurrentIndex(1);
++                    const auto dry=previewLabel->pixmap().toImage();
++                    for(auto* spin:scroll->widget()->findChildren<QSpinBox*>())
++                        if(spin->accessibleName()=="Umidade")spin->setValue(100);
++                    if(previewLabel->pixmap().toImage()==dry)return nativeFailure(__LINE__);
++                }
++                closePanel();
++                if(activeRaster()!=painted||nativeRaster.commits!=1)return nativeFailure(__LINE__);
++            }
++            selectTool(5);optionValues=saved;
++            fprintf(stderr,"PASS Mono, Water and eraser panel previews without document edits\n");
++        }
 +        if(!beginRasterGesture({0,-16}))return nativeFailure(__LINE__);
 +        finishRasterGesture({0,16});
 +        if(nativeRaster.commits!=2||activeRaster().pixelColor(64,64).alpha()>10)return nativeFailure(__LINE__);
@@ -3010,25 +3047,7 @@
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -6848,6 +9015,17 @@
-             if(b->text()=="Tipo")return smokeFailure(__LINE__);if(b->text()=="Textura")textureTab=b;
-         }
-         if(!textureTab)return smokeFailure(__LINE__);textureTab->click();QApplication::processEvents();
-+        {
-+            auto* sample=optionWindow->findChild<QLabel*>("nativeTipPreview");
-+            auto* scroll=optionWindow->findChild<QScrollArea*>("brushScroll");
-+            auto* texture=scroll?scroll->widget()->findChild<QComboBox*>():nullptr;
-+            if(!sample||!texture||texture->count()<3)return smokeFailure(__LINE__);
-+            const auto before=sample->pixmap().toImage();
-+            const int original=texture->currentIndex();
-+            texture->setCurrentIndex(original==2?0:2);
-+            if(before.isNull()||sample->pixmap().toImage()==before)return smokeFailure(__LINE__);
-+            texture->setCurrentIndex(original);
-+        }
-         quickToggle->click();if(activeTool!=4||sizeBox->value()!=savedBrushSize||opacityBox->value()!=savedBrushOpacity||activePanel=="Borrachas")return smokeFailure(__LINE__);
-         quickToggle->click();if(activeTool!=5||sizeBox->value()!=19.5||opacityBox->value()!=76)return smokeFailure(__LINE__);
-         quickToggle->click();if(activeTool!=4)return smokeFailure(__LINE__);
-@@ -7068,6 +9246,7 @@
+@@ -7068,6 +9272,7 @@
  };
  
  int main(int argc,char** argv){
@@ -3036,7 +3055,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +9461,15 @@
+@@ -7282,6 +9487,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();
