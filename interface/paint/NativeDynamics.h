@@ -4,6 +4,7 @@
 #include <rebuild/BrushVariation.h>
 #include <rebuild/StrokeProfile.h>
 #include <rebuild/WaterBrush.h>
+#include <rebuild/DoubleBrush.h>
 #include <QRandomGenerator>
 #include <QVariantMap>
 #include <QTabletEvent>
@@ -24,6 +25,7 @@ class NativeDynamics {
 
     rebuild::StrokeProfile profile;
     rebuild::WaterBrush water;
+    rebuild::DoubleBrush dual;
     bool live()const{return !after&&(strength||fast);}
     bool deferred()const{return (after&&strength)||fadeStart||fadeEnd||profile.needsLength();}
     double taper(double distance)const{
@@ -120,6 +122,15 @@ class NativeDynamics {
     }
     QRect imprint(QPointF pos,double radius,double alpha,double a,double softness){
         if(radius<=0||alpha<=0)return {};
+        auto dirty=deposit(pos,radius,alpha,a,softness,false);
+        if(dual.active()&&dual.size>0)
+            dirty|=deposit(pos+dual.offset,dual.radius(radius),alpha,a,softness,true);
+        return dirty;
+    }
+    QRect deposit(QPointF pos,double radius,double alpha,double a,double softness,bool shadow){
+        auto &target=shadow?dual.shadow:mask;
+        auto &ranks=shadow?dual.priority:priority;
+        const bool useTexture=!shadow||dual.textured;
         const QPointF offset=(pos-origin)*movement;
         const double c=std::cos(a),s=std::sin(a);
         const double sx=1/std::max(.05,1-std::max(0.,aspect));
@@ -127,8 +138,8 @@ class NativeDynamics {
         const QRect area=QRectF(pos.x()-radius-.5,pos.y()-radius-.5,2*radius+1,2*radius+1)
             .toAlignedRect().intersected(mask.rect());
         for(int y=area.top();y<=area.bottom();++y){
-            auto *row=mask.scanLine(y);
-            auto *rank=priority.isNull()?nullptr:priority.scanLine(y);
+            auto *row=target.scanLine(y);
+            auto *rank=ranks.isNull()?nullptr:ranks.scanLine(y);
             auto *pigment=water.active()?water.row(y):nullptr;
             const auto *selected=pigment&&!selection.isNull()?selection.constScanLine(y):nullptr;
             for(int x=area.left();x<=area.right();++x){
@@ -166,7 +177,7 @@ class NativeDynamics {
                     if(score<=rank[x])continue;
                     rank[x]=uchar(score);
                 }
-                const auto value=uchar(qRound(255*coverage*alpha*surface(x,y,offset)));
+                const auto value=uchar(qRound(255*coverage*alpha*(useTexture?surface(x,y,offset):1.)));
                 const auto previous=row[x];
                 row[x]=rank?value:profile.combine(previous,value);
                 if(pigment&&value&&(rank||value>=previous||row[x]>previous))
@@ -181,11 +192,14 @@ public:
     }
     bool active()const{return !mask.isNull();}
     const QImage &coverage()const{return mask;}
-    const QImage &waterInk()const{return water.pixels();}
+    bool colored()const{return water.active()||dual.active();}
+    QImage coloredInk()const{
+        return dual.active()?dual.render(mask,selection,mask.rect()):water.pixels();
+    }
     bool begin(QSize size,double width,const QString &key,const QVariantMap &settings,
                const QVariantList &curve,bool pen,bool blur,const QImage &image,const QImage &selected,double screenPixelsPerPixel,
                const QString &stabilizer,const QString &fade,
-               const QImage &paintLayer={},QRgb paintColor=0){
+               const QImage &paintLayer={},QRgb paintColor=0,QRgb bodyColor=0){
         *this=NativeDynamics{};
         const auto number=[&](const QString &name,int initial){
             return settings.value(key+name,initial).toInt();
@@ -302,8 +316,16 @@ public:
             const double mix=percent("4.mix",0),wet=percent("4.wet",0),drag=percent("4.drag",0);
             if((mix||wet||drag)&&!water.begin(paintLayer,paintColor,mix,wet,drag))return false;
         }
+        if(!paintLayer.isNull()&&number("4.type",0)==2){
+            const bool chooseShadow=number("4.shadowColor",0);
+            if(!dual.begin(size,chooseShadow?bodyColor:paintColor,chooseShadow?paintColor:qRgb(0,0,0),
+                diameter,std::clamp(number("4.shadowSize",100),0,100),number("4.absoluteShadow",0),
+                std::clamp(number("4.shadowAngle",45),-180,180),std::clamp(number("4.shadowDistance",25),0,100),
+                number("4.shadowTexture",0),texture&&textureAmount&&movement&&profile.blend==Blend::Maximum))
+                return false;
+        }
         spaced=water.active()||spacing!=.05||profile.edge.jitter||variation.enabled()||capSpacing||profile.blend!=Blend::Maximum;
-        if(!spaced&&!multisample&&!profile.edge.active()&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
+        if(!dual.active()&&!spaced&&!multisample&&!profile.edge.active()&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
            !aspect&&!speedSize&&!speedOpacity&&!speedBlur&&!live()&&!deferred())return true;
         if(texture&&textureAmount&&movement&&profile.blend==Blend::Maximum){
             priority=QImage(size,QImage::Format_Alpha8);
@@ -344,7 +366,7 @@ public:
         // Recognition replaces the freehand preview, including texture ranks.
         mask.fill(0);
         if(!priority.isNull())priority.fill(0);
-        water.reset();
+        water.reset();dual.clear();
         dabIndex=0;remaining=0;
         speedSize=speedOpacity=speedBlur=edgeSpeed=0;
         // Generated contours use the tip profile, not freehand stabilization.
@@ -397,7 +419,7 @@ public:
         // pressure and input timestamps, including on a two-point stroke.
         mask.fill(0);
         if(!priority.isNull())priority.fill(0);
-        water.reset();
+        water.reset();dual.clear();
         started=false;speed=heading=traveled=0;dabIndex=0;remaining=0;
         pathLength=0;
         if(fadeStart||fadeEnd||profile.needsLength()){
@@ -455,6 +477,8 @@ private:
 public:
     void preview(QImage &out,const QImage &base,const QRect &dirty,QColor color,bool erase,bool lock)const{
         if(dirty.isEmpty())return;
+        const auto colors=dual.active()?dual.render(mask,selection,dirty):water.pixels();
+        if(colored()&&colors.isNull())return;
         QImage ink(dirty.size(),QImage::Format_ARGB32_Premultiplied);
         if(ink.isNull())return;
         for(int y=0;y<ink.height();++y){
@@ -462,8 +486,8 @@ public:
             auto *row=reinterpret_cast<QRgb*>(ink.scanLine(y));
             for(int x=0;x<ink.width();++x){
                 const int u=x+dirty.x();
-                if(water.active()){
-                    const QRgb pixel=reinterpret_cast<const QRgb*>(water.pixels().constScanLine(v))[u];
+                if(colored()){
+                    const QRgb pixel=reinterpret_cast<const QRgb*>(colors.constScanLine(dual.active()?y:v))[dual.active()?x:u];
                     row[x]=qPremultiply(qRgba(qRed(pixel),qGreen(pixel),qBlue(pixel),
                         (qAlpha(pixel)*color.alpha()+127)/255));
                     continue;

@@ -624,3 +624,23 @@ Em formas raster, Traçar com o pincel aplica Água ao contorno e mantém
 o preenchimento separado. O teste --native-smoke compara as cores,
 a diluição e os sentidos do arrasto, além de verificar seleção, bloqueio
 de alfa, prévia, cancelamento, histórico e contorno.
+
+### Pincel Duplo no Paint
+
+Em Pincel → Tipo → Duplo, a barra de cores controla o corpo e a sombra
+é preta. Ative Selecionar cor da sombra para usar a cor da barra na sombra
+e escolher o corpo em Cor do corpo. A amostra no painel usa a mesma
+composição do canvas, com espessura de demonstração limitada a 32 px.
+
+- Tamanho da sombra acompanha o diâmetro de cada marca em porcentagem.
+  Tamanho absoluto da sombra troca a unidade para pixels do raster.
+- Distância usa uma porcentagem da espessura de referência. O ângulo é
+  medido no sentido horário a partir da direita. Uma ponta sem ajustes
+  começa com sombra a 45°, distância de 25% e tamanho de 100%.
+- Textura na sombra aplica o padrão ativo também à sombra.
+
+O corpo inteiro fica acima da sombra. Seleção e opacidade atuam uma vez
+sobre a composição. Um único desfazer reverte as duas partes. Em formas
+raster, Traçar com o pincel aplica Duplo ao contorno. O teste --native-smoke
+verifica cores, posição, tamanho, textura, sobreposição, prévia, seleção,
+contorno e histórico.
