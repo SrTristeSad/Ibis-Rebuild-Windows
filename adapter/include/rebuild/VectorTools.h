@@ -45,6 +45,81 @@ inline double fraction(QLineF line,QPointF p){
     const auto v=line.p2()-line.p1();
     return std::clamp(QPointF::dotProduct(v,p-line.p1())/std::max(1e-20,QPointF::dotProduct(v,v)),0.,1.);
 }
+// Split the actual cubic, including the last-to-first segment of a closed path.
+// Return the new anchor index so the next drag can edit it immediately.
+inline int insertVertex(GeometrySettings &g,int index,double t){
+    auto &nodes=g.curveNodes;
+    if(index<0||index>=segments(g)||nodes.size()>=128||!(t>0&&t<1))return -1;
+    const auto c=segment(g,index);
+    const auto halves=c.split(t);
+    const QPointF p=halves.first.d;
+    if(QLineF(c.a,p).length()<.01||QLineF(p,c.d).length()<.01)return -1;
+    CurveNode middle{p,p,p};
+    if(c.a!=c.b||c.c!=c.d){
+        nodes[index].outgoing=halves.first.b;
+        nodes[(index+1)%nodes.size()].incoming=halves.second.c;
+        middle.incoming=halves.first.c;
+        middle.outgoing=halves.second.b;
+    }
+    nodes.insert(index+1,middle);
+    return index+1;
+}
+inline bool removeVertex(GeometrySettings &g,int k){
+    auto &nodes=g.curveNodes;
+    const int n=int(nodes.size());
+    if(k<0||k>=n||n<=(g.curveClosed?3:2))return false;
+    if(g.curveClosed||(k>0&&k+1<n)){
+        auto &a=nodes[(k+n-1)%n],&b=nodes[k],&c=nodes[(k+1)%n];
+        // Recover an exact split if the two halves still match. Otherwise
+        // retain the user's handles on the two surviving neighbours.
+        const double left=QLineF(b.incoming,b.anchor).length();
+        const double right=QLineF(b.anchor,b.outgoing).length();
+        if(left>1e-8&&right>1e-8){
+            const double t=left/(left+right);
+            const Cubic joined{a.anchor,a.anchor+(a.outgoing-a.anchor)/t,
+                               c.anchor+(c.incoming-c.anchor)/(1-t),c.anchor};
+            const auto halves=joined.split(t);
+            if(QLineF(halves.first.d,b.anchor).length()<1e-6&&
+               QLineF(halves.first.c,b.incoming).length()<1e-6&&
+               QLineF(halves.second.b,b.outgoing).length()<1e-6){
+                a.outgoing=joined.b;c.incoming=joined.c;
+            }
+        }
+    }
+    nodes.removeAt(k);
+    return true;
+}
+enum class PathEdit { Simplify,Open,Close,Polyline,Smooth };
+inline void editPath(GeometrySettings &g,PathEdit edit,double tolerance,double angle){
+    auto &nodes=g.curveNodes;
+    const int count=int(nodes.size());
+    switch(edit){
+    case PathEdit::Simplify:
+        for(int k=g.curveClosed?count-1:count-2;k>0&&nodes.size()>(g.curveClosed?3:2);--k){
+            const int next=(k+1)%nodes.size();
+            const auto a=nodes[k-1].anchor,b=nodes[k].anchor,c=nodes[next].anchor;
+            if(nodes[k].incoming!=b||nodes[k].outgoing!=b||nodes[k-1].outgoing!=a||nodes[next].incoming!=c)continue;
+            const double turn=QLineF(a,b).angleTo(QLineF(b,c));
+            const QLineF chord(a,c);
+            if(std::min(turn,360-turn)<=angle&&QLineF(b,chord.pointAt(fraction(chord,b))).length()<=tolerance)
+                nodes.removeAt(k);
+        }
+        break;
+    case PathEdit::Open:g.curveClosed=false;break;
+    case PathEdit::Close:if(count>=3)g.curveClosed=true;break;
+    case PathEdit::Polyline:
+        for(auto &n:nodes)n.incoming=n.outgoing=n.anchor;
+        break;
+    case PathEdit::Smooth:
+        for(int k=0;k<count;++k){
+            auto &n=nodes[k];
+            const auto left=k?nodes[k-1].anchor:g.curveClosed?nodes.last().anchor:n.anchor;
+            const auto right=k+1<count?nodes[k+1].anchor:g.curveClosed?nodes.first().anchor:n.anchor;
+            n.incoming=n.anchor-(right-left)/6;n.outgoing=n.anchor+(right-left)/6;
+        }
+        break;
+    }
+}
 // A visit at a vertex needs both neighbouring directions. The four rays
 // alternate at a crossing, but not at a bounce, overlap or open endpoint.
 inline bool crosses(const QVector<Edge> &edges,int i,int j,QPointF p,bool closed){

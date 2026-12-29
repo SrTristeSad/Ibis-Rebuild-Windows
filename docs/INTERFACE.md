@@ -511,7 +511,16 @@ atingidas na mesma camada. Ctrl ou Shift + clique alterna uma forma.
 Arraste um contorno selecionado para mover o grupo. Esc cancela o movimento.
 Atributos da forma altera apenas o atributo escolhido no grupo. É possível
 espelhar, excluir ou mudar a ordem do grupo, preservando a ordem relativa.
-Para editar um vértice, selecione somente uma forma.
+Simplificar, converter em curva ou polilinha, abrir e fechar contornos
+também funcionam em grupo. Desfazer reverte o comando inteiro.
+
+Para editar um vértice, selecione somente uma forma. Dê duplo clique no
+traço com Selecionar vetor para acrescentar um ponto sem mudar o desenho.
+Em Editar vértices → Comandos dos vértices, Inserir vértice divide ao meio
+o segmento seguinte ao ponto selecionado (o anterior no fim de um caminho
+aberto). O limite é 128 pontos por caminho. Excluir vértices selecionados
+recupera as alças da cúbica original quando as duas metades ainda coincidem
+com a divisão e a tangente no ponto é não nula.
 
 Na Borracha vetorial, escolha Até a interseção e clique no trecho.
 O corte considera cruzamentos das linhas centrais com outros caminhos
