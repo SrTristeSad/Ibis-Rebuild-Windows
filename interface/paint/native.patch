@@ -13,6 +13,24 @@
  #include "raster_region.hpp"
  #include "raster_stroke.hpp"
  #include "layer_blend_qt.hpp"
+@@ -312,8 +320,7 @@
+     }
+ };
+ 
+-// Editable, session-only UI text objects. The eventual document engine owns
+-// real text layers, undo history, serialization and export.
++// Editable cel data shared by history, the gallery and the native projection.
+ struct TextDraft {
+     int id=0;QString content,family="Segoe UI",fontStyle="Regular";
+     int size=24,alignment=0,letterSpacing=0,rowSpacing=0,outlineWidth=0,marginX=0,marginY=0,backgroundOpacity=0;
+@@ -371,6 +378,7 @@
+     QColor border=Qt::black,fill=Qt::white;
+     int thickness=4,fillOpacity=0;
+ };
++#include "NativeVectors.h"
+ QPolygonF clipFrame(const QPolygonF& polygon,QPointF origin,QPointF normal,qreal gap){
+     QPolygonF result;
+     for(int i=0;i<polygon.size();++i){
 @@ -774,7 +782,15 @@
          setSelection(mask);
      }
@@ -30,7 +48,15 @@
          lassoPoints.clear();lassoDragging=false;update();
      }
      QImage opacitySelection()const{
-@@ -893,7 +909,11 @@
+@@ -850,6 +866,7 @@
+         }
+         update();if(frameSelectionChanged)frameSelectionChanged();
+     }
++    mutable NativeVectors nativeVectors;
+     QVector<TextDraft> textDrafts;int selectedText=-1,textDragMode=0;
+     bool textEditing=false;QPointF textDragStart,textInitialCenter;double textInitialScale=1,textInitialRotation=0;
+     std::function<void(int)> textSelected;std::function<void(QPointF)> textEmptyClicked;
+@@ -893,7 +910,11 @@
      }
      void reset(){zoom=1;angle=0;pan={};update();if(changed)changed();}
      void resizeEvent(QResizeEvent* e) override {QWidget::resizeEvent(e);if(resized)resized();}
@@ -42,7 +68,7 @@
          auto image=rasterImage(id);
          if(!colorMode||image.isNull())return image;
          if(id==previewLayerId&&!monochromeImage.isNull())return monochromeImage;
-@@ -915,7 +935,7 @@
+@@ -915,7 +936,7 @@
      mutable QVector<quint64> stackKeys;
      QImage compositeStack(QSize size,bool includeMaterials=true)const{
          if(!doc||!size.isValid()||qint64(size.width())*size.height()>64000000)return {};
@@ -51,7 +77,17 @@
          QVector<quint64> key;
          if(cacheable){key<<quint64(size.width())<<quint64(size.height())<<quint64(doc->width)<<quint64(doc->height)<<quint64(colorMode);
              for(const auto& layer:doc->layers){key<<quint64(layer.id)<<quint64(layer.visible)<<quint64(layer.opacity)<<quint64(layer.clip)<<quint64(layer.blend)<<quint64(rasterImage(layer.id).cacheKey());}
-@@ -1043,7 +1063,10 @@
+@@ -950,6 +971,9 @@
+             const auto composite=compositeStack(QSize(std::max(1,qRound(w*scale)),std::max(1,qRound(h*scale))),includeMaterials);
+             if(!composite.isNull())p.drawImage(r,composite);
+         }else{stackCache=QImage();stackKeys.clear();for(const auto& layer:doc->layers)if(layer.visible&&layer.opacity>0){p.save();p.setOpacity(p.opacity()*layer.opacity/100.0);drawLayerContent(p,r,layer,includeMaterials);p.restore();}}
++        const auto vectors=nativeVectors.projection(*this);
++        if(!vectors.isNull()){p.drawImage(r,vectors);return;}
++        // Preserve the original Paint path for drafts outside native limits.
+         for(const auto& frame:frameDrafts){
+             QColor fill=displayColor(frame.fill);fill.setAlpha(frame.fillOpacity*255/100);
+             p.setBrush(fill);p.setPen(frame.thickness?QPen(displayColor(frame.border),frame.thickness,Qt::SolidLine,Qt::SquareCap,Qt::MiterJoin):QPen(Qt::NoPen));
+@@ -1043,7 +1067,10 @@
          if(!animationPlaybackImage.isNull()){p.drawImage(r,animationPlaybackImage);p.restore();return;}
          for(const auto& ghost:animationGhosts){p.save();p.setOpacity(ghost.second);p.drawImage(r,ghost.first);p.restore();}
          for(const auto& image:animationUnderlays)p.drawImage(r,image);
@@ -63,7 +99,22 @@
          if(frameCreationPreviewActive){
              const auto& f=frameCreationPreview;p.save();p.setBrush(Qt::NoBrush);p.setPen(f.thickness?QPen(f.border,f.thickness):QPen(Qt::NoPen));p.drawPolygon(f.vertices);p.restore();
          }
-@@ -1636,6 +1659,8 @@
+@@ -1259,6 +1286,14 @@
+                 else if(QLineF(local,g.bounds.bottomRight()).length()<=d*2){textDragMode=2;hit=true;}
+             }
+             if(!hit){
++                const int index=nativeVectors.hit(*this,point);
++                if(index>=0){
++                    const bool changed=selectedText!=index;selectedText=index;hit=true;
++                    if(changed&&textSelected)textSelected(index);
++                    textDragMode=1;
++                }
++            }
++            if(!hit){
+                 for(int i=int(textDrafts.size())-1;i>=0;--i){
+                     const auto& t=textDrafts[i];const QPointF local=textTransform(t).inverted().map(point);
+                     const auto g=textDraftGeometry(t);const qreal pad=8/(viewScale()*t.scale);
+@@ -1636,6 +1671,8 @@
          if(activePanel=="Conta-gotas"){canvas->cancelEyedropper();if(eyedropperLayerTarget)eyedropperLayerTarget->hide();}
          dock->hide();if(layerWindow)layerWindow->hide();if(optionWindow)optionWindow->hide();activePanel.clear();
          if(filterMode){
@@ -72,7 +123,7 @@
              filterMode=false;updateAnimationVisibility();canvas->rulersSuppressed=false;canvas->update();canvas->lassoSelecting=activeTool==2;canvas->wandSelecting=activeTool==1;canvas->brushQuickEyedropper=activeTool==4;canvas->eyedropperActive=activeTool==13;
              if(!keepFilterOptions){
                  for(auto it=optionValues.begin();it!=optionValues.end();){
-@@ -1995,7 +2020,7 @@
+@@ -1995,7 +2032,7 @@
          const int id=gallery.add(name.toStdWString(),false,w,h);if(!loadProjectData(id,o)){gallery.items.pop_back();return false;}refreshGallery();return true;
      }
      QString galleryPath()const{return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/gallery.json";}
@@ -81,7 +132,7 @@
      void saveGallery(){
          if(!persistentSession()||!galleryReady||galleryStorageBlocked)return;if(pages->currentWidget()==editor)rememberCurrentArtwork();QJsonArray entries;
          for(const auto& a:gallery.items){QJsonObject item{{"id",a.id},{"parent",a.parent},{"folder",a.folder},{"name",QString::fromStdWString(a.name)},{"trash",bool(gallery.trash.count(a.id))}};if(!a.folder)item["project"]=projectData(a.id);entries.append(item);}
-@@ -2043,7 +2068,11 @@
+@@ -2043,7 +2080,11 @@
          auto* g=button("A minha galeria","images",true);g->setFixedSize(242,84);g->setIconSize({30,30});actions->addWidget(g);
          actions->addStretch();l->addSpacing(28);l->addLayout(actions);
          connectButton(g,[this]{openGallery();});
@@ -94,7 +145,7 @@
      }
      void buildGallery(){
          galleryPage=block("gallery");galleryPage->setAcceptDrops(true);auto* l=col(galleryPage,0,0);
-@@ -3437,11 +3466,22 @@
+@@ -3437,11 +3478,22 @@
      }
      void editLayerPreview(int op){
          const int id=document.active;if(document.get(id).locked)return;
@@ -120,7 +171,7 @@
              canvas->setRasterImage(id,image);edited=true;
          }
          for(auto& mat:canvas->materialLayers)if(mat.layerId==id){
-@@ -3461,8 +3501,15 @@
+@@ -3461,8 +3513,15 @@
          const int id=document.active;
          if(document.get(id).locked||(refresh&&document.get(id).alpha))return;
          if(auto image=canvas->rasterImage(id);!image.isNull()){
@@ -138,7 +189,7 @@
          }
          if(canvas->selectionMask.isNull()||!refresh)for(int i=int(canvas->materialLayers.size())-1;i>=0;--i)if(canvas->materialLayers[i].layerId==id)canvas->materialLayers.removeAt(i);
          if(refresh)updateLayers();
-@@ -3486,7 +3533,14 @@
+@@ -3486,7 +3545,14 @@
          auto size=canvas->rasterResolution();
          for(int id:{top.id,bottom.id}){const auto pixels=canvas->rasterImage(id);if(qint64(pixels.width())*pixels.height()>qint64(size.width())*size.height())size=pixels.size();}
          auto result=emptySelectionMask(size);if(result.isNull())return false;
@@ -154,7 +205,7 @@
              p.setOpacity(top.opacity/100.0);p.drawImage(result.rect(),canvas->rasterImage(top.id));}
          document.active=top.id;document.erase();document.active=bottom.id;canvas->removeRasterImage(top.id);
          canvas->setRasterImage(bottom.id,result);document.get(bottom.id).opacity=100;
-@@ -4000,31 +4054,46 @@
+@@ -4000,31 +4066,46 @@
      bool copySelection(bool cut){
          if(!selectionRasterAvailable()||activeRaster().isNull()){notice("A camada atual não tem imagem raster na prévia.");return false;}
          if(cut&&(document.get(document.active).locked||document.get(document.active).alpha)){notice("Camada bloqueada.");return false;}
@@ -214,7 +265,7 @@
      }
      void pasteSelectionPanel(){
          const QImage image=QApplication::clipboard()->image();
-@@ -4038,8 +4107,15 @@
+@@ -4038,8 +4119,15 @@
          connectButton(apply,[this]{
              if(!selectionRasterAvailable()||document.get(document.active).locked){closePanel();return;}
              QImage target=canvas->rasterForEdit(document.active);
@@ -232,7 +283,7 @@
          });showPanel("Colar",w,330);
      }
      void expandSelectionPanel(){
-@@ -4110,8 +4186,17 @@
+@@ -4110,8 +4198,17 @@
          const bool unpainted=optionValues.value(k+"unpainted",false).toBool();
          const QImage source=canvas->renderSelectionSource(false,layer<0&&!alphaOnly&&!unpainted,layer);
          if(source.isNull()||!canvas->artworkRect().contains(point))return {};
@@ -251,7 +302,7 @@
          if(!connected||mask.isNull())return mask;
          const int w=mask.width(),h=mask.height();
          paint::raster::Mask bytes(std::size_t(w)*h);
-@@ -4135,10 +4220,15 @@
+@@ -4135,10 +4232,15 @@
      }
      QImage polygonRegion(const QPolygonF& polygon)const{
          if(polygon.size()<3)return {};
@@ -268,7 +319,7 @@
      paint::raster::Stroke rasterStroke;
      QImage rasterBefore,rasterBase;
      int rasterAction=-1,rasterLayerBefore=0;
-@@ -4151,7 +4241,7 @@
+@@ -4151,7 +4253,7 @@
                  (point.y()-bounds.top())*rasterBase.height()/bounds.height()};
      }
      void clearRasterGesture(){
@@ -277,7 +328,7 @@
          canvas->rasterGuideKind=0;canvas->rasterGuide.clear();
      }
      void cancelRasterGesture(){
-@@ -4184,6 +4274,9 @@
+@@ -4184,6 +4286,9 @@
          }
          if(action<=1){
              const double width=std::max(.1,sizeBox->value()*rasterBase.width()/document.width);
@@ -287,7 +338,7 @@
              if(!rasterStroke.begin(rasterBase,canvas->selectionMask,rasterFirst,width,erase,rasterAlphaLock)){clearRasterGesture();return false;}
              canvas->setRasterImage(rasterLayerBefore,rasterBase);
              rasterStroke.segment(canvas->rasterImageRef(rasterLayerBefore),rasterPixel(point),rasterPixel(point));
-@@ -4197,6 +4290,7 @@
+@@ -4197,6 +4302,7 @@
      void moveRasterGesture(QPointF point){
          if(rasterAction<0||point==rasterLast)return;
          if(rasterAction<=1){
@@ -295,7 +346,7 @@
              rasterStroke.segment(canvas->rasterImageRef(rasterLayerBefore),rasterPixel(rasterLast),rasterPixel(point));canvas->refreshColorPreview();
          }else if(rasterAction<=3){
              if(canvas->rasterGuide.isEmpty()||QLineF(canvas->rasterGuide.last(),point).length()>=.5/canvas->viewScale())canvas->rasterGuide<<point;
-@@ -4208,12 +4302,30 @@
+@@ -4208,12 +4314,30 @@
          moveRasterGesture(point);
          if(document.active!=rasterLayerBefore){cancelRasterGesture();return;}
          QImage result=activeRaster();
@@ -326,7 +377,7 @@
          if(result==rasterBase){cancelRasterGesture();return;}
          saveSelectionRaster(result);clearRasterGesture();
          updateLayers();refreshReference();commitHistory();galleryAutosave.start();
-@@ -4238,6 +4350,15 @@
+@@ -4238,6 +4362,15 @@
          if(target.isNull())return false;
          const auto before=target;
          const QColor color=erase?QColor(Qt::white):canvas->displayColor(currentColor);
@@ -342,7 +393,7 @@
          auto makeOverlay=[&](const QImage& coverage){
              QImage overlay(target.size(),QImage::Format_ARGB32_Premultiplied);
              QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));overlay.fill(tint);
-@@ -4928,11 +5049,14 @@
+@@ -4928,11 +5061,14 @@
          auto* host=block("panel");auto* body=col(host,0,5);
          const bool supported=selectionRasterAvailable()&&!activeRaster().isNull()&&!document.get(document.active).locked&&document.get(document.active).visible;
          MaterialPlacement initial;
@@ -357,7 +408,7 @@
                  QPainter cut(&part);cut.setCompositionMode(QPainter::CompositionMode_DestinationIn);cut.drawImage(QPoint(),mask);cut.end();
                  rest=src;QPainter keep(&rest);keep.setCompositionMode(QPainter::CompositionMode_DestinationOut);keep.drawImage(QPoint(),mask);keep.end();
              }
-@@ -4940,6 +5064,20 @@
+@@ -4940,6 +5076,20 @@
              for(int y=0;y<part.height();++y){const auto* line=reinterpret_cast<const QRgb*>(part.constScanLine(y));for(int x=0;x<part.width();++x)if(qAlpha(line[x])){left=std::min(left,x);right=std::max(right,x);top=std::min(top,y);bottom=std::max(bottom,y);}}
              if(right>=left&&bottom>=top){
                  QRect bounds(QPoint(left,top),QPoint(right,bottom));
@@ -378,7 +429,7 @@
                  const qreal sx=double(document.width)/src.width(),sy=double(document.height)/src.height();
                  initial.image=part.copy(bounds);initial.physicalSize=QSizeF(bounds.width()*sx,bounds.height()*sy);
                  initial.center=canvas->artworkRect().topLeft()+QPointF((bounds.left()+bounds.width()/2.0)*sx,(bounds.top()+bounds.height()/2.0)*sy);
-@@ -5009,16 +5147,33 @@
+@@ -5009,16 +5159,33 @@
          connectButton(undoButton,[=]{restore(true);});connectButton(redoButton,[=]{restore(false);});
          connectButton(reset,[=]{if(!editable)return;record(canvas->materialDraft);auto& d=canvas->materialDraft;const int mode=d.mode;d=*originals;if(d.mode!=mode){d.mode=mode;d.resetPoints();}rebuild(mode);canvas->update();});
          connectButton(cancel,[this]{closePanel();});
@@ -417,7 +468,7 @@
              closePanel();updateLayers();refreshReference();canvas->update();commitHistory();galleryAutosave.start();
          });
          showPanel("Transformar",w,355);canvas->update();canvas->setFocus();
-@@ -6112,6 +6267,42 @@
+@@ -6112,6 +6279,42 @@
          }
          else {body->addWidget(label("Sem parâmetros adicionais.","muted"));}
      }
@@ -460,7 +511,7 @@
      void filterPanel(){
          if(filterMode){closePanel();return;}
          if(!prefOn("saveFilter"))clearOptionPrefix("filter.");
-@@ -6135,7 +6326,7 @@
+@@ -6135,7 +6338,7 @@
          cancel->setObjectName("filterCancel");
          for(auto* b:{apply,reset,cancel}){b->setFixedSize(32,30);b->setMinimumSize(32,30);actions->addWidget(b);}
          actions->addStretch();
@@ -469,7 +520,7 @@
          connectButton(cancel,[this]{closePanel();});
          const QVector<QPair<QString,QStringList>> catalog={
              {"Ajustar cor",{"Brilho e contraste","Curvas de tom","Matiz, saturação e luminosidade","Equilíbrio de cores","Extrair linhas","Detectar contorno manuscrito","Detectar bordas","Alterar cor do desenho","Monocromático","Escala de cinza","Preto e branco","Posterizar","Inverter cores","Mapa de degradê","Níveis","Substituir cor"}},
-@@ -6180,7 +6371,17 @@
+@@ -6180,7 +6383,17 @@
              int c=item->data(Qt::UserRole).toInt();QString category=c==0?"Cor":c==8?"Molduras":catalog[c].first;
              return "filter."+category+"."+item->text()+".";
          };
@@ -487,7 +538,7 @@
              replaceVisualBody(params);if(index<0)return;
              const QString n=list->item(index)->text();const QString k=keyFor(list->item(index));
              auto* child=block("panel");auto* body=col(child,0,6);pl->addWidget(child);body->addWidget(label(n,"section"));
-@@ -6191,6 +6392,12 @@
+@@ -6191,6 +6404,12 @@
              else if(n=="Gaussiano"||n=="Mosaico"){visualSlider(body,k+"radius",n=="Mosaico"?"Tamanho":"Raio",1,100,8," px");}
              else if(n=="Sombra projetada"){visualSlider(body,k+"radius","Raio",0,100,8," px");visualSlider(body,k+"distance","Distância",0,100,8," px");visualSlider(body,k+"angle","Ângulo",-180,180,45,"°");auto* f=new QFormLayout;body->addLayout(f);colorField(f,k+"color","Cor");visualSlider(body,k+"alpha","Opacidade",0,100,75,"%");}
              else buildEffectControls(body,k,n);
@@ -500,7 +551,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +6452,225 @@
+@@ -6245,6 +6464,275 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -721,12 +772,62 @@
 +            if(activeRaster()!=moved||canvas->selectionMask!=movedArea)return nativeFailure(__LINE__);
 +            stepHistory(false);
 +        }
++        {
++            openDocument(gallery.add(L"Vetores",false,128,128));
++            QApplication::processEvents();
++            activateTool(11);
++            addTextDraft({-24,-28});
++            auto *edit=optionWindow->findChild<QTextEdit*>("textContent");
++            if(!edit)return nativeFailure(__LINE__);
++            edit->setPlainText("A");
++            canvas->activeText()->rotation=15;
++            canvas->activeText()->backgroundOpacity=75;
++            addTextDraft({26,-28});
++            edit=optionWindow->findChild<QTextEdit*>("textContent");
++            if(!edit)return nativeFailure(__LINE__);
++            edit->setPlainText("B");
++            closePanel();
++            FrameDraft frame;
++            frame.vertices<<QPointF(-48,10)<<QPointF(48,10)<<QPointF(48,48)<<QPointF(-48,48);
++            frame.fill=Qt::blue;frame.fillOpacity=100;
++            canvas->frameDrafts.append(frame);
++            resetHistory();
++            auto check=[&](const QString &label,int x){
++                const QImage preview=renderArtwork({128,128},true);
++                const auto *vectors=canvas->nativeVectors.document();
++                if(!vectors||preview.isNull()||preview.pixelColor(64,94).blue()<220)return false;
++                const int layer=vectors->activeLayer();
++                auto a=vectors->textObject(layer,1),b=vectors->textObject(layer,2);
++                auto polygon=vectors->geometryObject(layer,0);
++                return vectors->textObjectCount(layer)==3&&a&&b&&polygon&&
++                    a->content==label&&qAbs(a->rotation-15)<0.01&&a->backgroundColor.alpha()>180&&
++                    b->content=="B"&&polygon->vertices.size()==4&&polygon->vertices.first()==QPointF(x,74)&&
++                    canvas->nativeVectors.hit(*canvas,{26,-28})==1;
++            };
++            if(!check("A",16))return nativeFailure(__LINE__);
++            canvas->textDrafts[0].content="C";
++            canvas->frameDrafts[0].vertices[0].setX(-32);
++            commitHistory();
++            if(!check("C",32))return nativeFailure(__LINE__);
++            stepHistory(false);
++            if(!check("A",16))return nativeFailure(__LINE__);
++            stepHistory(true);
++            if(!check("C",32))return nativeFailure(__LINE__);
++            AnimationCel restored;
++            const auto bytes=QJsonDocument(celData(liveCel(false),"Vetores")).toJson();
++            if(!readCelData(QJsonDocument::fromJson(bytes).object(),restored)||
++               restored.text.size()!=2||restored.panels.size()!=1)return nativeFailure(__LINE__);
++            canvas->textDrafts=restored.text;canvas->frameDrafts=restored.panels;
++            canvas->textDrafts[0].content="D";
++            if(!check("D",32))return nativeFailure(__LINE__);
++            fprintf(stderr,"PASS editable Paint vectors\n");
++        }
 +        return true;
 +    }
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -7068,6 +7494,7 @@
+@@ -7068,6 +7556,7 @@
  };
  
  int main(int argc,char** argv){
@@ -734,7 +835,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +7709,15 @@
+@@ -7282,6 +7771,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();

@@ -227,6 +227,9 @@ public:
     // Vector layers contain independently editable objects; their projection
     // is a cache, never the source of text geometry or properties.
     bool addVectorLayer(const QString &name);
+    // Atomic import from a center-anchored editor. Text positions are visual
+    // centers on input and remain SVG baseline origins in the stored objects.
+    bool replaceCenteredObjects(int layer,const QVector<VectorObjectSettings> &objects);
     // Legacy-named accessors address all objects in their stacking order.
     // textObject returns null for a path; geometryObject returns null for text.
     int textObjectCount(int layer) const;

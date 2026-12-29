@@ -1071,6 +1071,29 @@ bool Document::addVectorLayer(const QString &name) {
     d->recordStructure("Add vector layer",before);
     return true;
 }
+bool Document::replaceCenteredObjects(int index,const QVector<VectorObjectSettings> &objects) {
+    if (!isTextLayer(index) || !d->layers[index]->isEditable(true) ||
+        objects.size()>project::MaxVectorTexts) return false;
+    VectorEntry vector;
+    const auto canvas=d->image->bounds();
+    for (const auto &settings:objects) {
+        auto prepared=prepareObject(settings,canvas);
+        if (!prepared) return false;
+        auto &entry=prepared->entry;
+        if (auto *text=std::get_if<TextSettings>(&entry.settings); text && !entry.bounds.isEmpty()) {
+            const QPointF delta=text->position-entry.bounds.center();
+            text->position+=delta;
+            if (!validText(*text)) return false;
+            const auto matrix=textMatrix(*text);
+            entry.shape->setTransformation(matrix);
+            if (entry.background) entry.background->setTransformation(matrix);
+            entry.bounds.translate(delta);
+        }
+        vector.objects.append(entry);
+    }
+    vector.selected=int(vector.objects.size())-1;
+    return d->editVector(index,vector,"Replace vector objects");
+}
 bool Document::addTextLayer(const QString &name, const TextSettings &text) {
     if (!validLayerName(name)) return false;
     const auto prepared=prepareText(text,d->image->bounds());

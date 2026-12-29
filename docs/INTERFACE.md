@@ -353,3 +353,20 @@ Uma grade inválida ou fora dos limites mantém o painel aberto e preserva
 a camada. A ponte aceita rasters até 8192 por eixo e escala de 1% a 500%.
 O teste --native-smoke aciona Aplicar nos três modos e verifica cancelamento,
 histórico, máscara e pixels fora da seleção.
+
+### Texto e quadros editáveis
+
+O Paint mantém as listas de texto e quadros de cada cel no histórico e no JSON
+da galeria. NativeVectors envia primeiro os polígonos dos quadros e depois os
+textos, na ordem visual, para uma camada vetorial de trabalho. O adaptador
+converte os centros em origens SVG usando os limites do texto com o fundo.
+A troca do conjunto é atômica. A tela e a exportação reutilizam a projeção
+até uma mudança nos objetos, nas dimensões ou no modo de cor. A camada de
+pintura permanece separada. As alças de edição continuam na interface.
+
+O espaçamento percentual entre letras é aproximado pela largura média da fonte.
+Se algum objeto exceder os limites do adaptador (por exemplo, texto acima de
+4096 unidades UTF-16 ou polígono com mais de 128 vértices), ou se a tela exceder
+8192 por eixo, o Paint desenha o conjunto pelo caminho Qt anterior.
+O teste --native-smoke cria duas legendas pelo painel, verifica o quadro na
+projeção, edita texto e vértice, desfaz, refaz e edita após reler o JSON.
