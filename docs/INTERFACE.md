@@ -662,3 +662,17 @@ Na amostra do painel, modos diferentes de Normal usam fundo cinza azulado.
 
 O teste --native-smoke compara a prévia e os pixels confirmados nos 28
 modos e verifica ponta multicolorida, transparência, seleção e histórico.
+
+### Espessura fixa e amostra da ponta (P02/P03)
+
+Em Forma, Espessura fixa mantém o diâmetro ajustado durante o gesto.
+Suspende variação de espessura, pressão e velocidade de tamanho e
+afinamento nas extremidades. Desmarcar restaura os efeitos configurados.
+Pressão de opacidade, desfoque e dispersão continuam independentes.
+
+A amostra grande de Pincel e Borracha usa a máscara do contorno nativo.
+Água atravessa duas faixas de cor para mostrar a mistura e o arrasto.
+A borracha remove uma superfície escura sobre fundo claro. A amostra
+limita o diâmetro a 32 px e não simula pressão ou velocidade da mão.
+Os testes cobrem pressão simulada, histórico e mudança de textura da
+borracha pelo painel. A resposta de uma mesa física exige avaliação manual.

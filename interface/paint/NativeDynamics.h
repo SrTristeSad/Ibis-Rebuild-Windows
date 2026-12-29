@@ -238,7 +238,7 @@ public:
     bool begin(QSize size,double width,const QString &key,const QVariantMap &settings,
                const QVariantList &curve,bool pen,bool blur,const QImage &image,const QImage &selected,double screenPixelsPerPixel,
                const QString &stabilizer,const QString &fade,
-               const QImage &paintLayer={},QRgb paintColor=0,QRgb bodyColor=0){
+               const QImage &paintLayer={},QRgb paintColor=0,QRgb bodyColor=0,bool requireMask=false){
         *this=NativeDynamics{};
         const auto number=[&](const QString &name,int initial){
             return settings.value(key+name,initial).toInt();
@@ -360,6 +360,12 @@ public:
         variation.density=percent("3.density",100);
         variation.deviation=std::clamp(number("3.deviation",0),-100,100)/100.;
         variation.radial=number("3.center",0);
+        // Ignore width modulation for this gesture only. Keep the stored
+        // dynamics and independent opacity/softness channels intact.
+        if(number("2.fixedThickness",0)){
+            sizeGain=speedSize=variation.size=fadeStart=fadeEnd=0;
+            profile.startSize=profile.endSize=1;
+        }
         if(profile.constant)variation.opacity=0;
         if(variation.enabled()||profile.edge.jitter)variation.seed=QRandomGenerator::global()->generate();
         if(!paintLayer.isNull()&&number("4.type",0)==1){
@@ -375,7 +381,7 @@ public:
                 return false;
         }
         spaced=water.active()||spacing!=.05||profile.edge.jitter||variation.enabled()||capSpacing||profile.blend!=Blend::Maximum;
-        if(!colored()&&!spaced&&!multisample&&!profile.edge.active()&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
+        if(!requireMask&&!colored()&&!spaced&&!multisample&&!profile.edge.active()&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
            !aspect&&!speedSize&&!speedOpacity&&!speedBlur&&!live()&&!deferred())return true;
         if(texture&&textureAmount&&movement&&profile.blend==Blend::Maximum){
             priority=QImage(size,QImage::Format_Alpha8);
