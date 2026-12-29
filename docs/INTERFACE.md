@@ -381,26 +381,43 @@ da espessura, limitado ao intervalo de 0,5 a 100 pixels.
 
 Durante o arraste a tela mostra o percurso. Ao soltar, a interface aplica
 o resultado em uma etapa de histórico. Cancelar mantém a imagem anterior.
-Ambos usam opacidade, seleção e bloqueio de alfa. A ponta efetiva é redonda
-e mede de 1 a 512 pixels no raster. Textura, dinâmica e variações por pressão
-dessas duas ferramentas ainda não são aplicadas. O teste --native-smoke
+Ambos usam opacidade, seleção e bloqueio de alfa. A ponta padrão é redonda e mede de 1 a 512 pixels no raster.
+Os ajustes dinâmicos são descritos abaixo. O teste --native-smoke
 verifica a borda entre duas cores, cancelamento, seleção, alfa e histórico.
 
 ### Pressão e textura no Paint
 
 Pincel, Borracha, Borrar e Desfoque recebem a pressão de eventos de caneta
 Qt. A curva das preferências usa a transferência do adaptador até 16 pontos
-e interpolação linear para curvas maiores do Paint. Mouse e pressão desativada
-mantêm tamanho e opacidade fixos. A aba Dinâmica controla espessura e
+e interpolação linear para curvas maiores do Paint. Mouse e pressão desativada ignoram a curva de pressão. A aba Dinâmica controla espessura e
 opacidade por amostra. Em Desfoque, Pressão — desfoque modula a intensidade
 local. Em Borrar, a pressão limita a área afetada, com passo de arrasto fixo.
 
 A cobertura aceita pontas desenhadas ou importadas (alfa ou luminância
-invertida para imagens opacas), elipse, Papel e Grão. A textura fica presa à
-tela e aceita escala, tamanho absoluto, ângulo, opacidade, inversão e limite
-inferior. Movimento, suavização da textura e sensores de velocidade ainda
-não estão ligados. A largura dinâmica varia até 512 pixels de raster.
+invertida para imagens opacas), elipse, Papel e Grão. A textura aceita escala, tamanho absoluto, ângulo, opacidade, inversão e limite
+inferior. A largura dinâmica varia até 512 pixels de raster.
 O Paint mostra a prévia de pincel e borracha durante o arraste e aplica
 a cobertura combinada com a seleção pelo adaptador ao soltar. Borrar e
 Desfoque mantêm a guia de percurso. O teste --native-smoke usa eventos
 sintéticos de caneta, verifica pixels e histórico e compara as texturas.
+
+### Velocidade, movimento da textura e forma da ponta
+
+No Pincel, Borracha, Borrar e Desfoque, a aba Dinâmica combina velocidade
+e pressão. Valores positivos aumentam a espessura ou a opacidade com a
+velocidade até o máximo definido na barra. Valores negativos invertem a
+resposta. Zero desliga o ajuste. Em Desfoque, a velocidade também pode
+modular a intensidade local do efeito.
+
+O Paint mede a distância na tela e o tempo dos eventos Qt de mouse ou
+caneta. A resposta chega à metade a 1 pixel lógico por milissegundo e
+é suavizada ao longo de 12 ms. O primeiro contato tem velocidade zero.
+A 100% de influência positiva é necessário mover a ponta para marcar.
+
+Em Textura, Movimento em 0% fixa Papel ou Grão na tela de desenho.
+Em 100%, a textura acompanha o deslocamento da ponta desde o início
+do gesto. Suavizar textura usa interpolação bilinear. Em Forma, a ponta
+aceita proporção, ângulo inicial e rotação pela direção do movimento.
+Suavização de bordas controla o contorno das pontas geométricas.
+O teste --native-smoke compara os pixels em percursos idênticos com
+tempos diferentes e verifica os ajustes de textura e proporção.

@@ -12,7 +12,12 @@
 class NativeDynamics {
     QVector<qreal> transfer;
     QImage tip,mask,selection;
-    QPointF last;
+    QPointF last,origin;
+    QImage priority;
+    quint64 previousTime=0;
+    double speed=0,speedSize=0,speedOpacity=0,speedBlur=0,screenScale=1;
+    double movement=0,angle=0,aspect=0,heading=0;
+    bool smoothTexture=true,follow=false,antialias=true;
     double lastPressure=1,diameter=1,sizeGain=0,opacityGain=0,blurGain=0;
     double textureAmount=0,lower=0,spacing=.1,patternOpacity=1;
     QTransform textureMap;
@@ -24,12 +29,20 @@ class NativeDynamics {
         v^=v>>16;v*=0x7feb352du;v^=v>>15;
         return (v&65535)/65535.;
     }
-    double surface(int x,int y)const{
+    double texel(int x,int y)const{
+        const double grain=noise(x,y);
+        return texture==1?.38+.32*grain+.30*noise(qFloor(x/6.),y):grain;
+    }
+    double surface(int x,int y,QPointF offset)const{
         if(!texture||!textureAmount)return 1.;
-        const auto p=textureMap.map(QPointF(x+.5,y+.5));
+        const auto p=textureMap.map(QPointF(x+.5,y+.5)-offset);
         const int u=qFloor(p.x()),v=qFloor(p.y());
-        const double grain=noise(u,v);
-        double value=texture==1?.38+.32*grain+.30*noise(qFloor(p.x()/6),v):grain;
+        double value=texel(u,v);
+        if(smoothTexture){
+            const double fx=p.x()-u,fy=p.y()-v;
+            value=(1-fy)*((1-fx)*value+fx*texel(u+1,v))+
+                   fy*((1-fx)*texel(u,v+1)+fx*texel(u+1,v+1));
+        }
         if(inverted)value=1-value;
         return 1-textureAmount*(1-std::max(lower,value));
     }
@@ -44,16 +57,26 @@ class NativeDynamics {
     static double gain(double p,double amount){
         return 1-std::abs(amount)+std::abs(amount)*(amount<0?1-p:p);
     }
-    QRect stamp(QPointF pos,double pressure){
-        const double radius=.5*diameter*gain(pressure,sizeGain);
-        const double alpha=patternOpacity*gain(pressure,opacityGain)*gain(pressure,blurGain);
+    double widthFactor(double pressure,double velocity)const{
+        return gain(pressure,sizeGain)*gain(velocity,speedSize);
+    }
+    QRect stamp(QPointF pos,double pressure,double velocity){
+        const double radius=.5*diameter*widthFactor(pressure,velocity);
+        const double alpha=patternOpacity*gain(pressure,opacityGain)*gain(pressure,blurGain)*
+            gain(velocity,speedOpacity)*gain(velocity,speedBlur);
         if(radius<=0||alpha<=0)return {};
+        const QPointF offset=(pos-origin)*movement;
+        const double a=angle+(follow?heading:0.),c=std::cos(a),s=std::sin(a);
+        const double sx=1/std::max(.05,1-std::max(0.,aspect));
+        const double sy=(pattern==1?2.:1.)/std::max(.05,1+std::min(0.,aspect));
         const QRect area=QRectF(pos.x()-radius-.5,pos.y()-radius-.5,2*radius+1,2*radius+1)
             .toAlignedRect().intersected(mask.rect());
         for(int y=area.top();y<=area.bottom();++y){
             auto *row=mask.scanLine(y);
+            auto *rank=priority.isNull()?nullptr:priority.scanLine(y);
             for(int x=area.left();x<=area.right();++x){
-                const double dx=x+.5-pos.x(),dy=y+.5-pos.y();
+                const double px=x+.5-pos.x(),py=y+.5-pos.y();
+                const double dx=(c*px+s*py)*sx,dy=(c*py-s*px)*sy;
                 double coverage;
                 if(!tip.isNull()){
                     const int u=qFloor((.5+dx/(2*radius))*tip.width());
@@ -61,9 +84,20 @@ class NativeDynamics {
                     if(!tip.valid(u,v))continue;
                     coverage=tip.constScanLine(v)[u]/255.;
                 }else{
-                    coverage=std::clamp(radius+.5-std::hypot(dx,pattern==1?2*dy:dy),0.,1.);
+                    coverage=std::clamp(radius+.5-std::hypot(dx,dy),0.,1.);
                 }
-                if(coverage>0)row[x]=std::max(row[x],uchar(qRound(255*coverage*alpha*surface(x,y))));
+                if(!antialias&&tip.isNull())coverage=coverage>=.5?1.:0.;
+                if(coverage<=0)continue;
+                if(rank){
+                    // Keep a single texture phase at overlaps. Taking the
+                    // brightest grain from every dab would bleach the paper.
+                    const double proximity=1-std::min(1.,(px*px+py*py)/(radius*radius));
+                    const int score=qRound(255*coverage*alpha*(.75+.25*proximity));
+                    if(score<=rank[x])continue;
+                    rank[x]=uchar(score);
+                }
+                const auto value=uchar(qRound(255*coverage*alpha*surface(x,y,offset)));
+                row[x]=rank?value:std::max(row[x],value);
             }
         }
         return area;
@@ -73,7 +107,7 @@ public:
     bool active()const{return !mask.isNull();}
     const QImage &coverage()const{return mask;}
     bool begin(QSize size,double width,const QString &key,const QVariantMap &settings,
-               const QVariantList &curve,bool pen,bool blur,const QImage &image,const QImage &selected){
+               const QVariantList &curve,bool pen,bool blur,const QImage &image,const QImage &selected,double screenPixelsPerPixel){
         *this=NativeDynamics{};
         const auto number=[&](const QString &name,int initial){
             return settings.value(key+name,initial).toInt();
@@ -82,6 +116,16 @@ public:
             return std::clamp(number(name,initial),0,100)/100.;
         };
         tablet=pen;
+        screenScale=screenPixelsPerPixel;
+        speedSize=std::clamp(number("5.speedSize",0),-100,100)/100.;
+        speedOpacity=std::clamp(number("5.speedOpacity",0),-100,100)/100.;
+        if(blur)speedBlur=std::clamp(number("5.speedBlur",0),-100,100)/100.;
+        movement=percent("4.moving",0);
+        smoothTexture=number("4.textureAA",1);
+        angle=qDegreesToRadians(double(std::clamp(number("2.angle",0),-180,180)));
+        aspect=std::clamp(number("2.aspect",0),-100,100)/100.;
+        follow=number("2.rotation",0);
+        antialias=number("2.aa",1);
         diameter=std::clamp(width,1.,512.);
         if(pen){
             QVector<QPointF> points;
@@ -124,7 +168,13 @@ public:
             }
         }
         if(pattern==2&&tip.isNull()&&!texture)texture=2;
-        if(!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1)return true;
+        if(!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
+           !aspect&&!speedSize&&!speedOpacity&&!speedBlur)return true;
+        if(texture&&textureAmount&&movement){
+            priority=QImage(size,QImage::Format_Alpha8);
+            if(priority.isNull())return false;
+            priority.fill(0);
+        }
         const double scale=std::clamp(number("4.scale",100),1,300)/100.*
             (number("4.absTexture",0)?1.:std::clamp(diameter/32.,.5,8.));
         textureMap.rotate(-std::clamp(number("4.textureAngle",0),-180,180));
@@ -139,20 +189,29 @@ public:
         }
         return true;
     }
-    QRect append(QPointF point,double input){
+    QRect append(QPointF point,double input,quint64 timeMs){
         const double pressure=response(input);
         QRect dirty;
-        if(!started)dirty=stamp(point,pressure);
+        if(!started){origin=point;dirty=stamp(point,pressure,0.);}
         else{
             const QLineF segment(last,point);
-            const double step=std::max(.5,diameter*spacing*std::min(gain(lastPressure,sizeGain),gain(pressure,sizeGain)));
+            if(!segment.isNull())heading=std::atan2(segment.dy(),segment.dx());
+            const double dt=timeMs>previousTime?double(timeMs-previousTime):1.;
+            const double distance=segment.length()*screenScale;
+            // Smooth in elapsed time, independent of the input report rate.
+            // One logical screen pixel per millisecond gives half response.
+            const double measured=distance/(distance+dt);
+            const double next=speed+(measured-speed)*(1-std::exp(-dt/12.));
+            const double step=std::max(.5,diameter*spacing*
+                std::min(widthFactor(lastPressure,speed),widthFactor(pressure,next)));
             const int count=std::max(1,qCeil(segment.length()/step));
             for(int i=1;i<=count;++i){
                 const double t=double(i)/count;
-                dirty|=stamp(segment.pointAt(t),lastPressure+(pressure-lastPressure)*t);
+                dirty|=stamp(segment.pointAt(t),lastPressure+(pressure-lastPressure)*t,speed+(next-speed)*t);
             }
+            speed=next;
         }
-        last=point;lastPressure=pressure;started=true;
+        previousTime=timeMs;last=point;lastPressure=pressure;started=true;
         return dirty;
     }
     void preview(QImage &out,const QImage &base,const QRect &dirty,QColor color,bool erase,bool lock)const{
