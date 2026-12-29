@@ -750,3 +750,19 @@ raster visíveis e editáveis, preservando camadas ocultas, bloqueadas, com
 alfa bloqueado, materiais editáveis e vetores. Inicie pela camada raster
 editável. Sem essa opção apenas a camada ativa é apagada. A confirmação
 agrupa os resultados em uma etapa de histórico e cancelar descarta a prévia.
+
+### Gradientes da Caneta especial
+
+Gradiente linear oferece Linear e Bilinear. Gradiente radial oferece Radial,
+Quadrado e Cônico. Em Repetição, escolha Sem repetição, Repetir ou Espelhar.
+Cor para cor começa com a cor anterior como destino. Cor final permite
+escolher outro destino por ferramenta. Restaurar configurações volta ao
+padrão. Cor para transparente usa a cor atual nas duas extremidades e
+zera o alfa da última. Inverter gradiente troca o sentido da transição.
+
+O painel usa uma amostra nativa sobre fundo quadriculado. O canvas mostra
+a prévia na camada ativa, com seleção, opacidade e bloqueio de alfa.
+Arrastar para fora limita o ponto final à borda. Cancelar ou soltar sem
+deslocamento mantém a obra. Uma aplicação cria uma etapa de histórico.
+O teste --native-smoke compara os pixels de prévia e confirmação nas
+15 combinações de formato e repetição e verifica os controles do painel.

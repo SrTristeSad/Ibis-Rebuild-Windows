@@ -210,11 +210,25 @@ public:
     QImage stroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,const QImage &mask={},bool alphaLocked=false){
         return apply(base,mask,[&](auto &doc){return doc.stroke(points,brush);},alphaLocked);
     }
+    QImage gradient(const QImage &base,QPointF a,QPointF b,const rebuild::GradientSettings &settings,
+                    const QImage &mask,bool alphaLocked,bool preview){
+        if(!preview)return apply(base,mask,[&](auto &doc){return doc.paintGradient(a,b,settings);},alphaLocked);
+        try{
+            if(!prepare(base)||!syncSelection(mask,base.size())||
+               !work->setLayerAlphaLocked(work->activeLayer(),alphaLocked))return {};
+            work->clearHistory();
+            key=base.cacheKey();
+            if(work->hasSelection()&&work->selectionBounds().isEmpty())return base;
+            return work->previewGradient(a,b,settings).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        }catch(const std::exception &e){qWarning("Gradient preview: %s",e.what());}
+        work.reset();key=0;
+        return {};
+    }
     QImage gradient(const QImage &base,QPointF a,QPointF b,QColor first,QColor last,bool radial,const QImage &mask={},bool alphaLocked=false){
         rebuild::GradientSettings settings;
         settings.first=first;settings.last=last;
         settings.shape=radial?rebuild::GradientShape::Radial:rebuild::GradientShape::Linear;
-        return apply(base,mask,[&](auto &doc){return doc.paintGradient(a,b,settings);},alphaLocked);
+        return gradient(base,a,b,settings,mask,alphaLocked,false);
     }
     QImage fillInk(QSize size,QColor color,int opacity){
         QImage blank(size,QImage::Format_ARGB32_Premultiplied);
