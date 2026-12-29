@@ -1,0 +1,108 @@
+--- a/PaintMain.cpp
++++ b/PaintMain.cpp
+@@ -1,2 +1,4 @@
++#include "NativeRaster.h"
+ #include "model.hpp"
++int legacyMain(int,char**);
+ #include "raster_region.hpp"
+@@ -1997,3 +1999,3 @@
+     QString galleryPath()const{return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/gallery.json";}
+-    bool persistentSession()const{return !qApp->arguments().contains("--smoke")&&!qApp->arguments().contains("--animation-smoke")&&!qApp->arguments().contains("--interaction-smoke")&&!qApp->arguments().contains("--behavior-smoke")&&!qApp->arguments().contains("--capture");}
++    bool persistentSession()const{return !qApp->arguments().contains("--verify-install")&&!qApp->arguments().contains("--native-smoke")&&!qApp->arguments().contains("--smoke")&&!qApp->arguments().contains("--animation-smoke")&&!qApp->arguments().contains("--interaction-smoke")&&!qApp->arguments().contains("--behavior-smoke")&&!qApp->arguments().contains("--capture");}
+     void saveGallery(){
+@@ -2045,3 +2047,7 @@
+         connectButton(g,[this]{openGallery();});
+-        l->addStretch(3);auto* foot=label("Protótipo de interface • sem motor de pintura","homeSubtitle");foot->setAlignment(Qt::AlignCenter);l->addWidget(foot);
++        l->addStretch(3);auto* foot=button("Projetos .rebuild","images");l->addWidget(foot,0,Qt::AlignCenter);
++        connectButton(foot,[this]{
++            if(!QProcess::startDetached(QCoreApplication::applicationFilePath(),QStringList{"--classic"}))
++                notice("Não foi possível abrir a biblioteca .rebuild.");
++        });
+     }
+@@ -4141,2 +4147,5 @@
+     }
++    NativeRaster nativeRaster;
++    QVector<QPointF> strokePoints;
++    rebuild::Brush nativeBrush;
+     paint::raster::Stroke rasterStroke;
+@@ -4153,3 +4162,3 @@
+     void clearRasterGesture(){
+-        rasterStroke.clear();rasterBefore=QImage();rasterBase=QImage();rasterAction=-1;
++        strokePoints.clear();rasterStroke.clear();rasterBefore=QImage();rasterBase=QImage();rasterAction=-1;
+         canvas->rasterGuideKind=0;canvas->rasterGuide.clear();
+@@ -4186,2 +4195,5 @@
+             const double width=std::max(.1,sizeBox->value()*rasterBase.width()/document.width);
++            strokePoints={rasterPixel(point)};
++            nativeBrush={rasterFirst,width,qRound(opacityBox->value()),erase};
++            nativeBrush.color.setAlpha(255);
+             if(!rasterStroke.begin(rasterBase,canvas->selectionMask,rasterFirst,width,erase,rasterAlphaLock)){clearRasterGesture();return false;}
+@@ -4199,2 +4211,3 @@
+         if(rasterAction<=1){
++            strokePoints.append(rasterPixel(point));
+             rasterStroke.segment(canvas->rasterImageRef(rasterLayerBefore),rasterPixel(rasterLast),rasterPixel(point));canvas->refreshColorPreview();
+@@ -4210,2 +4223,9 @@
+         QImage result=activeRaster();
++        // Keep the interactive preview. Commit the full gesture once to Krita.
++        // Retain the shell renderer for masked gestures and unsupported widths.
++        const bool unmasked=canvas->selectionMask.isNull()&&!rasterAlphaLock;
++        if(unmasked&&rasterAction<=1&&nativeBrush.size>=1&&nativeBrush.size<=512){
++            auto rendered=nativeRaster.stroke(rasterBase,strokePoints,nativeBrush);
++            if(!rendered.isNull())result=rendered;
++        }
+         if(rasterAction>=2){
+@@ -4215,2 +4235,7 @@
+             result=paint::raster::composite(rasterBase,ink,canvas->selectionMask,rasterAction==3,rasterAlphaLock);
++        }
++        if(unmasked&&rasterAction>=4){
++            auto rendered=nativeRaster.gradient(rasterBase,rasterPixel(rasterStart),rasterPixel(point),
++                                                 rasterFirst,rasterSecond,rasterAction==5);
++            if(!rendered.isNull())result=rendered;
+         }
+@@ -4240,5 +4265,6 @@
+         const QColor color=erase?QColor(Qt::white):canvas->displayColor(currentColor);
++        const auto ink=nativeRaster.fillInk(target.size(),color,qRound(opacityBox->value()));
+         auto makeOverlay=[&](const QImage& coverage){
+             QImage overlay(target.size(),QImage::Format_ARGB32_Premultiplied);
+-            QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));overlay.fill(tint);
++            QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));if(ink.isNull())overlay.fill(tint);else overlay=ink;
+             QPainter p(&overlay);p.setRenderHint(QPainter::SmoothPixmapTransform);
+@@ -6246,2 +6272,23 @@
+         restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
++    }
++    bool nativeSmoke(){
++        colorTestMode=true;
++        const int id=gallery.add(L"Teste nativo",false,128,128);
++        openDocument(id);QApplication::processEvents();
++        selectTool(4);sizeBox->setValue(14);opacityBox->setValue(100);currentColor=Qt::red;
++        if(!beginRasterGesture({-22,0}))return false;
++        finishRasterGesture({22,0});
++        const auto painted=activeRaster();
++        if(nativeRaster.commits!=1||painted.isNull()||painted.pixelColor(64,64).alpha()<240)return false;
++        selectTool(5);sizeBox->setValue(12);opacityBox->setValue(100);
++        if(!beginRasterGesture({0,-16}))return false;
++        finishRasterGesture({0,16});
++        if(nativeRaster.commits!=2||activeRaster().pixelColor(64,64).alpha()>10)return false;
++        stepHistory(false);
++        if(activeRaster()!=painted)return false;
++        stepHistory(true);
++        if(activeRaster().pixelColor(64,64).alpha()>10)return false;
++        if(!nativeRaster.fillInk({32,32},Qt::green,100).pixelColor(10,10).green())return false;
++        auto gradient=nativeRaster.gradient(painted,{0,0},{120,0},Qt::blue,Qt::red,false);
++        return !gradient.isNull()&&nativeRaster.commits==4&&gradient.pixelColor(5,5).blue()>180;
+     }
+@@ -7070,2 +7117,3 @@
+ int main(int argc,char** argv){
++    for(int i=1;i<argc;++i)if(QByteArray(argv[i])=="--classic")return legacyMain(argc,argv);
+     QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
+@@ -7284,2 +7332,11 @@
+     MainWindow window;window.show();
++    if(app.arguments().contains("--native-smoke")||app.arguments().contains("--verify-install")){
++        QApplication::processEvents();
++        const auto captureDir=qEnvironmentVariable("PAINT_CAPTURE_DIR");
++        if(!captureDir.isEmpty())window.grab().save(captureDir+"/paint-home.png");
++        if(!window.nativeSmoke())return 1;
++        QApplication::processEvents();
++        if(!captureDir.isEmpty())window.grab().save(captureDir+"/paint-editor.png");
++        fprintf(stderr,"PASS native-interface\n");return 0;
++    }
+     if(app.arguments().contains("--smoke")){QApplication::processEvents();return window.smoke()?0:1;}

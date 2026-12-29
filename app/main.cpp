@@ -4,7 +4,7 @@
 #include <QMessageBox>
 #include <QTimer>
 #include <exception>
-int main(int argc,char **argv) {
+int legacyMain(int argc,char **argv) {
     QApplication app(argc,argv);
     app.setApplicationName(QStringLiteral("RebuildStudio"));
     app.setOrganizationName(QStringLiteral("RebuildStudio"));

@@ -70,7 +70,7 @@ def build_runtime(prefix, root, destination):
     qt_out = destination / "lib" / "qt6" / "plugins"
     for category in ("platforms", "imageformats", "sqldrivers", "iconengines",
                      "styles", "platforminputcontexts", "tls", "networkinformation",
-                     "generic", "platformthemes"):
+                     "generic", "platformthemes", "multimedia"):
         source = qt_plugins / category
         copy_tree(source, qt_out / category)
         pending += list(source.rglob("*.dll"))

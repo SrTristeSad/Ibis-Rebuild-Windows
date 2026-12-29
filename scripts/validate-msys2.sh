@@ -17,7 +17,7 @@ source "$root/scripts/msys2-recipe/PKGBUILD"
 # The rolling MSYS2 repository may now offer a newer Krita than the pinned
 # source. Install its other dependencies normally, then fetch the exact
 # signed binary release from the official package archive.
-pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}"
+pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}" "${MINGW_PACKAGE_PREFIX}-qt6-multimedia"
 expected="$pkgver-$pkgrel"
 installed="$(pacman -Q "$pkgname" 2>/dev/null | awk '{print $2}' || true)"
 if [[ "$installed" != "$expected" ]]; then
@@ -76,6 +76,7 @@ status=0
 run_smoke "$root/artifacts/engine-smoke.txt" || status=$?
 if [[ "$status" == 0 ]]; then
     run_ui_smoke "$root/artifacts/interface-smoke.txt"
+    PAINT_CAPTURE_DIR="$(cygpath -m "$root/artifacts")" QT_QPA_PLATFORM=offscreen "$MINGW_PREFIX/bin/rebuild-studio.exe" --native-smoke 2>&1 | tee "$root/artifacts/native-interface.txt"
     exit 0
 fi
 # Only a real failure before entering main() warrants rebuilding the
@@ -102,3 +103,5 @@ run_smoke "$root/artifacts/source-engine-smoke.txt"
 
 cp -f build/bin/rebuild-ui-smoke.exe "$MINGW_PREFIX/bin/rebuild-ui-smoke.exe"
 run_ui_smoke "$root/artifacts/source-interface-smoke.txt"
+cp -f build/bin/rebuild-studio.exe "$MINGW_PREFIX/bin/rebuild-studio.exe"
+PAINT_CAPTURE_DIR="$(cygpath -m "$root/artifacts")" QT_QPA_PLATFORM=offscreen "$MINGW_PREFIX/bin/rebuild-studio.exe" --native-smoke 2>&1 | tee "$root/artifacts/native-interface.txt"
