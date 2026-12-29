@@ -694,3 +694,24 @@ O teste --native-smoke altera opacidade e textura pelo painel e confere
 os pixels da amostra e a integridade da camada ativa. No canvas, o teste compara a prévia e a edição confirmada sob seleção
 com pontas simples e dinâmicas. Também verifica o cancelamento com
 atualização pendente e uma única edição no histórico.
+
+### Caneta especial — cópia (F02)
+
+Arraste o centro da mira ou use Alt + clique para definir a origem. Pinte
+fora do centro. A origem é capturada uma vez por gesto, antes da prévia.
+
+- Relativa acompanha o deslocamento e volta à mira ao soltar.
+- Fixa repete o mesmo recorte em cada marca.
+- Móvel acompanha o deslocamento e mantém a nova origem após a edição.
+
+Camada atual lê o raster de destino. Camada específica usa o identificador
+da camada escolhida. Tela inclui a composição visível e o fundo da obra.
+A seleção limita o destino. O adaptador aplica opacidade e bloqueio de
+alfa na composição nativa, em uma única edição. Cancelar descarta a
+prévia e mantém a origem.
+
+O diâmetro delimita a amostra. Zoom altera o tamanho no destino. Há
+espaçamento, rotação da ponta, rotação da cópia e variação por marca.
+As doze pontas usam perfis geométricos aproximados e amostragem pelo
+pixel mais próximo. O teste --native-smoke usa eventos de mouse,
+compara a prévia e o resultado, verifica seleção e desfazer/refazer.

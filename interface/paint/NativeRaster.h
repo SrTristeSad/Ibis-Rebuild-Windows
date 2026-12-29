@@ -121,8 +121,8 @@ public:
         }catch(const std::exception &e){qWarning("Native copy: %s",e.what());}
         return {};
     }
-    QImage composite(const QImage &base,const QImage &pixels,int opacity=100,bool alphaLocked=false) {
-        return apply(base,{},[&](auto &doc){return doc.compositePixels(pixels,{},opacity);},alphaLocked);
+    QImage composite(const QImage &base,const QImage &pixels,int opacity=100,bool alphaLocked=false,const QImage &selection={}) {
+        return apply(base,selection,[&](auto &doc){return doc.compositePixels(pixels,{},opacity);},alphaLocked);
     }
     // Isolate the transform until both pixels and mask are available. A failed
     // transform must leave the live layer and its cached native copy untouched.
