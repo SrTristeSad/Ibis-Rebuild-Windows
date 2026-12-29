@@ -37,6 +37,9 @@ class NativeRaster {
     }
 public:
     int commits=0;
+    QImage filter(const QImage &base,const rebuild::FilterRequest &request){
+        return apply(base,[&](auto &doc){return doc.applyFilter(request);});
+    }
     QImage stroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush){
         return apply(base,[&](auto &doc){return doc.stroke(points,brush);});
     }

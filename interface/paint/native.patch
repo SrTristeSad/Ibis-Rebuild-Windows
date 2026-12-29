@@ -1,16 +1,48 @@
 --- a/PaintMain.cpp
 +++ b/PaintMain.cpp
-@@ -1,2 +1,4 @@
+@@ -1,2 +1,10 @@
++// Use the same QString operator semantics as the standalone Paint build.
++#undef QT_USE_QSTRINGBUILDER
++#undef QT_USE_FAST_OPERATOR_PLUS
++#undef QT_USE_FAST_CONCATENATION
++#include <QScopedValueRollback>
 +#include "NativeRaster.h"
++#include "NativeEffects.h"
  #include "model.hpp"
 +int legacyMain(int,char**);
  #include "raster_region.hpp"
-@@ -1997,3 +1999,3 @@
+@@ -895,3 +903,7 @@
+     void resizeEvent(QResizeEvent* e) override {QWidget::resizeEvent(e);if(resized)resized();}
++    QImage effectPreview;
++    int effectLayer=-1;
++    bool showingEffect=false;
+     QImage displayRaster(int id)const{
++        if(showingEffect&&id==effectLayer)return effectPreview;
+         auto image=rasterImage(id);
+@@ -917,3 +929,3 @@
+         if(!doc||!size.isValid()||qint64(size.width())*size.height()>64000000)return {};
+-        const bool cacheable=materialLayers.isEmpty()&&!rasterTransformActive;
++        const bool cacheable=!showingEffect&&materialLayers.isEmpty()&&!rasterTransformActive;
+         QVector<quint64> key;
+@@ -1045,3 +1057,6 @@
+         for(const auto& image:animationUnderlays)p.drawImage(r,image);
+-        paintPreviewArtwork(p,r);
++        {
++            QScopedValueRollback<bool> preview(showingEffect,!effectPreview.isNull());
++            paintPreviewArtwork(p,r);
++        }
+         if(frameCreationPreviewActive){
+@@ -1638,2 +1653,4 @@
+         if(filterMode){
++            canvas->effectPreview={};
++            canvas->effectLayer=-1;
+             filterMode=false;updateAnimationVisibility();canvas->rulersSuppressed=false;canvas->update();canvas->lassoSelecting=activeTool==2;canvas->wandSelecting=activeTool==1;canvas->brushQuickEyedropper=activeTool==4;canvas->eyedropperActive=activeTool==13;
+@@ -1997,3 +2014,3 @@
      QString galleryPath()const{return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/gallery.json";}
 -    bool persistentSession()const{return !qApp->arguments().contains("--smoke")&&!qApp->arguments().contains("--animation-smoke")&&!qApp->arguments().contains("--interaction-smoke")&&!qApp->arguments().contains("--behavior-smoke")&&!qApp->arguments().contains("--capture");}
 +    bool persistentSession()const{return !qApp->arguments().contains("--verify-install")&&!qApp->arguments().contains("--native-smoke")&&!qApp->arguments().contains("--smoke")&&!qApp->arguments().contains("--animation-smoke")&&!qApp->arguments().contains("--interaction-smoke")&&!qApp->arguments().contains("--behavior-smoke")&&!qApp->arguments().contains("--capture");}
      void saveGallery(){
-@@ -2045,3 +2047,7 @@
+@@ -2045,3 +2062,7 @@
          connectButton(g,[this]{openGallery();});
 -        l->addStretch(3);auto* foot=label("Protótipo de interface • sem motor de pintura","homeSubtitle");foot->setAlignment(Qt::AlignCenter);l->addWidget(foot);
 +        l->addStretch(3);auto* foot=button("Projetos .rebuild","images");l->addWidget(foot,0,Qt::AlignCenter);
@@ -19,28 +51,37 @@
 +                notice("Não foi possível abrir a biblioteca .rebuild.");
 +        });
      }
-@@ -4141,2 +4147,5 @@
+@@ -3442,3 +3463,7 @@
+         if(auto image=canvas->rasterImage(id);!image.isNull()){
+-            if(op==0){image=image.convertToFormat(QImage::Format_ARGB32);image.invertPixels(QImage::InvertRgb);}
++            if(op==0){
++                auto inverted=nativeRaster.filter(image,{"invert",100,{}});
++                if(!inverted.isNull())image=inverted;
++                else{image=image.convertToFormat(QImage::Format_ARGB32);image.invertPixels(QImage::InvertRgb);}
++            }
+             else image=image.mirrored(op==1,op==2);
+@@ -4141,2 +4166,5 @@
      }
 +    NativeRaster nativeRaster;
 +    QVector<QPointF> strokePoints;
 +    rebuild::Brush nativeBrush;
      paint::raster::Stroke rasterStroke;
-@@ -4153,3 +4162,3 @@
+@@ -4153,3 +4181,3 @@
      void clearRasterGesture(){
 -        rasterStroke.clear();rasterBefore=QImage();rasterBase=QImage();rasterAction=-1;
 +        strokePoints.clear();rasterStroke.clear();rasterBefore=QImage();rasterBase=QImage();rasterAction=-1;
          canvas->rasterGuideKind=0;canvas->rasterGuide.clear();
-@@ -4186,2 +4195,5 @@
+@@ -4186,2 +4214,5 @@
              const double width=std::max(.1,sizeBox->value()*rasterBase.width()/document.width);
 +            strokePoints={rasterPixel(point)};
-+            nativeBrush={rasterFirst,width,qRound(opacityBox->value()),erase};
++            nativeBrush={rasterFirst,width,opacityBox->value(),erase};
 +            nativeBrush.color.setAlpha(255);
              if(!rasterStroke.begin(rasterBase,canvas->selectionMask,rasterFirst,width,erase,rasterAlphaLock)){clearRasterGesture();return false;}
-@@ -4199,2 +4211,3 @@
+@@ -4199,2 +4230,3 @@
          if(rasterAction<=1){
 +            strokePoints.append(rasterPixel(point));
              rasterStroke.segment(canvas->rasterImageRef(rasterLayerBefore),rasterPixel(rasterLast),rasterPixel(point));canvas->refreshColorPreview();
-@@ -4210,2 +4223,9 @@
+@@ -4210,2 +4242,9 @@
          QImage result=activeRaster();
 +        // Keep the interactive preview. Commit the full gesture once to Krita.
 +        // Retain the shell renderer for masked gestures and unsupported widths.
@@ -50,7 +91,7 @@
 +            if(!rendered.isNull())result=rendered;
 +        }
          if(rasterAction>=2){
-@@ -4215,2 +4235,7 @@
+@@ -4215,2 +4254,7 @@
              result=paint::raster::composite(rasterBase,ink,canvas->selectionMask,rasterAction==3,rasterAlphaLock);
 +        }
 +        if(unmasked&&rasterAction>=4){
@@ -58,43 +99,138 @@
 +                                                 rasterFirst,rasterSecond,rasterAction==5);
 +            if(!rendered.isNull())result=rendered;
          }
-@@ -4240,5 +4265,6 @@
+@@ -4240,5 +4284,6 @@
          const QColor color=erase?QColor(Qt::white):canvas->displayColor(currentColor);
-+        const auto ink=nativeRaster.fillInk(target.size(),color,qRound(opacityBox->value()));
++        const auto ink=nativeRaster.fillInk(target.size(),color,opacityBox->value());
          auto makeOverlay=[&](const QImage& coverage){
              QImage overlay(target.size(),QImage::Format_ARGB32_Premultiplied);
 -            QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));overlay.fill(tint);
 +            QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));if(ink.isNull())overlay.fill(tint);else overlay=ink;
              QPainter p(&overlay);p.setRenderHint(QPainter::SmoothPixmapTransform);
-@@ -6246,2 +6272,23 @@
+@@ -6114,2 +6159,39 @@
+     }
++    void processEffect(const QString& name,const QString& key,bool commit){
++        if(!filterMode)return;
++        canvas->effectPreview={};
++        canvas->update();
++        if(name=="Original"){
++            if(commit)closePanel(true);
++            return;
++        }
++        const auto request=paintEffect(name,key,optionValues);
++        if(!request){
++            if(commit)notice("Este efeito ou modo ainda não está conectado ao Krita.");
++            return;
++        }
++        if(!selectionRasterAvailable()||canvas->selectionLayerActive||activeRaster().isNull()||
++            document.get(document.active).locked||!document.get(document.active).visible||
++            document.get(document.active).alpha||!canvas->selectionMask.isNull()){
++            if(commit)notice("Use uma camada raster visível com pixels, sem bloqueios ou seleção.");
++            return;
++        }
++        const auto base=activeRaster();
++        const auto result=nativeRaster.filter(base,*request);
++        if(result.isNull()){
++            if(commit)notice("O Krita não conseguiu processar este filtro.");
++            return;
++        }
++        if(!commit){
++            canvas->effectLayer=document.active;
++            canvas->effectPreview=result;
++            return;
++        }
++        closePanel(true);
++        if(result==base)return;
++        commitHistory();
++        saveSelectionRaster(result);
++        canvas->refreshColorPreview();
++        updateLayers();refreshReference();commitHistory();galleryAutosave.start();
++    }
+     void filterPanel(){
+@@ -6137,3 +6219,3 @@
+         actions->addStretch();
+-        connectButton(apply,[this]{closePanel(true);notice("Filtro selecionado · processamento depende do motor de desenho.");});
++
+         connectButton(cancel,[this]{closePanel();});
+@@ -6182,3 +6264,13 @@
+         };
++        auto* delay=new QTimer(w);
++        delay->setSingleShot(true);
++        auto runEffect=[=](bool commit){
++            auto* item=list->currentItem();
++            if(filterCatalog==w&&item)processEffect(item->text(),keyFor(item),commit);
++        };
++        connect(delay,&QTimer::timeout,w,[=]{runEffect(false);});
++        connectButton(apply,[=]{delay->stop();runEffect(true);});
+         auto update=[=](int index){
++            delay->stop();
++            canvas->effectPreview={};canvas->update();
+             replaceVisualBody(params);if(index<0)return;
+@@ -6193,2 +6285,8 @@
+             else buildEffectControls(body,k,n);
++            auto schedule=[delay]{delay->start(150);};
++            for(auto* spin:child->findChildren<QSpinBox*>())
++                connect(spin,&QSpinBox::valueChanged,delay,schedule);
++            for(auto* combo:child->findChildren<QComboBox*>())
++                connect(combo,&QComboBox::currentIndexChanged,delay,schedule);
++            schedule();
+             params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
+@@ -6246,2 +6344,50 @@
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
 +    }
 +    bool nativeSmoke(){
++        auto nativeFailure=[](int line){fprintf(stderr,"native-interface failure line %d\n",line);return false;};
 +        colorTestMode=true;
 +        const int id=gallery.add(L"Teste nativo",false,128,128);
 +        openDocument(id);QApplication::processEvents();
 +        selectTool(4);sizeBox->setValue(14);opacityBox->setValue(100);currentColor=Qt::red;
-+        if(!beginRasterGesture({-22,0}))return false;
++        if(!beginRasterGesture({-22,0}))return nativeFailure(__LINE__);
 +        finishRasterGesture({22,0});
 +        const auto painted=activeRaster();
-+        if(nativeRaster.commits!=1||painted.isNull()||painted.pixelColor(64,64).alpha()<240)return false;
++        if(nativeRaster.commits!=1||painted.isNull()||painted.pixelColor(64,64).alpha()<240)return nativeFailure(__LINE__);
 +        selectTool(5);sizeBox->setValue(12);opacityBox->setValue(100);
-+        if(!beginRasterGesture({0,-16}))return false;
++        if(!beginRasterGesture({0,-16}))return nativeFailure(__LINE__);
 +        finishRasterGesture({0,16});
-+        if(nativeRaster.commits!=2||activeRaster().pixelColor(64,64).alpha()>10)return false;
++        if(nativeRaster.commits!=2||activeRaster().pixelColor(64,64).alpha()>10)return nativeFailure(__LINE__);
 +        stepHistory(false);
-+        if(activeRaster()!=painted)return false;
++        if(activeRaster()!=painted)return nativeFailure(__LINE__);
 +        stepHistory(true);
-+        if(activeRaster().pixelColor(64,64).alpha()>10)return false;
-+        if(!nativeRaster.fillInk({32,32},Qt::green,100).pixelColor(10,10).green())return false;
++        if(activeRaster().pixelColor(64,64).alpha()>10)return nativeFailure(__LINE__);
++        if(!nativeRaster.fillInk({32,32},Qt::green,100).pixelColor(10,10).green())return nativeFailure(__LINE__);
 +        auto gradient=nativeRaster.gradient(painted,{0,0},{120,0},Qt::blue,Qt::red,false);
-+        return !gradient.isNull()&&nativeRaster.commits==4&&gradient.pixelColor(5,5).blue()>180;
++        if(gradient.isNull()||nativeRaster.commits!=4||gradient.pixelColor(5,5).blue()<=180)return nativeFailure(__LINE__);
++        const auto before=activeRaster();
++        optionValues["filter.category"]=0;
++        filterPanel();
++        auto* list=filterCatalog->findChild<QListWidget*>("effectGrid");
++        if(!list)return nativeFailure(__LINE__);
++        const auto matches=list->findItems("Inverter cores",Qt::MatchExactly);
++        if(matches.isEmpty())return nativeFailure(__LINE__);
++        list->setCurrentItem(matches.first());
++        processEffect("Inverter cores","filter.Cor.Inverter cores.",false);
++        const auto preview=canvas->effectPreview;
++        if(preview.isNull()||preview==before||activeRaster()!=before)return nativeFailure(__LINE__);
++        closePanel();
++        if(!canvas->effectPreview.isNull()||activeRaster()!=before)return nativeFailure(__LINE__);
++        filterPanel();
++        list=filterCatalog->findChild<QListWidget*>("effectGrid");
++        if(!list)return nativeFailure(__LINE__);
++        const auto items=list->findItems("Inverter cores",Qt::MatchExactly);
++        auto* apply=filterControls->findChild<QToolButton*>("filterApply");
++        if(items.isEmpty()||!apply)return nativeFailure(__LINE__);
++        list->setCurrentItem(items.first());
++        apply->click();
++        if(filterMode||activeRaster()!=preview)return nativeFailure(__LINE__);
++        stepHistory(false);
++        if(activeRaster()!=before)return nativeFailure(__LINE__);
++        stepHistory(true);
++        return activeRaster()==preview;
      }
-@@ -7070,2 +7117,3 @@
+@@ -7070,2 +7216,3 @@
  int main(int argc,char** argv){
 +    for(int i=1;i<argc;++i)if(QByteArray(argv[i])=="--classic")return legacyMain(argc,argv);
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
-@@ -7284,2 +7332,11 @@
+@@ -7284,2 +7431,11 @@
      MainWindow window;window.show();
 +    if(app.arguments().contains("--native-smoke")||app.arguments().contains("--verify-install")){
 +        QApplication::processEvents();
