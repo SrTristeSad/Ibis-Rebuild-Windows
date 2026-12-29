@@ -210,6 +210,40 @@ public:
         return blur?raster.blurStroke(base,points,brush,strength,clip,lock)
                    :raster.smudge(base,points,brush,clip,lock);
     }
+    // Replay the current prefix on a detached patch. finish() may rebuild the
+    // entire mask (stabilization, taper), so it must only touch the copy.
+    QImage previewSoft(const QImage &base,QVector<QPointF> points,const rebuild::Brush &brush,
+                       const QImage &clip,bool lock,bool blur,int strength,QPoint &offset)const{
+        if(base.isNull()||points.isEmpty()||!brush.opacity)return {};
+        NativeDynamics draft=*this;
+        if(draft.active())draft.finish(points);
+        if(points.isEmpty())return {};
+        // Include displaced dabs, antialiasing and filter source pixels.
+        const double radius=blur?std::clamp(brush.size*(.05+.45*strength/100.),.5,100.):0.;
+        const int pad=qCeil(brush.size*(variation.enabled()?2.:.5)+4*radius)+4;
+        QRect bounds;
+        for(const auto &point:points)bounds|=QRect(point.toPoint(),QSize(1,1));
+        const auto area=bounds.adjusted(-pad,-pad,pad,pad).intersected(base.rect());
+        if(area.isEmpty())return {};
+        offset=area.topLeft();
+        QImage source=base,selected=clip;
+        if(area!=base.rect()){
+            source=base.copy(area);
+            for(auto &point:points)point-=QPointF(offset);
+            if(draft.active()){
+                draft.mask=draft.mask.copy(area);
+                if(draft.mask.isNull())return {};
+            }
+            if(!clip.isNull()){
+                if(clip.size()!=base.size())
+                    selected=clip.scaled(base.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+                selected=selected.copy(area);
+                if(selected.isNull())return {};
+            }
+        }
+        NativeRaster scratch;
+        return draft.applySoft(scratch,source,points,brush,selected,lock,blur,strength);
+    }
     bool colored()const{return water.active()||dual.active()||colorTip.active()||brushBlend!=paint::blend::Normal;}
     QImage coloredInk()const{return inkFor(mask.rect());}
 private:

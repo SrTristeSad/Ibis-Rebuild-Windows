@@ -379,7 +379,11 @@ combina a cobertura do traço com a seleção antes de aplicar o filtro
 gaussiano nativo. O controle Grau de desfoque aumenta o raio de 5% a 50%
 da espessura, limitado ao intervalo de 0,5 a 100 pixels.
 
-Durante o arraste a tela mostra o percurso. Ao soltar, a interface aplica
+Durante o arraste, a tela mostra o resultado provisório na camada ativa.
+O cálculo usa uma cópia do percurso e a região original ao redor do traço.
+O intervalo entre atualizações varia de 50 a 300 ms conforme o custo da
+última prévia. A guia aparece enquanto a primeira amostra não está pronta.
+Ao soltar, a interface aplica
 o resultado em uma etapa de histórico. Cancelar mantém a imagem anterior.
 Ambos usam opacidade, seleção e bloqueio de alfa. A ponta padrão é redonda e mede de 1 a 512 pixels no raster.
 Os ajustes dinâmicos são descritos abaixo. O teste --native-smoke
@@ -398,7 +402,7 @@ invertida para imagens opacas), elipse, Papel e Grão. A textura aceita escala, 
 inferior. A largura dinâmica varia até 512 pixels de raster.
 O Paint mostra a prévia de pincel e borracha durante o arraste e aplica
 a cobertura combinada com a seleção pelo adaptador ao soltar. Borrar e
-Desfoque mantêm a guia de percurso. O teste --native-smoke usa eventos
+Desfoque também simulam a cobertura durante o arraste. O teste --native-smoke usa eventos
 sintéticos de caneta, verifica pixels e histórico e compara as texturas.
 
 ### Velocidade, movimento da textura e forma da ponta
@@ -429,8 +433,8 @@ da ponta ativa. Em Tempo real, o adaptador estabiliza uma janela de até
 13 amostras com atraso de uma amostra. O ajuste Traços rápidos complementa
 a intensidade constante conforme a velocidade. O modo antigo usa o valor
 de 0 a 10 convertido para a escala de 0 a 100. Após o traço suaviza o
-percurso completo ao soltar. Borrar e Desfoque continuam mostrando o
-percurso de entrada durante o gesto.
+percurso completo ao soltar. Em Borrar e Desfoque a prévia recalcula o
+percurso provisório sem alterar as amostras de entrada.
 
 Forçar afinamento usa as distâncias ao longo do percurso final e aplica
 os comprimentos inicial e final em porcentagem, com curva suave ou linear.
@@ -687,5 +691,6 @@ posições, intervalos de 8 ms, sem pressão e diâmetro limitado a 32 px.
 Durante o arraste de um controle, as atualizações são agrupadas em 50 ms.
 
 O teste --native-smoke altera opacidade e textura pelo painel e confere
-os pixels da amostra e a integridade da camada ativa. No canvas permanece
-a guia durante o gesto e o efeito é aplicado ao soltar.
+os pixels da amostra e a integridade da camada ativa. No canvas, o teste compara a prévia e a edição confirmada sob seleção
+com pontas simples e dinâmicas. Também verifica o cancelamento com
+atualização pendente e uma única edição no histórico.
