@@ -449,7 +449,9 @@ Há preenchimento com cor atual ou independente, suavização do preenchimento,
 3 a 16 vértices e raio dos cantos. Traçar com o pincel usa a ponta e a textura
 com a pressão inicial, sem simular velocidade nos segmentos gerados.
 O teste --native-smoke cobre as sete formas, cancelamento, seleção,
-preenchimento, borracha e desfazer/refazer. A ordem de traçado da seta ainda não é aplicada.
+preenchimento, borracha e desfazer/refazer. Na seta com pincel,
+a ponta pode seguir em um traço ou em dois, saindo da ponta ou das
+extremidades. A direção é perceptível com pincéis direcionais assimétricos.
 
 ### Bézier, Polilinha, Balão e Forma inteligente no Paint
 
@@ -513,8 +515,10 @@ Para editar um vértice, selecione somente uma forma.
 
 Na Borracha vetorial, escolha Até a interseção e clique no trecho.
 O corte considera cruzamentos das linhas centrais com outros caminhos
-da mesma camada. Não considera a espessura como cruzamento nem detecta
-auto-interseções de um único caminho. Se não houver cruzamento, o objeto
+da mesma camada e com o próprio traço, inclusive numa única curva Bézier.
+Clique dentro do laço para removê-lo. Cada passagem pelo cruzamento
+delimita um trecho. A espessura, o simples toque entre ramos do próprio
+traço e a junção de fechamento não contam. Sem cruzamento, o objeto
 é preservado. Contornos fechados precisam de dois cruzamentos e perdem
 o preenchimento quando abertos. Os trechos restantes continuam editáveis.
 O cálculo aproxima as interseções por subdivisão e conserva as curvas

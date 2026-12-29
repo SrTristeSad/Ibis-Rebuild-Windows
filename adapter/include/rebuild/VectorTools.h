@@ -45,17 +45,81 @@ inline double fraction(QLineF line,QPointF p){
     const auto v=line.p2()-line.p1();
     return std::clamp(QPointF::dotProduct(v,p-line.p1())/std::max(1e-20,QPointF::dotProduct(v,v)),0.,1.);
 }
+// A visit at a vertex needs both neighbouring directions. The four rays
+// alternate at a crossing, but not at a bounce, overlap or open endpoint.
+inline bool crosses(const QVector<Edge> &edges,int i,int j,QPointF p,bool closed){
+    std::pair<double,int> rays[4];
+    int count=0;
+    for(int k:{i,j}){
+        QPointF a=edges[k].line.p1(),b=edges[k].line.p2();
+        if(QLineF(a,p).length()<1e-7){
+            if(!k&&!closed)return false;
+            a=edges[k?k-1:edges.size()-1].line.p1();
+        }
+        if(QLineF(b,p).length()<1e-7){
+            if(k+1==edges.size()&&!closed)return false;
+            b=edges[(k+1)%edges.size()].line.p2();
+        }
+        for(auto v:{a-p,b-p})rays[count++]={std::atan2(v.y(),v.x()),k};
+    }
+    std::sort(rays,rays+4);
+    for(int k=0;k<4;++k){
+        const auto &next=rays[(k+1)%4];
+        const double gap=next.first-rays[k].first+(k==3?2*std::acos(-1.):0.);
+        if(next.second==rays[k].second||gap<1e-7)return false;
+    }
+    return true;
+}
+inline QVector<double> selfCrossings(const QVector<Edge> &edges,bool closed,const QRectF &bounds){
+    struct Interval { double lo,hi,bottom,top; int index; };
+    QVector<Interval> order;
+    order.reserve(edges.size());
+    for(int i=0;i<edges.size();++i){
+        auto box=QRectF(edges[i].line.p1(),edges[i].line.p2()).normalized();
+        if(bounds.height()>bounds.width())box=QRectF(box.y(),box.x(),box.height(),box.width());
+        order.append(Interval{box.left(),box.right(),box.top(),box.bottom(),i});
+    }
+    std::sort(order.begin(),order.end(),[](const Interval &a,const Interval &b){return a.lo<b.lo;});
+    QVector<double> cuts;
+    for(int u=0;u<order.size();++u){
+        const auto &a=order[u];
+        for(int v=u+1;v<order.size()&&order[v].lo<=a.hi+1e-8;++v){
+            const auto &b=order[v];
+            if(a.top<b.bottom-1e-8||b.top<a.bottom-1e-8)continue;
+            const int i=a.index,j=b.index,d=std::abs(i-j);
+            if(d==1||(closed&&d==edges.size()-1))continue;
+            QPointF p;
+            if(edges[i].line.intersects(edges[j].line,&p)!=QLineF::BoundedIntersection||
+               !crosses(edges,i,j,p,closed))continue;
+            // Keep both visits even when they belong to the same cubic.
+            for(int k:{i,j}){
+                const auto &e=edges[k];
+                cuts<<e.start+fraction(e.line,p)*(e.end-e.start);
+            }
+        }
+    }
+    return cuts;
+}
 inline GeometrySettings span(const GeometrySettings &g,double begin,double end,int cap){
     GeometrySettings out=g;out.curveNodes.clear();out.curveClosed=false;
     out.startCap=begin>1e-7||g.curveClosed?cap:g.startCap;
     out.endCap=end<segments(g)-1e-7||g.curveClosed?cap:g.endCap;
-    for(int i=int(std::floor(begin));i<end-1e-8;++i){
-        const double a=std::max(0.,begin-i),b=std::min(1.,end-i);
-        const auto piece=segment(g,i).split(b).first.split(a/b).second;
-        if(QLineF(piece.a,piece.d).length()<.01)continue;
+    auto append=[&](const Cubic &piece){
         if(out.curveNodes.isEmpty())out.curveNodes.append(CurveNode{piece.a,piece.a,piece.b});
         else out.curveNodes.last().outgoing=piece.b;
         out.curveNodes.append(CurveNode{piece.d,piece.c,piece.d});
+    };
+    for(int i=int(std::floor(begin));i<end-1e-8;++i){
+        const double a=std::max(0.,begin-i),b=std::min(1.,end-i);
+        const auto piece=segment(g,i).split(b).first.split(a/b).second;
+        if(QLineF(piece.a,piece.d).length()>=.01)append(piece);
+        else{
+            // A retained loop can have coincident ends. Give it a middle anchor.
+            const auto halves=piece.split(.5);
+            if(QLineF(piece.a,halves.first.d).length()>=.01&&QLineF(piece.d,halves.first.d).length()>=.01){
+                append(halves.first);append(halves.second);
+            }
+        }
     }
     return out;
 }
@@ -70,8 +134,8 @@ inline QVector<GeometrySettings> cut(const GeometrySettings &g,const QVector<Geo
         if(d<tolerance){hit=e.start+t*(e.end-e.start);tolerance=d;}
     }
     if(hit<0)return {};
-    QVector<double> cuts;
     const QRectF bounds=Document::geometryPath(g).controlPointRect().adjusted(-.1,-.1,.1,.1);
+    auto cuts=selfCrossings(edges,g.curveClosed,bounds);
     for(const auto &other:others){
         if(!bounds.intersects(Document::geometryPath(other).controlPointRect().adjusted(-.1,-.1,.1,.1)))continue;
         const auto lines=flatten(other);
@@ -95,14 +159,17 @@ inline QVector<GeometrySettings> cut(const GeometrySettings &g,const QVector<Geo
     const double before=upper==cuts.cbegin()?0.:*(upper-1);
     const double after=upper==cuts.cend()?n:*upper;
     QVector<GeometrySettings> result;
+    bool valid=true;
     auto keep=[&](double from,double to){
         if(to-from<1e-6)return;
         const auto part=span(g,from,to,cap);
         if(!Document::geometryPath(part).isEmpty())result.append(part);
+        else valid=false;
     };
     if(!g.curveClosed){keep(0,before);keep(after,n);}
     else if(upper==cuts.cbegin()||upper==cuts.cend())keep(cuts.first(),cuts.last());
     else keep(after,n+before);
+    if(!valid)return {};
     return result;
 }
 // Cut ends override the ordinary nib. Clip the flat-ended outline against
