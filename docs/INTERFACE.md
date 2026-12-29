@@ -644,3 +644,21 @@ sobre a composição. Um único desfazer reverte as duas partes. Em formas
 raster, Traçar com o pincel aplica Duplo ao contorno. O teste --native-smoke
 verifica cores, posição, tamanho, textura, sobreposição, prévia, seleção,
 contorno e histórico.
+
+### Pincel Cor e mesclagem da ponta
+
+Em Pincel → Tipo → Cor, use Editar padrão da ponta para importar a imagem.
+O traço usa as cores e a transparência da ponta. Branco opaco também pinta.
+Sem imagem, a cor vem da barra. O pincel Mono continua interpretando uma
+imagem opaca pela luminosidade invertida. A suavização MSAA pondera as
+cores pelo alfa para evitar bordas pretas nos pixels transparentes.
+
+Em Ajustes → Modo de mesclagem, escolha um dos 28 modos da interface.
+O pincel usa os pixels da camada raster ativa no início do gesto, sem mudar
+o modo da camada. A prévia e a confirmação usam a mesma mistura. O modo
+vale para Mono, Água, Duplo e Cor, inclusive no contorno de formas raster
+com Traçar com o pincel. O preenchimento segue seu próprio ajuste.
+Na amostra do painel, modos diferentes de Normal usam fundo cinza azulado.
+
+O teste --native-smoke compara a prévia e os pixels confirmados nos 28
+modos e verifica ponta multicolorida, transparência, seleção e histórico.
