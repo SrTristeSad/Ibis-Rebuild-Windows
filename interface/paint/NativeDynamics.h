@@ -3,6 +3,7 @@
 #include "NativeRaster.h"
 #include <rebuild/BrushVariation.h>
 #include <rebuild/StrokeProfile.h>
+#include <rebuild/StrokeRuler.h>
 #include <rebuild/WaterBrush.h>
 #include <rebuild/DoubleBrush.h>
 #include <rebuild/ColorTip.h>
@@ -17,6 +18,13 @@
 // One Alpha8 footprint for the entire gesture. Default maximum coverage avoids
 // darkening at event boundaries. Selection and layer locks apply at commit.
 class NativeDynamics {
+    rebuild::StrokeRuler ruler;
+    QPointF rasterCenter,rulerScale;
+    QPointF constrained(QPointF pixel)const{
+        if(!ruler.curved())return pixel;
+        const auto p=ruler.project({(pixel.x()-rasterCenter.x())/rulerScale.x(),(pixel.y()-rasterCenter.y())/rulerScale.y()});
+        return rasterCenter+QPointF(p.x()*rulerScale.x(),p.y()*rulerScale.y());
+    }
     QVector<qreal> transfer;
     QImage tip,mask,selection;
     QVector<rebuild::StrokeSample> samples;
@@ -206,6 +214,16 @@ public:
     // default round tip needs no additional dynamics mask.
     QImage applySoft(NativeRaster &raster,const QImage &base,const QVector<QPointF> &points,
                      const rebuild::Brush &brush,const QImage &clip,bool lock,bool blur,int strength)const{
+        if(active()&&ruler.active()&&!blur){
+            // Keep sampling inside the layer. The original mask still clips
+            // the visible result to the actual arc when it crosses an edge.
+            auto bounded=points;
+            for(auto &p:bounded){
+                p.setX(std::clamp(p.x(),0.,double(base.width()-1)));
+                p.setY(std::clamp(p.y(),0.,double(base.height()-1)));
+            }
+            return raster.softStroke(base,bounded,brush,mask,clip,lock,false,strength);
+        }
         if(active())return raster.softStroke(base,points,brush,mask,clip,lock,blur,strength);
         return blur?raster.blurStroke(base,points,brush,strength,clip,lock)
                    :raster.smudge(base,points,brush,clip,lock);
@@ -443,13 +461,17 @@ public:
         }
         return true;
     }
+    void setRuler(const rebuild::StrokeRuler &guide,QSize size,QSize document){
+        ruler=guide;rasterCenter={size.width()*.5,size.height()*.5};
+        rulerScale={double(size.width())/document.width(),double(size.height())/document.height()};
+    }
     QRect append(QPointF point,double input,quint64 timeMs){
         if(!live()&&!deferred())return renderPoint(point,input,timeMs);
         samples.append(rebuild::StrokeSample{point,input,double(timeMs)});
         if(live()){
             if(samples.size()==2)return {};
             if(samples.size()>2){
-                point=confirmedPoint();
+                point=constrained(confirmedPoint());
                 const auto &sample=samples[samples.size()-2];
                 input=sample.pressure;timeMs=quint64(sample.timeMs);
             }
@@ -508,7 +530,10 @@ public:
             livePath.append(end.position);
             if(!deferred())renderPoint(end.position,end.pressure,quint64(end.timeMs));
         }
-        if(after&&strength)samples=rebuild::Document::stabilizeStroke(samples,strength);
+        if(after&&strength){
+            samples=rebuild::Document::stabilizeStroke(samples,strength);
+            if(ruler.curved())for(auto &sample:samples)sample.position=constrained(sample.position);
+        }
         path.clear();path.reserve(samples.size());
         for(int i=0;i<samples.size();++i)path.append(live()?livePath[i]:samples[i].position);
         if(!deferred())return;

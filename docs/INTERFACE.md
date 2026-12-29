@@ -766,3 +766,20 @@ Arrastar para fora limita o ponto final à borda. Cancelar ou soltar sem
 deslocamento mantém a obra. Uma aplicação cria uma etapa de histórico.
 O teste --native-smoke compara os pixels de prévia e confirmação nas
 15 combinações de formato e repetição e verifica os controles do painel.
+
+### Réguas de desenho no canvas (A01)
+
+Em Régua, escolha a guia ativa. Reta traça uma paralela pelo ponto inicial.
+Circular e Elíptica seguem o contorno da guia selecionada, incluindo sua
+rotação e os dois raios da elipse. Radial usa a linha que passa pelo centro
+e pelo ponto inicial. Arraste as alças para posicionar a guia antes de pintar.
+
+A guia é fixada no início do gesto para Pincel, Borracha, Borrar e Desfoque.
+As curvas interpolam arcos entre amostras de pressão e tempo. A seleção
+continua limitando a edição. A régua tem prioridade sobre o reconhecimento
+automático de formas, e as formas explícitas conservam os próprios controles.
+Desativada libera o próximo gesto. Réguas de simetria têm controles separados.
+
+O teste --native-smoke seleciona as quatro réguas pelo painel, compara
+pixels da prévia e da confirmação, verifica cancelamento, histórico e
+borracha com seleção e testa Borrar e Desfoque com a guia reta.
