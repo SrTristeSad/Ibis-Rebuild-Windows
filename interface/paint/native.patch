@@ -342,7 +342,82 @@
          auto makeOverlay=[&](const QImage& coverage){
              QImage overlay(target.size(),QImage::Format_ARGB32_Premultiplied);
              QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));overlay.fill(tint);
-@@ -6112,6 +6233,42 @@
+@@ -4928,11 +5049,14 @@
+         auto* host=block("panel");auto* body=col(host,0,5);
+         const bool supported=selectionRasterAvailable()&&!activeRaster().isNull()&&!document.get(document.active).locked&&document.get(document.active).visible;
+         MaterialPlacement initial;
++        QImage transformMask;
+         if(supported){
+             auto src=activeRaster().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+             QImage part=src,rest(src.size(),src.format());rest.fill(Qt::transparent);
+             if(!canvas->selectionMask.isNull()){
+                 const auto mask=canvas->selectionMask.scaled(src.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
++                if(mask.isNull()){notice("Não foi possível preparar a seleção.");w->deleteLater();host->deleteLater();return;}
++                transformMask=mask;
+                 QPainter cut(&part);cut.setCompositionMode(QPainter::CompositionMode_DestinationIn);cut.drawImage(QPoint(),mask);cut.end();
+                 rest=src;QPainter keep(&rest);keep.setCompositionMode(QPainter::CompositionMode_DestinationOut);keep.drawImage(QPoint(),mask);keep.end();
+             }
+@@ -4940,6 +5064,20 @@
+             for(int y=0;y<part.height();++y){const auto* line=reinterpret_cast<const QRgb*>(part.constScanLine(y));for(int x=0;x<part.width();++x)if(qAlpha(line[x])){left=std::min(left,x);right=std::max(right,x);top=std::min(top,y);bottom=std::max(bottom,y);}}
+             if(right>=left&&bottom>=top){
+                 QRect bounds(QPoint(left,top),QPoint(right,bottom));
++                // The native pivot and deformation grid use the full selection,
++                // including transparent margins around the actual artwork.
++                if(!transformMask.isNull()){
++                    const auto alpha=transformMask.convertToFormat(QImage::Format_Alpha8);
++                    if(alpha.isNull()){w->deleteLater();host->deleteLater();return;}
++                    for(int y=0;y<alpha.height();++y){
++                        const auto *row=alpha.constScanLine(y);
++                        for(int x=0;x<alpha.width();++x)if(row[x]){
++                            left=std::min(left,x);right=std::max(right,x);
++                            top=std::min(top,y);bottom=std::max(bottom,y);
++                        }
++                    }
++                    bounds=QRect(QPoint(left,top),QPoint(right,bottom));
++                }
+                 const qreal sx=double(document.width)/src.width(),sy=double(document.height)/src.height();
+                 initial.image=part.copy(bounds);initial.physicalSize=QSizeF(bounds.width()*sx,bounds.height()*sy);
+                 initial.center=canvas->artworkRect().topLeft()+QPointF((bounds.left()+bounds.width()/2.0)*sx,(bounds.top()+bounds.height()/2.0)*sy);
+@@ -5009,16 +5147,33 @@
+         connectButton(undoButton,[=]{restore(true);});connectButton(redoButton,[=]{restore(false);});
+         connectButton(reset,[=]{if(!editable)return;record(canvas->materialDraft);auto& d=canvas->materialDraft;const int mode=d.mode;d=*originals;if(d.mode!=mode){d.mode=mode;d.resetPoints();}rebuild(mode);canvas->update();});
+         connectButton(cancel,[this]{closePanel();});
+-        connectButton(done,[this]{
++        connectButton(done,[this,originals]{
+             if(canvas->materialTransformIndex>=0&&canvas->materialTransformIndex<canvas->materialLayers.size()){
+                 canvas->materialLayers[canvas->materialTransformIndex]=canvas->materialDraft;
+                 closePanel();updateLayers();refreshReference();commitHistory();galleryAutosave.start();return;
+             }
+             if(!canvas->rasterTransformActive)return;
+-            QImage result=canvas->transformRemainder;QPainter p(&result);p.setRenderHint(QPainter::Antialiasing,true);
+-            p.scale(double(result.width())/document.width,double(result.height())/document.height);p.translate(document.width/2.0,document.height/2.0);
+-            renderMaterialPlacement(p,canvas->materialDraft,canvas->artworkRect());p.end();
+-            canvas->setRasterImage(canvas->transformRasterLayer,result);canvas->removeSelection();
++            if(document.active!=canvas->transformRasterLayer||!selectionRasterAvailable()||
++               document.get(document.active).locked||!document.get(document.active).visible)return;
++            const auto base=activeRaster();
++            const auto &draft=canvas->materialDraft;
++            const auto rect=canvas->artworkRect();
++            const auto pixel=[&](QPointF p){
++                return QPointF((p.x()-rect.left())*base.width()/rect.width(),
++                               (p.y()-rect.top())*base.height()/rect.height());
++            };
++            QVector<QPointF> targets;
++            for(const auto &pt:draft.points)targets.append(pixel(pt));
++            QImage movedMask;
++            const auto result=nativeRaster.transform(base,canvas->selectionMask,draft.mode,
++                pixel(draft.center)-pixel(originals->center),draft.scale,draft.angle,draft.smooth,
++                targets,QSize(draft.meshX+1,draft.meshY+1),movedMask);
++            if(result.isNull()){
++                notice("Não foi possível aplicar. Verifique a escala ou os pontos da transformação.");
++                return;
++            }
++            commitHistory();
++            saveSelectionRaster(result);canvas->setSelection(movedMask);canvas->refreshColorPreview();
+             closePanel();updateLayers();refreshReference();canvas->update();commitHistory();galleryAutosave.start();
+         });
+         showPanel("Transformar",w,355);canvas->update();canvas->setFocus();
+@@ -6112,6 +6267,42 @@
          }
          else {body->addWidget(label("Sem parâmetros adicionais.","muted"));}
      }
@@ -385,7 +460,7 @@
      void filterPanel(){
          if(filterMode){closePanel();return;}
          if(!prefOn("saveFilter"))clearOptionPrefix("filter.");
-@@ -6135,7 +6292,7 @@
+@@ -6135,7 +6326,7 @@
          cancel->setObjectName("filterCancel");
          for(auto* b:{apply,reset,cancel}){b->setFixedSize(32,30);b->setMinimumSize(32,30);actions->addWidget(b);}
          actions->addStretch();
@@ -394,7 +469,7 @@
          connectButton(cancel,[this]{closePanel();});
          const QVector<QPair<QString,QStringList>> catalog={
              {"Ajustar cor",{"Brilho e contraste","Curvas de tom","Matiz, saturação e luminosidade","Equilíbrio de cores","Extrair linhas","Detectar contorno manuscrito","Detectar bordas","Alterar cor do desenho","Monocromático","Escala de cinza","Preto e branco","Posterizar","Inverter cores","Mapa de degradê","Níveis","Substituir cor"}},
-@@ -6180,7 +6337,17 @@
+@@ -6180,7 +6371,17 @@
              int c=item->data(Qt::UserRole).toInt();QString category=c==0?"Cor":c==8?"Molduras":catalog[c].first;
              return "filter."+category+"."+item->text()+".";
          };
@@ -412,7 +487,7 @@
              replaceVisualBody(params);if(index<0)return;
              const QString n=list->item(index)->text();const QString k=keyFor(list->item(index));
              auto* child=block("panel");auto* body=col(child,0,6);pl->addWidget(child);body->addWidget(label(n,"section"));
-@@ -6191,6 +6358,12 @@
+@@ -6191,6 +6392,12 @@
              else if(n=="Gaussiano"||n=="Mosaico"){visualSlider(body,k+"radius",n=="Mosaico"?"Tamanho":"Raio",1,100,8," px");}
              else if(n=="Sombra projetada"){visualSlider(body,k+"radius","Raio",0,100,8," px");visualSlider(body,k+"distance","Distância",0,100,8," px");visualSlider(body,k+"angle","Ângulo",-180,180,45,"°");auto* f=new QFormLayout;body->addLayout(f);colorField(f,k+"color","Cor");visualSlider(body,k+"alpha","Opacidade",0,100,75,"%");}
              else buildEffectControls(body,k,n);
@@ -425,7 +500,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +6418,192 @@
+@@ -6245,6 +6452,225 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -613,12 +688,45 @@
 +        if(locked.isNull()||locked.pixelColor(8,12)!=QColor(Qt::blue)||locked.pixelColor(48,12).alpha()!=0)return nativeFailure(__LINE__);
 +        const auto unlocked=nativeRaster.composite(locked,chipImage);
 +        if(unlocked.isNull()||unlocked.pixelColor(48,12)!=QColor(Qt::blue))return nativeFailure(__LINE__);
++        // Drive the real Apply button and check cancellation, selection and history.
++        closePanel();selectTool(4);
++        auto original=emptySelectionMask({128,128});
++        {QPainter p(&original);p.fillRect(24,32,16,16,Qt::blue);p.fillRect(104,104,8,8,Qt::red);}
++        auto area=emptySelectionMask({128,128});
++        {QPainter p(&area);p.fillRect(16,16,64,64,Qt::white);}
++        saveSelectionRaster(original);canvas->setSelection(area);commitHistory();
++        selectTool(0);transformPanel();
++        if(!canvas->rasterTransformActive)return nativeFailure(__LINE__);
++        canvas->materialDraft.center+=QPointF(16,0);closePanel();
++        if(activeRaster()!=original||canvas->selectionMask!=area)return nativeFailure(__LINE__);
++        for(int mode=0;mode<3;++mode){
++            transformPanel();
++            auto *done=optionWindow->findChild<QPushButton*>("visualDone");
++            if(!done||!canvas->rasterTransformActive)return nativeFailure(__LINE__);
++            auto &draft=canvas->materialDraft;
++            draft.mode=mode;draft.meshX=3;draft.meshY=2;
++            draft.center+=QPointF(16,0);draft.resetPoints();
++            if(mode==1)draft.points[1]+=QPointF(2,0);
++            if(mode==2)draft.points[5]+=QPointF(2,0);
++            const int beforeCalls=nativeRaster.commits;
++            done->click();
++            if(nativeRaster.commits!=beforeCalls+1||canvas->rasterTransformActive)return nativeFailure(__LINE__);
++            const auto moved=activeRaster(),movedArea=canvas->selectionMask;
++            if(moved.isNull()||movedArea.isNull()||moved.pixelColor(28,40).alpha()>10||
++               moved.pixelColor(48,40).blue()<200||moved.pixelColor(108,108)!=QColor(Qt::red)||
++               qAlpha(movedArea.pixel(22,40))>10||qAlpha(movedArea.pixel(88,40))<200)return nativeFailure(__LINE__);
++            stepHistory(false);
++            if(activeRaster()!=original||canvas->selectionMask!=area)return nativeFailure(__LINE__);
++            stepHistory(true);
++            if(activeRaster()!=moved||canvas->selectionMask!=movedArea)return nativeFailure(__LINE__);
++            stepHistory(false);
++        }
 +        return true;
 +    }
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -7068,6 +7427,7 @@
+@@ -7068,6 +7494,7 @@
  };
  
  int main(int argc,char** argv){
@@ -626,7 +734,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +7642,15 @@
+@@ -7282,6 +7709,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();

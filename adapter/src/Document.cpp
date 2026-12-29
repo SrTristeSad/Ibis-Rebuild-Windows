@@ -187,9 +187,9 @@ QTransform textMatrix(const TextSettings &t) {
     transform.shear(t.shearX,0);
     return transform;
 }
-bool validTransform(QPointF translation, qreal sx, qreal sy, qreal degrees) {
+bool validTransform(QPointF translation, qreal sx, qreal sy, qreal degrees, qreal minimum=0.05, qreal maximum=4) {
     return finitePoint(translation) && qIsFinite(sx) && qIsFinite(sy) && qIsFinite(degrees)
-        && qAbs(sx)>=0.05 && qAbs(sx)<=4 && qAbs(sy)>=0.05 && qAbs(sy)<=4
+        && qAbs(sx)>=minimum && qAbs(sx)<=maximum && qAbs(sy)>=minimum && qAbs(sy)<=maximum
         && qAbs(translation.x())<=8192 && qAbs(translation.y())<=8192;
 }
 QTransform canvasMatrix(QPointF pivot,QPointF translation,qreal sx,qreal sy,qreal degrees) {
@@ -1712,7 +1712,8 @@ struct Document::SelectionMapping {
     QTransform perspective;
     QVector<QPointF> targets;
     QString label;
-    bool implicitWholeLayer=false;
+    bool implicitWholeLayer=false, smooth=false;
+    QSize nodes{3,3};
 };
 bool Document::transformSelection(QPointF translation, qreal scaleX, qreal scaleY,
                                   qreal clockwiseDegrees) {
@@ -1724,10 +1725,13 @@ QImage Document::previewSelectionTransform(QPointF translation, qreal scaleX, qr
     if (!transformSelectionInternal(translation,scaleX,scaleY,clockwiseDegrees,&preview)) return {};
     return preview;
 }
+bool Document::transformRasterSelection(QPointF translation,qreal scale,qreal degrees,bool smooth) {
+    return transformSelectionInternal(translation,scale,scale,degrees,nullptr,false,smooth);
+}
 bool Document::transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
-                                          qreal clockwiseDegrees, QImage *preview,bool implicitWholeLayer) {
+                                          qreal clockwiseDegrees, QImage *preview,bool implicitWholeLayer,bool smooth) {
     if (!d->paintable(d->active) || !d->selection ||
-        !validTransform(translation,scaleX,scaleY,clockwiseDegrees)) return false;
+        !validTransform(translation,scaleX,scaleY,clockwiseDegrees,0.01,5)) return false;
     const QRect source = selectionBounds();
     auto node = d->layers[d->active];
     if (source.isEmpty() || !node->isEditable(true) || node->alphaLocked()) return false;
@@ -1747,6 +1751,7 @@ bool Document::transformSelectionInternal(QPointF translation, qreal scaleX, qre
 
     SelectionMapping mapping;
     mapping.offset=offset; mapping.sx=scaleX; mapping.sy=scaleY; mapping.angle=angle;
+    mapping.smooth=smooth;
     mapping.implicitWholeLayer=implicitWholeLayer;
     mapping.label=implicitWholeLayer?QStringLiteral("Transform layer"):QStringLiteral("Transform selection");
     return applySelectionMapping(mapping,preview);
@@ -1791,39 +1796,48 @@ QImage Document::previewSelectionDeformation(SelectionDeformation mode, const QV
     if (!deformSelectionInternal(mode,targets,&preview)) return {};
     return preview;
 }
+bool Document::deformMesh(const QVector<QPointF> &targets,QSize nodes) {
+    return deformSelectionInternal(SelectionDeformation::BezierMesh,targets,nullptr,nodes);
+}
 bool Document::deformSelectionInternal(SelectionDeformation mode, const QVector<QPointF> &targets,
-                                       QImage *preview) {
+                                       QImage *preview,QSize nodes) {
     if (!d->paintable(d->active) || !d->selection) return false;
     const auto node=d->layers[d->active];
     const QRectF source(selectionBounds());
     if (source.width()<2 || source.height()<2 || !node->isEditable(true) || node->alphaLocked()) return false;
-    const auto original=deformationPoints(source,mode);
+    if (mode==SelectionDeformation::Perspective) nodes=QSize(2,2);
+    else if (mode!=SelectionDeformation::BezierMesh || nodes.width()<3 || nodes.height()<3 ||
+             nodes.width()>13 || nodes.height()>13) return false;
+    const int nx=nodes.width(),ny=nodes.height();
+    QVector<QPointF> original;
+    for (int y=0;y<ny;++y) for (int x=0;x<nx;++x)
+        original.append(source.topLeft()+QPointF(source.width()*x/(nx-1),source.height()*y/(ny-1)));
     if (original.isEmpty() || original.size()!=targets.size()) return false;
     if (targets==original) {
         if (preview) *preview=projection();
         return true;
     }
-    const int n=mode==SelectionDeformation::Perspective?2:3;
     for (int i=0;i<targets.size();++i)
         if (!finitePoint(targets[i]) || qAbs(targets[i].x()-original[i].x())>8192 ||
             qAbs(targets[i].y()-original[i].y())>8192) return false;
     // Reject crossed, collapsed and reversed cells. The mesh keeps the
     // native default tangent lengths: don't permit compressed neighboring
     // nodes to cross those tangent handles along their primary axis.
-    const qreal minCross=source.width()*source.height()/(n-1)/(n-1)*0.005;
-    for (int y=0;y<n-1;++y) for (int x=0;x<n-1;++x) {
-        const int i=y*n+x;
-        const QPointF cell[]={targets[i],targets[i+1],targets[i+n+1],targets[i+n]};
+    const qreal minCross=source.width()*source.height()/(nx-1)/(ny-1)*0.005;
+    for (int y=0;y<ny-1;++y) for (int x=0;x<nx-1;++x) {
+        const int i=y*nx+x;
+        const QPointF cell[]={targets[i],targets[i+1],targets[i+nx+1],targets[i+nx]};
         for (int j=0;j<4;++j) {
             const QPointF a=cell[(j+1)%4]-cell[j],b=cell[(j+2)%4]-cell[(j+1)%4];
             if (a.x()*b.y()-a.y()*b.x()<minCross) return false;
         }
-        if (n==3 && (cell[1].x()-cell[0].x()<source.width()*0.18 ||
-                      cell[2].x()-cell[3].x()<source.width()*0.18 ||
-                      cell[3].y()-cell[0].y()<source.height()*0.18 ||
-                      cell[2].y()-cell[1].y()<source.height()*0.18)) return false;
+        if (nx>=3 && (cell[1].x()-cell[0].x()<source.width()*0.36/(nx-1) ||
+                      cell[2].x()-cell[3].x()<source.width()*0.36/(nx-1) ||
+                      cell[3].y()-cell[0].y()<source.height()*0.36/(ny-1) ||
+                      cell[2].y()-cell[1].y()<source.height()*0.36/(ny-1))) return false;
     }
     SelectionMapping mapping;
+    mapping.nodes=nodes;
     mapping.targets=targets;
     const auto reasonable=[](QRectF bounds) {
         return finitePoint(bounds.topLeft()) && finitePoint(bounds.bottomRight()) &&
@@ -1831,7 +1845,7 @@ bool Document::deformSelectionInternal(SelectionDeformation mode, const QVector<
                bounds.width()*bounds.height()<=67108864.0 &&
                bounds.width()<=32768 && bounds.height()<=32768;
     };
-    if (n==2) {
+    if (nx==2) {
         mapping.kind=SelectionMapping::Perspective;
         mapping.label=QStringLiteral("Perspective selection");
         QPolygonF from; from << original[0] << original[1] << original[3] << original[2];
@@ -1851,10 +1865,10 @@ bool Document::deformSelectionInternal(SelectionDeformation mode, const QVector<
     } else {
         mapping.kind=SelectionMapping::Mesh;
         mapping.label=QStringLiteral("Mesh selection");
-        KisBezierTransformMesh mesh(source,QSize(3,3));
-        for (int y=0;y<3;++y) for (int x=0;x<3;++x) {
+        KisBezierTransformMesh mesh(source,nodes);
+        for (int y=0;y<ny;++y) for (int x=0;x<nx;++x) {
             auto &node=mesh.node(x,y);
-            node.translate(targets[y*3+x]-node.node);
+            node.translate(targets[y*nx+x]-node.node);
         }
         if (!reasonable(mesh.dstBoundingRect())) return false;
     }
@@ -1880,7 +1894,7 @@ bool Document::applySelectionMapping(const SelectionMapping &mapping, QImage *pr
     // Native workers transform temporary data first; a failed operation
     // leaves the original layer untouched.
     if (mapping.kind==SelectionMapping::Affine) {
-        auto *filter = KisFilterStrategyRegistry::instance()->value("NearestNeighbor");
+        auto *filter = KisFilterStrategyRegistry::instance()->value(mapping.smooth?"Bilinear":"NearestNeighbor");
         if (!filter) return false;
         KisTransformWorker pixelWorker(pixels,mapping.sx,mapping.sy,0,0,mapping.angle,
                                        mapping.offset.x(),mapping.offset.y(),{},filter);
@@ -1898,10 +1912,10 @@ bool Document::applySelectionMapping(const SelectionMapping &mapping, QImage *pr
         pixelWorker.run();
         maskWorker.run();
     } else {
-        KisBezierTransformMesh mesh(QRectF(source),QSize(3,3));
-        for (int y=0;y<3;++y) for (int x=0;x<3;++x) {
+        KisBezierTransformMesh mesh(QRectF(source),mapping.nodes);
+        for (int y=0;y<mapping.nodes.height();++y) for (int x=0;x<mapping.nodes.width();++x) {
             auto &node=mesh.node(x,y);
-            node.translate(mapping.targets[y*3+x]-node.node);
+            node.translate(mapping.targets[y*mapping.nodes.width()+x]-node.node);
         }
         KisPaintDeviceSP warped=new KisPaintDevice(device->colorSpace());
         auto warpedMask=d->newSelection();

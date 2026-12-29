@@ -37,8 +37,7 @@ prévia e histórico de pincel/borracha/degradê/filtro.
 A máscara de interação continua limitada a 2048 no maior lado, mapeada
 à resolução da camada no momento da edição. Gestos e imagens fora dos
 limites ou modos nativos podem recorrer ao caminho anterior. Seleção por
-intervalo multiponto, expansão/contração, transformações interativas
-(livre, perspectiva e malha), vetores/texto do Paint, materiais, presets
+intervalo multiponto, expansão/contração, vetores/texto do Paint, materiais, presets
 avançados e demais efeitos ainda precisam de integração dedicada. A
 apresentação visual e o núcleo fixado do Krita permanecem intactos.
 
@@ -338,3 +337,19 @@ Curvas fechadas também aceitam seleção nativa do interior. As curvas
 permanecem editáveis no formato .rebuild v6. A prévia de edição usa o
 motor nativo até 4 megapixels; acima disso exibe alças e contornos.
 Ainda falta editar a quantidade de pontos de curvas já confirmadas.
+
+### Transformação raster na interface Paint
+
+Aplicar envia movimento, escala uniforme e rotação, perspectiva de quatro
+cantos ou malha Bézier ao adaptador. A malha aceita de 2 a 12 divisões
+independentes por eixo. A seleção acompanha os pixels, inclusive ao
+desfazer/refazer. Sem seleção, o alvo é o conteúdo da camada e a operação
+não cria uma seleção. Materiais continuam editáveis no fluxo anterior.
+
+A prévia de arraste usa Qt e pode diferir do resultado nativo, especialmente
+na malha. Suavizar pixels escolhe bilinear ou vizinho mais próximo na
+transformação livre. Os deformadores usam a interpolação do Krita.
+Uma grade inválida ou fora dos limites mantém o painel aberto e preserva
+a camada. A ponte aceita rasters até 8192 por eixo e escala de 1% a 500%.
+O teste --native-smoke aciona Aplicar nos três modos e verifica cancelamento,
+histórico, máscara e pixels fora da seleção.

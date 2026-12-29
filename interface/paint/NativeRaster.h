@@ -123,6 +123,43 @@ public:
     QImage composite(const QImage &base,const QImage &pixels,int opacity=100,bool alphaLocked=false) {
         return apply(base,{},[&](auto &doc){return doc.compositePixels(pixels,{},opacity);},alphaLocked);
     }
+    // Isolate the transform until both pixels and mask are available. A failed
+    // transform must leave the live layer and its cached native copy untouched.
+    QImage transform(const QImage &base,const QImage &mask,int mode,QPointF delta,
+                     double scale,double degrees,bool smooth,const QVector<QPointF> &points,
+                     QSize nodes,QImage &movedMask) {
+        if(base.isNull()||base.width()>8192||base.height()>8192)return {};
+        try {
+            rebuild::Document doc(base.width(),base.height());
+            if(!doc.pastePixels(base,{},QStringLiteral("Transform")))return {};
+            doc.clearSelection();
+            if(mask.isNull()){
+                if(!doc.selectRectangle(doc.activePixelBounds()))return {};
+            }else{
+                const auto coverage=coverageAtSize(mask,base.size());
+                if(coverage.isNull()||!doc.setSelectionMask(coverage))return {};
+            }
+            bool ok=false;
+            switch(mode){
+            case 0: ok=doc.transformRasterSelection(delta,scale,degrees,smooth);break;
+            case 1: ok=doc.deformSelection(rebuild::SelectionDeformation::Perspective,points);break;
+            case 2: ok=doc.deformMesh(points,nodes);break;
+            default:return {};
+            }
+            if(!ok)return {};
+            QImage next;
+            if(!mask.isNull()){
+                next=uiMask(doc.selectionMask());
+                if(next.size()!=mask.size())next=next.scaled(mask.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+                if(next.isNull())return {};
+            }
+            auto result=doc.projection().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            if(result.isNull())return {};
+            movedMask=next;
+            ++commits;
+            return result;
+        }catch(const std::exception &e){qWarning("Native transform: %s",e.what());return {};}
+    }
     QImage mirror(const QImage &base,bool horizontal) {
         return apply(base,{},[&](auto &doc){
             const auto bounds=doc.activePixelBounds();

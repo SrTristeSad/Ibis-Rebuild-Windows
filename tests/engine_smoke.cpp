@@ -563,6 +563,18 @@ static int test_transform() {
     CHECK(nonlinear.sampleColor(QPoint(80,80),false).green()>120);
     CHECK(nonlinear.undo() && nonlinear.projection()==base);
     CHECK(nonlinear.redo() && nonlinear.projection()==meshPreview);
+    CHECK(nonlinear.undo()&&nonlinear.projection()==base);
+    QVector<QPointF> grid;
+    for(int y=0;y<3;++y)for(int x=0;x<4;++x)
+        grid.append(QPointF(16+16*x,16+24*y));
+    grid[5]+=QPointF(3,1);
+    CHECK(!nonlinear.deformMesh(grid,{3,3})&&!nonlinear.deformMesh(grid,{14,3}));
+    CHECK(nonlinear.historyIndex()==baseHistory&&nonlinear.projection()==base);
+    CHECK(nonlinear.deformMesh(grid,{4,3}));
+    CHECK(nonlinear.historyIndex()==baseHistory+1);
+    CHECK(nonlinear.undo()&&nonlinear.projection()==base);
+    CHECK(nonlinear.transformRasterSelection({2,3},1.2,15,true));
+    CHECK(nonlinear.projection()!=base&&nonlinear.undo()&&nonlinear.projection()==base);
     return EXIT_SUCCESS;
 }
 

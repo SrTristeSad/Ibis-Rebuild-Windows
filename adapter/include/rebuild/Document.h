@@ -325,6 +325,9 @@ public:
     QImage previewActivePixels(QPointF translation,qreal scaleX=1,qreal scaleY=1,qreal clockwiseDegrees=0);
     // Four perspective corners or nine native Bézier mesh nodes (3×3).
     static QVector<QPointF> deformationPoints(const QRectF &bounds, SelectionDeformation mode);
+    // Paint uses 2–12 divisions per axis. Nodes are row-major, including both ends.
+    bool deformMesh(const QVector<QPointF> &targets,QSize nodes);
+    bool transformRasterSelection(QPointF translation,qreal scale,qreal degrees,bool smooth);
     bool deformSelection(SelectionDeformation mode, const QVector<QPointF> &targets);
     QImage previewSelectionDeformation(SelectionDeformation mode, const QVector<QPointF> &targets);
     // Load installed brush resources into the independent application's
@@ -417,10 +420,10 @@ private:
     std::optional<TextSettings> transformedTextSettings(int index, QPointF translation,
         qreal scaleX, qreal scaleY, qreal clockwiseDegrees) const;
     bool transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,
-                                    qreal clockwiseDegrees, QImage *preview,bool implicitWholeLayer=false);
+                                    qreal clockwiseDegrees, QImage *preview,bool implicitWholeLayer=false,bool smooth=false);
     QImage previewVectorObject(int index,int object,const VectorObjectSettings &settings) const;
     bool deformSelectionInternal(SelectionDeformation mode, const QVector<QPointF> &targets,
-                                 QImage *preview);
+                                 QImage *preview,QSize nodes=QSize(3,3));
     bool renderPendingStroke(bool final);
     struct SelectionMapping;
     bool transformActivePixelsInternal(QPointF translation,qreal scaleX,qreal scaleY,qreal clockwiseDegrees,QImage *preview);
