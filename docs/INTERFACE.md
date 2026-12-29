@@ -676,3 +676,16 @@ A borracha remove uma superfície escura sobre fundo claro. A amostra
 limita o diâmetro a 32 px e não simula pressão ou velocidade da mão.
 Os testes cobrem pressão simulada, histórico e mudança de textura da
 borracha pelo painel. A resposta de uma mesa física exige avaliação manual.
+
+### Borrar e Desfoque no painel (P02/P03)
+
+A amostra grande aplica o arrasto de Borrar ou o filtro gaussiano de
+Desfoque sobre faixas de cor em um documento temporário. Usa a mesma
+operação do canvas, inclusive a máscara dinâmica quando a ponta a exige.
+Opacidade zero mostra as faixas originais. O percurso simulado tem 65
+posições, intervalos de 8 ms, sem pressão e diâmetro limitado a 32 px.
+Durante o arraste de um controle, as atualizações são agrupadas em 50 ms.
+
+O teste --native-smoke altera opacidade e textura pelo painel e confere
+os pixels da amostra e a integridade da camada ativa. No canvas permanece
+a guia durante o gesto e o efeito é aplicado ao soltar.

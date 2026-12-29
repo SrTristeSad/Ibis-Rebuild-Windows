@@ -202,6 +202,14 @@ public:
     }
     bool active()const{return !mask.isNull();}
     const QImage &coverage()const{return mask;}
+    // Both the canvas and the panel use the same native operation. The
+    // default round tip needs no additional dynamics mask.
+    QImage applySoft(NativeRaster &raster,const QImage &base,const QVector<QPointF> &points,
+                     const rebuild::Brush &brush,const QImage &clip,bool lock,bool blur,int strength)const{
+        if(active())return raster.softStroke(base,points,brush,mask,clip,lock,blur,strength);
+        return blur?raster.blurStroke(base,points,brush,strength,clip,lock)
+                   :raster.smudge(base,points,brush,clip,lock);
+    }
     bool colored()const{return water.active()||dual.active()||colorTip.active()||brushBlend!=paint::blend::Normal;}
     QImage coloredInk()const{return inkFor(mask.rect());}
 private:
