@@ -539,3 +539,24 @@ caminho. Objetos antigos sem estilo conservam a aparência arredondada.
 O teste --native-smoke compara pixels, seleção por caixa, movimento e
 cancelamento em grupo, histórico, cortes em retas, curvas e contornos,
 e a leitura dos estilos salvos.
+
+### Variação e dispersão da ponta no Paint
+
+Pincel, Borracha, Borrar e Desfoque usam os ajustes da ponta ativa.
+A variação de posição desloca a marca dentro de um disco. Espessura e
+opacidade variam para baixo a partir do valor do gesto. Ângulo varia até
+±180° e espaçamento oscila em torno da distância escolhida em Forma.
+O espaçamento acompanha a distância percorrida entre eventos. Em 200%,
+duas marcas consecutivas ficam a dois diâmetros de distância com largura
+constante e sem variação. O limite opcional restringe o intervalo a 30 px.
+
+Com Dispersão, o diâmetro da ponta delimita a área de distribuição.
+Tamanho absoluto usa pixels de raster, limitado ao diâmetro da ponta.
+No modo relativo, 5 px equivalem a 5 px numa ponta de 100 px.
+Densidade controla a quantidade de partículas (até 24 por marca, zero
+desativa a emissão). Desvio negativo concentra no centro e positivo na
+borda. Ângulo baseado no centro orienta a partícula radialmente.
+Cada gesto usa uma sequência própria, reutilizada ao recalcular o traço.
+Desfazer e refazer restauram os pixels. Traçar com o pincel também usa
+essas opções em contornos gerados. O teste --native-smoke verifica
+espaçamento, limite, densidade, repetição do contorno e histórico.

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "NativeRaster.h"
+#include <rebuild/BrushVariation.h>
+#include <QRandomGenerator>
 #include <QVariantMap>
 #include <QTabletEvent>
 #include <cmath>
@@ -41,6 +43,14 @@ class NativeDynamics {
     }
     QPointF last,origin;
     QImage priority;
+    rebuild::BrushVariation variation;
+    quint32 dabIndex=0;
+    double remaining=0;
+    bool spaced=false,capSpacing=false;
+    double stepFor(double width)const{
+        const double step=variation.step(diameter*spacing*width,dabIndex);
+        return capSpacing?std::min(30.,step):step;
+    }
     quint64 previousTime=0;
     double speed=0,speedSize=0,speedOpacity=0,speedBlur=0,screenScale=1;
     double movement=0,angle=0,aspect=0,heading=0;
@@ -91,9 +101,15 @@ class NativeDynamics {
         const double radius=.5*diameter*widthFactor(pressure,velocity)*taper(distance);
         const double alpha=patternOpacity*gain(pressure,opacityGain)*gain(pressure,blurGain)*
             gain(velocity,speedOpacity)*gain(velocity,speedBlur);
+        const double rotation=angle+(follow?heading:0.);
+        if(!variation.enabled())return imprint(pos,radius,alpha,rotation);
+        return variation.apply(dabIndex++,pos,radius,alpha,rotation,
+            [this](QPointF p,double r,double opacity,double a){return imprint(p,r,opacity,a);});
+    }
+    QRect imprint(QPointF pos,double radius,double alpha,double a){
         if(radius<=0||alpha<=0)return {};
         const QPointF offset=(pos-origin)*movement;
-        const double a=angle+(follow?heading:0.),c=std::cos(a),s=std::sin(a);
+        const double c=std::cos(a),s=std::sin(a);
         const double sx=1/std::max(.05,1-std::max(0.,aspect));
         const double sy=(pattern==1?2.:1.)/std::max(.05,1+std::min(0.,aspect));
         const QRect area=QRectF(pos.x()-radius-.5,pos.y()-radius-.5,2*radius+1,2*radius+1)
@@ -210,7 +226,22 @@ public:
             }
         }
         if(pattern==2&&tip.isNull()&&!texture)texture=2;
-        if(!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
+        spacing=std::clamp(number("2.spacing",5),1,200)/100.;
+        capSpacing=number("2.max30",0);
+        variation.position=percent("3.pos",0);
+        variation.size=percent("3.size",0);
+        variation.opacity=percent("3.opacity",0);
+        variation.spacing=percent("3.spacing",0);
+        variation.angle=percent("3.angle",0);
+        variation.scatter=number("3.scatter",0);
+        variation.absolute=number("3.absolute",0);
+        variation.particle=std::clamp(number("3.particle",5),1,100);
+        variation.density=percent("3.density",100);
+        variation.deviation=std::clamp(number("3.deviation",0),-100,100)/100.;
+        variation.radial=number("3.center",0);
+        if(variation.enabled())variation.seed=QRandomGenerator::global()->generate();
+        spaced=spacing!=.05||variation.enabled()||capSpacing;
+        if(!spaced&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
            !aspect&&!speedSize&&!speedOpacity&&!speedBlur&&!live()&&!deferred())return true;
         if(texture&&textureAmount&&movement){
             priority=QImage(size,QImage::Format_Alpha8);
@@ -221,7 +252,6 @@ public:
             (number("4.absTexture",0)?1.:std::clamp(diameter/32.,.5,8.));
         textureMap.rotate(-std::clamp(number("4.textureAngle",0),-180,180));
         textureMap.scale(1/scale,1/scale);
-        spacing=std::clamp(number("2.spacing",5),1,200)/100.;
         mask=QImage(size,QImage::Format_Alpha8);
         if(mask.isNull())return false;
         mask.fill(0);
@@ -252,14 +282,25 @@ public:
         // Recognition replaces the freehand preview, including texture ranks.
         mask.fill(0);
         if(!priority.isNull())priority.fill(0);
+        dabIndex=0;remaining=0;
         speedSize=speedOpacity=speedBlur=0;
         bool first=true;
         for(const auto &poly:path.toSubpathPolygons()){
             if(poly.isEmpty())continue;
             if(first){origin=poly.first();first=false;}
+            remaining=0;
             for(int i=1;i<poly.size();++i){
                 const QLineF line(poly[i-1],poly[i]);
                 heading=std::atan2(line.dy(),line.dx());
+                if(spaced){
+                    if(line.isNull())continue;
+                    while(remaining<=line.length()){
+                        stamp(line.pointAt(remaining/line.length()),pressure,0,0);
+                        remaining+=stepFor(gain(pressure,sizeGain));
+                    }
+                    remaining-=line.length();
+                    continue;
+                }
                 const double step=std::max(.5,diameter*spacing*gain(pressure,sizeGain));
                 const int n=std::max(1,qCeil(line.length()/step));
                 for(int j=0;j<=n;++j)stamp(line.pointAt(double(j)/n),pressure,0,0);
@@ -282,7 +323,7 @@ public:
         // pressure and input timestamps, including on a two-point stroke.
         mask.fill(0);
         if(!priority.isNull())priority.fill(0);
-        started=false;speed=heading=traveled=0;
+        started=false;speed=heading=traveled=0;dabIndex=0;remaining=0;
         if(fadeStart||fadeEnd){
             for(int i=1;i<path.size();++i)pathLength+=QLineF(path[i-1],path[i]).length();
         }
@@ -293,7 +334,10 @@ private:
     QRect renderPoint(QPointF point,double input,quint64 timeMs){
         const double pressure=response(input);
         QRect dirty;
-        if(!started){origin=point;dirty=stamp(point,pressure,0.,0.);}
+        if(!started){
+            origin=point;dirty=stamp(point,pressure,0.,0.);
+            if(spaced)remaining=stepFor(widthFactor(pressure,0));
+        }
         else{
             const QLineF segment(last,point);
             if(!segment.isNull())heading=std::atan2(segment.dy(),segment.dx());
@@ -303,13 +347,29 @@ private:
             // One logical screen pixel per millisecond gives half response.
             const double measured=distance/(distance+dt);
             const double next=speed+(measured-speed)*(1-std::exp(-dt/12.));
-            const double step=std::max(.5,diameter*spacing*
-                std::min(widthFactor(lastPressure,speed),widthFactor(pressure,next)));
             const double length=segment.length();
-            const int count=std::max(1,qCeil(length/(pathLength>0?std::min(step,std::max(.5,pathLength/64)):step)));
-            for(int i=1;i<=count;++i){
-                const double t=double(i)/count;
-                dirty|=stamp(segment.pointAt(t),lastPressure+(pressure-lastPressure)*t,speed+(next-speed)*t,traveled+length*t);
+            if(spaced){
+                // Carry the gap across pointer reports instead of restarting
+                // the pattern at every mouse or tablet event.
+                if(segment.isNull()){
+                    if(pressure!=lastPressure)dirty|=stamp(point,pressure,next,traveled);
+                }else{
+                    while(remaining<=length){
+                        const double t=remaining/length;
+                        const double p=lastPressure+(pressure-lastPressure)*t,v=speed+(next-speed)*t;
+                        dirty|=stamp(segment.pointAt(t),p,v,traveled+remaining);
+                        remaining+=stepFor(widthFactor(p,v));
+                    }
+                    remaining-=length;
+                }
+            }else{
+                const double step=std::max(.5,diameter*spacing*
+                    std::min(widthFactor(lastPressure,speed),widthFactor(pressure,next)));
+                const int count=std::max(1,qCeil(length/(pathLength>0?std::min(step,std::max(.5,pathLength/64)):step)));
+                for(int i=1;i<=count;++i){
+                    const double t=double(i)/count;
+                    dirty|=stamp(segment.pointAt(t),lastPressure+(pressure-lastPressure)*t,speed+(next-speed)*t,traveled+length*t);
+                }
             }
             traveled+=length;speed=next;
         }

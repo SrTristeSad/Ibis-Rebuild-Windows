@@ -1736,7 +1736,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +7230,796 @@
+@@ -6245,6 +7230,831 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -2142,6 +2142,41 @@
 +                return nativeFailure(__LINE__);
 +            optionValues[key+"5.speedSize"]=0;
 +            if(timed(empty,16)!=timed(empty,5000))return nativeFailure(__LINE__);
++            const auto savedOptions=optionValues;
++            optionValues[key+"2.spacing"]=200;
++            const auto spaced=timed(empty,16);
++            if(spaced.isNull()||spaced.pixelColor(24,64).alpha()<240||spaced.pixelColor(48,64).alpha()||
++               spaced.pixelColor(72,64).alpha()<240)return nativeFailure(__LINE__);
++            optionValues[key+"2.max30"]=true;
++            const auto limited=timed(empty,16);
++            if(limited.isNull()||limited.pixelColor(54,64).alpha()<240)return nativeFailure(__LINE__);
++            optionValues[key+"2.spacing"]=30;optionValues[key+"2.max30"]=false;
++            optionValues[key+"3.scatter"]=true;optionValues[key+"3.absolute"]=true;
++            optionValues[key+"3.particle"]=5;optionValues[key+"3.density"]=100;
++            optionValues[key+"3.center"]=true;optionValues[key+"3.deviation"]=35;
++            optionValues[key+"2.pattern"]=1;
++            for(QString field:{"pos","angle","opacity","size","spacing"})optionValues[key+"3."+field]=40;
++            saveSelectionRaster(empty);resetHistory();
++            const auto spray=timed(empty,16);
++            if(spray.isNull()||spray==empty||spray==spaced)return nativeFailure(__LINE__);
++            stepHistory(false);if(activeRaster()!=empty)return nativeFailure(__LINE__);
++            stepHistory(true);if(activeRaster()!=spray)return nativeFailure(__LINE__);
++            NativeDynamics dots;
++            auto prepareDots=[&]{return dots.begin({128,128},24,key,optionValues,{},false,false,{},{},1,
++                                                    "testStabilizer.","testFade.")&&dots.active();};
++            if(!prepareDots())return nativeFailure(__LINE__);
++            QPainterPath route(QPointF(24,64));route.lineTo(104,64);
++            dots.traceOutline(route,1);
++            const auto firstMask=dots.coverage();
++            dots.traceOutline(route,1);
++            if(firstMask!=dots.coverage())return nativeFailure(__LINE__);
++            optionValues[key+"3.density"]=0;
++            if(!prepareDots())return nativeFailure(__LINE__);
++            dots.traceOutline(route,1);
++            QImage clearMask(128,128,QImage::Format_Alpha8);clearMask.fill(0);
++            if(dots.coverage()!=clearMask||firstMask==clearMask)return nativeFailure(__LINE__);
++            optionValues=savedOptions;
++            fprintf(stderr,"PASS brush variation, scatter density, spacing across events, replay and undo/redo\n");
 +            selectTool(7);sizeBox->setValue(24);opacityBox->setValue(100);
 +            const auto blurKey=strokeProfileKey(7);
 +            optionValues[blurKey+"5.speedBlur"]=100;
@@ -2533,7 +2568,7 @@
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -7068,6 +8843,7 @@
+@@ -7068,6 +8878,7 @@
  };
  
  int main(int argc,char** argv){
@@ -2541,7 +2576,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +9058,15 @@
+@@ -7282,6 +9093,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();
