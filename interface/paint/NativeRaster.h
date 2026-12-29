@@ -191,8 +191,13 @@ public:
             if(points.size()==1)p.drawPoint(points.first());
             else p.drawPolyline(points.constData(),int(points.size()));
         }
+        return softStroke(base,points,brush,path,selection,alphaLocked,true,strength);
+    }
+    QImage softStroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,
+                      const QImage &path,const QImage &selection,bool alphaLocked,bool blur,int strength){
         const auto mask=combinedCoverage(path,selection,base.size());
         if(mask.isNull())return {};
+        if(!blur)return smudge(base,points,brush,mask,alphaLocked);
         const double radius=std::clamp(brush.size*(.05+.45*strength/100.),.5,100.);
         return filter(base,{"gaussian blur",brush.opacity,{{"horizRadius",radius},{"vertRadius",radius}}},mask,alphaLocked);
     }

@@ -385,3 +385,22 @@ Ambos usam opacidade, seleção e bloqueio de alfa. A ponta efetiva é redonda
 e mede de 1 a 512 pixels no raster. Textura, dinâmica e variações por pressão
 dessas duas ferramentas ainda não são aplicadas. O teste --native-smoke
 verifica a borda entre duas cores, cancelamento, seleção, alfa e histórico.
+
+### Pressão e textura no Paint
+
+Pincel, Borracha, Borrar e Desfoque recebem a pressão de eventos de caneta
+Qt. A curva das preferências usa a transferência do adaptador até 16 pontos
+e interpolação linear para curvas maiores do Paint. Mouse e pressão desativada
+mantêm tamanho e opacidade fixos. A aba Dinâmica controla espessura e
+opacidade por amostra. Em Desfoque, Pressão — desfoque modula a intensidade
+local. Em Borrar, a pressão limita a área afetada, com passo de arrasto fixo.
+
+A cobertura aceita pontas desenhadas ou importadas (alfa ou luminância
+invertida para imagens opacas), elipse, Papel e Grão. A textura fica presa à
+tela e aceita escala, tamanho absoluto, ângulo, opacidade, inversão e limite
+inferior. Movimento, suavização da textura e sensores de velocidade ainda
+não estão ligados. A largura dinâmica varia até 512 pixels de raster.
+O Paint mostra a prévia de pincel e borracha durante o arraste e aplica
+a cobertura combinada com a seleção pelo adaptador ao soltar. Borrar e
+Desfoque mantêm a guia de percurso. O teste --native-smoke usa eventos
+sintéticos de caneta, verifica pixels e histórico e compara as texturas.
