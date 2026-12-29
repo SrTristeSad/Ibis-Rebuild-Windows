@@ -1,5 +1,24 @@
 # Interface própria — implementação em andamento
 
+### Integração da interface Paint (seleções)
+
+A interface Paint fixada em `interface/paint/AttachPaint.cmake` mantém sua
+máscara de seleção e histórico de edição. A ponte `NativeRaster` converte a
+cobertura alfa para a resolução real da camada e a entrega ao adaptador
+antes de cada operação, inclusive quando a mesma imagem está em cache.
+Pincel básico, borracha, degradês linear/radial e os sete efeitos nativos
+conectados usam essa máscara no Krita. Uma máscara totalmente vazia impede
+edição; remover a seleção volta a liberar toda a camada. Prévia de filtro
+não modifica a obra até confirmar; cancelar preserva os pixels.
+O teste `--native-smoke` inclui laço, cobertura parcial, seleção retirada,
+prévia e histórico de pincel/borracha/degradê/filtro.
+
+A máscara ainda é criada pela interface (resolução limitada a 2048 no
+maior lado); não há migração do cálculo das seleções para o motor neste
+passo. Gestos fora dos limites nativos e camadas com bloqueio alfa mantêm
+o caminho anterior; filtros continuam exigindo camada raster visível e
+desbloqueada. O núcleo fixado do Krita e a apresentação visual não mudam.
+
 A interface é um aplicativo Qt Widgets em C++17. Ela consome exclusivamente a
 API pública de `rebuild::Document`; o código original do Krita permanece
 imutável. A revisão de experiência congela novas ferramentas e reorganiza

@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <exception>
 #include <cstring>
+#include <algorithm>
 #include <QDir>
 #include <QByteArray>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::fflush(stderr); return EXIT_FAILURE; } } while (0)
@@ -264,6 +265,62 @@ static int test_selection() {
     CHECK(colors.selectContiguous(QPoint(8,8),0,true,settings));
     CHECK(colors.selectionCoverage(QPoint(8,8))==255);
     CHECK(colors.selectionCoverage(QPoint(44,8))==0);
+
+    // Imported UI coverage is exact even with padded rows and multiple strips.
+    rebuild::Document imported(65,67);
+    QImage mask(65,67,QImage::Format_Alpha8);mask.fill(0);
+    for (int y=0;y<67;++y) {
+        auto *row=mask.scanLine(y);
+        std::fill_n(row,24,255);
+        std::fill_n(row+24,16,128);
+    }
+    CHECK(imported.setSelectionMask(mask));
+    CHECK(imported.hasSelection()&&imported.selectionBounds()==QRect(0,0,40,67));
+    CHECK(imported.selectionCoverage({12,66})==255);
+    CHECK(imported.selectionCoverage({32,65})==128);
+    CHECK(imported.selectionCoverage({64,66})==0);
+    const int maskHistory=imported.historyIndex();
+    CHECK(!imported.setSelectionMask(QImage(65,67,QImage::Format_RGB32)));
+    CHECK(!imported.setSelectionMask(QImage(64,67,QImage::Format_Alpha8)));
+    CHECK(imported.historyIndex()==maskHistory&&imported.selectionCoverage({32,65})==128);
+    CHECK(imported.undo()&&!imported.hasSelection());
+    CHECK(imported.redo()&&imported.selectionCoverage({32,65})==128);
+    solid.color=Qt::red;
+    CHECK(imported.stroke({{8,32},{56,32}},solid));
+    CHECK(imported.sampleColor({16,32}).alpha()>240);
+    CHECK(imported.sampleColor({32,32}).alpha()>=120&&imported.sampleColor({32,32}).alpha()<=136);
+    CHECK(imported.sampleColor({48,32}).alpha()==0);
+    CHECK(imported.setSelectionMask({})&&!imported.hasSelection());
+    CHECK(imported.fill(Qt::red));
+    const auto filled=imported.projection();
+    CHECK(imported.setSelectionMask(mask));
+    solid.eraser=true;
+    CHECK(imported.stroke({{8,32},{56,32}},solid));
+    CHECK(imported.sampleColor({16,32}).alpha()<10);
+    CHECK(imported.sampleColor({32,32}).alpha()>=120&&imported.sampleColor({32,32}).alpha()<=136);
+    CHECK(imported.sampleColor({48,32})==filled.pixelColor(48,32));
+    rebuild::GradientSettings gradient;gradient.first=Qt::blue;gradient.last=Qt::green;
+    const auto beforeGradient=imported.projection();
+    CHECK(imported.paintGradient({0,12},{64,12},gradient));
+    const auto afterGradient=imported.projection();
+    CHECK(afterGradient.pixelColor(12,12)!=beforeGradient.pixelColor(12,12));
+    CHECK(afterGradient.pixelColor(48,12)==beforeGradient.pixelColor(48,12));
+    const auto filtered=imported.previewFilter({"invert",100,{}});
+    CHECK(!filtered.isNull()&&imported.projection()==afterGradient);
+    CHECK(filtered.pixelColor(12,12)!=afterGradient.pixelColor(12,12));
+    CHECK(filtered.pixelColor(48,12)==afterGradient.pixelColor(48,12));
+    CHECK(imported.applyFilter({"invert",100,{}})&&imported.projection()==filtered);
+    CHECK(imported.undo()&&imported.projection()==afterGradient);
+    CHECK(imported.redo()&&imported.projection()==filtered);
+    mask.fill(0);CHECK(imported.setSelectionMask(mask));
+    CHECK(imported.hasSelection()&&imported.selectionBounds().isEmpty());
+    CHECK(imported.stroke({{56,32}},solid)&&imported.projection()==filtered);
+    CHECK(imported.paintGradient({0,12},{64,12},gradient)&&imported.projection()==filtered);
+    CHECK(imported.applyFilter({"invert",100,{}})&&imported.projection()==filtered);
+    CHECK(imported.undo()&&imported.selectionCoverage({32,65})==128);
+    CHECK(imported.redo()&&imported.hasSelection()&&imported.selectionBounds().isEmpty());
+    CHECK(imported.setSelectionMask({})&&!imported.hasSelection());
+    CHECK(imported.stroke({{56,32}},solid)&&imported.sampleColor({56,32}).alpha()<10);
     return EXIT_SUCCESS;
 }
 

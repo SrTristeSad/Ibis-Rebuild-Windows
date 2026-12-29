@@ -19,12 +19,24 @@ class NativeRaster {
         work=std::move(doc);
         return true;
     }
-    template<class Operation> QImage apply(const QImage &base,Operation operation){
+    bool syncSelection(const QImage &mask,const QSize &size) {
+        if(mask.isNull())return work->setSelectionMask({});
+        if(!mask.hasAlphaChannel())return false;
+        // UI masks are bounded resolution; map them to the actual raster size,
+        // preserving feathering and the distinction between empty and absent.
+        const auto scaled=mask.size()==size?mask:mask.scaled(size,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        const auto coverage=scaled.convertToFormat(QImage::Format_Alpha8);
+        return !coverage.isNull()&&work->setSelectionMask(coverage);
+    }
+    template<class Operation> QImage apply(const QImage &base,const QImage &mask,Operation operation){
         try {
             if(prepare(base)){
                 key=0;
-                if(operation(*work)){
-                    auto result=work->projection().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                // The cached raster can be reused while the UI selection changes.
+                // Always sync it, including deselection, before a native edit.
+                if(syncSelection(mask,base.size())&&operation(*work)){
+                    auto result=work->hasSelection()&&work->selectionBounds().isEmpty()
+                        ?base:work->projection().convertToFormat(QImage::Format_ARGB32_Premultiplied);
                     work->clearHistory();
                     key=result.cacheKey();
                     ++commits;
@@ -37,21 +49,21 @@ class NativeRaster {
     }
 public:
     int commits=0;
-    QImage filter(const QImage &base,const rebuild::FilterRequest &request){
-        return apply(base,[&](auto &doc){return doc.applyFilter(request);});
+    QImage filter(const QImage &base,const rebuild::FilterRequest &request,const QImage &mask={}){
+        return apply(base,mask,[&](auto &doc){return doc.applyFilter(request);});
     }
-    QImage stroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush){
-        return apply(base,[&](auto &doc){return doc.stroke(points,brush);});
+    QImage stroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,const QImage &mask={}){
+        return apply(base,mask,[&](auto &doc){return doc.stroke(points,brush);});
     }
-    QImage gradient(const QImage &base,QPointF a,QPointF b,QColor first,QColor last,bool radial){
+    QImage gradient(const QImage &base,QPointF a,QPointF b,QColor first,QColor last,bool radial,const QImage &mask={}){
         rebuild::GradientSettings settings;
         settings.first=first;settings.last=last;
         settings.shape=radial?rebuild::GradientShape::Radial:rebuild::GradientShape::Linear;
-        return apply(base,[&](auto &doc){return doc.paintGradient(a,b,settings);});
+        return apply(base,mask,[&](auto &doc){return doc.paintGradient(a,b,settings);});
     }
     QImage fillInk(QSize size,QColor color,int opacity){
         QImage blank(size,QImage::Format_ARGB32_Premultiplied);
         blank.fill(Qt::transparent);
-        return apply(blank,[&](auto &doc){return doc.fill(color,opacity);});
+        return apply(blank,{},[&](auto &doc){return doc.fill(color,opacity);});
     }
 };

@@ -31,6 +31,12 @@ A pixel-only KisSelection belongs to the document. Select rectangle
 (clipped to the canvas), select all, invert and deselect use native masks.
 All basic brush and eraser operations receive that mask via KisPainter.
 No-selection and an active but empty mask are distinct states.
+The public `setSelectionMask` bridge accepts a canvas-sized
+`QImage::Format_Alpha8` coverage image (0–255), replacing the native selection
+without re-thresholding its soft edges. A null image deselects; an all-zero
+image remains an active selection. Invalid sizes and formats leave the
+previous selection unchanged. The import is undoable and preserves row
+strides and selection history.
 These APIs do not yet implement freehand, vector or transformed selections.
 Engine smoke tests cover composition ordering, layer removal and pixel
 coverage before and after inversion.

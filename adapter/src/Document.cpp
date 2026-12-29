@@ -1456,6 +1456,36 @@ bool Document::setLayerClipping(int index, bool enabled) {
     return true;
 }
 bool Document::hasSelection() const { return bool(d->selection); }
+bool Document::setSelectionMask(const QImage &coverage) {
+    if (coverage.isNull()) {
+        clearSelection();
+        return true;
+    }
+    if (coverage.size()!=size() || coverage.format()!=QImage::Format_Alpha8) return false;
+    d->image->waitForDone();
+    auto candidate=d->newSelection();
+    auto mask=candidate->pixelSelection();
+    if (mask->pixelSize()!=1) return false;
+    const QRect canvas=d->image->bounds();
+    // QImage rows can be padded; Krita takes tightly packed coverage bytes.
+    // Bound temporary memory and avoid allocating tiles for fully empty strips.
+    for (int y=0; y<coverage.height(); y+=64) {
+        const int rows=qMin(64,coverage.height()-y);
+        const int width=coverage.width();
+        QByteArray raw(qsizetype(width)*rows,Qt::Uninitialized);
+        auto *out=reinterpret_cast<quint8*>(raw.data());
+        for (int row=0; row<rows; ++row)
+            std::copy_n(coverage.constScanLine(y+row),width,out+qsizetype(row)*width);
+        if (std::any_of(raw.cbegin(),raw.cend(),[](char value){return value!=0;}))
+            mask->writeBytes(out,QRect(canvas.x(),canvas.y()+y,width,rows));
+    }
+    mask->invalidateOutlineCache();
+    candidate->updateProjection();
+    const auto before=d->selection;
+    d->selection=candidate; // Unlike a null image, zero coverage must constrain every edit.
+    d->recordSelection("Import selection mask",before);
+    return true;
+}
 bool Document::selectRectangle(const QRect &rect, const SelectionOptions &options) {
     if (!rect.isValid() || !d->acceptsSelectionOptions(options)) return false;
     const QRect bounded = rect.intersected(d->image->bounds());

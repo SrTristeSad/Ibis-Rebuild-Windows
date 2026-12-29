@@ -281,6 +281,9 @@ public:
     QStringList blendModes() const;
     // No selection means unrestricted painting; an empty mask means no pixels.
     bool hasSelection() const;
+    // Replace with canvas-sized, 8-bit alpha coverage (0–255). A null image
+    // deselects; a non-null all-zero mask remains active. Undoable, no resampling.
+    bool setSelectionMask(const QImage &coverage);
     // Subtract/intersect require an existing mask. Adding without one starts a new mask.
     bool selectRectangle(const QRect &rect, const SelectionOptions &options = {});
     bool selectEllipse(const QRectF &rect, const SelectionOptions &options = {});
