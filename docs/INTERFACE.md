@@ -733,3 +733,20 @@ O projeto salva os pixels resultantes, sem a malha de liquificação.
 
 O teste --native-smoke aciona os cinco modos pelo painel e compara prévia,
 cancelamento, seleção, direção de arrasto, recuperação, força zero e histórico.
+
+### Laço da Caneta especial (F02)
+
+Preenchimento com laço e Borracha com laço mostram o resultado provisório
+durante o gesto. Suavização de bordas calcula a cobertura parcial das bordas.
+Desativada, considera o centro de cada pixel. O método usa o número líquido
+de voltas do contorno. Voltas em sentidos opostos se cancelam.
+
+- Sobreposição acumula opacidade nas voltas repetidas. Duas voltas a 50% dão 75%.
+- Saturação aplica a opacidade uma vez em cada região coberta.
+- Exclusão preenche ou apaga apenas as regiões com número ímpar de voltas.
+
+A seleção é aplicada uma única vez. Apagar todas as camadas atua nas camadas
+raster visíveis e editáveis, preservando camadas ocultas, bloqueadas, com
+alfa bloqueado, materiais editáveis e vetores. Inicie pela camada raster
+editável. Sem essa opção apenas a camada ativa é apagada. A confirmação
+agrupa os resultados em uma etapa de histórico e cancelar descarta a prévia.
