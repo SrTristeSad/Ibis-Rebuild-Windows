@@ -450,5 +450,29 @@ Há preenchimento com cor atual ou independente, suavização do preenchimento,
 3 a 16 vértices e raio dos cantos. Traçar com o pincel usa a ponta e a textura
 com a pressão inicial, sem simular velocidade nos segmentos gerados.
 O teste --native-smoke cobre as sete formas, cancelamento, seleção,
-preenchimento, borracha e desfazer/refazer. A ordem de traçado da seta,
-Bézier, Polilinha, Balão e Forma inteligente ainda não estão ligados neste painel.
+preenchimento, borracha e desfazer/refazer. A ordem de traçado da seta ainda não é aplicada.
+
+### Bézier, Polilinha, Balão e Forma inteligente no Paint
+
+Com Pincel ou Borracha, escolha Bézier ou Polilinha e clique para inserir
+até 128 pontos. Em Bézier, arraste ao inserir para definir as tangentes
+simétricas. Backspace remove o último ponto, Esc cancela e Enter, clique
+duplo ou botão direito conclui. As alças aparecem durante a construção.
+Balão usa o retângulo do arraste, com cauda inferior à esquerda.
+A confirmação grava pixels na camada raster em uma etapa de histórico.
+Os pontos não permanecem editáveis após confirmar. O preenchimento de
+um caminho aberto liga as pontas pela reta entre elas.
+
+No modo Livre, ative Forma inteligente. Faça o gesto e mantenha a ponta
+parada pelo tempo escolhido (0,10 a 5 segundos). Ao reconhecer, a guia
+substitui a prévia livre. Solte para aplicar ou use Esc para cancelar.
+Soltar antes da pausa ou não obter correspondência preserva o traço livre.
+O reconhecimento local compara amostras equidistantes com reta, círculo,
+elipse e retângulo alinhados aos eixos, polígono regular, Bézier e polilinha.
+As prioridades influenciam a escolha entre candidatos próximos. Zero exclui
+o candidato. Os ajustes de correção controlam a simplificação dos pontos e,
+para Bézier, as tangentes. Gestos menores que 12 pixels de tela e rabiscos
+muito longos em relação ao tamanho do desenho ficam livres.
+
+O teste --native-smoke verifica cliques e tangentes, confirmação e cancelamento,
+histórico, cauda do balão, pausa, traço livre e prioridade entre círculo e elipse.

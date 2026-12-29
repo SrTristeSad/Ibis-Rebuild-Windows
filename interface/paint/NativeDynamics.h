@@ -249,6 +249,9 @@ public:
     // geometry without interpreting polygon corners as input samples.
     void traceOutline(const QPainterPath &path,double input){
         const double pressure=response(input);
+        // Recognition replaces the freehand preview, including texture ranks.
+        mask.fill(0);
+        if(!priority.isNull())priority.fill(0);
         speedSize=speedOpacity=speedBlur=0;
         bool first=true;
         for(const auto &poly:path.toSubpathPolygons()){
