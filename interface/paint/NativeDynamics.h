@@ -56,7 +56,8 @@ class NativeDynamics {
     quint64 previousTime=0;
     double speed=0,speedSize=0,speedOpacity=0,speedBlur=0,screenScale=1;
     double movement=0,angle=0,aspect=0,heading=0;
-    bool smoothTexture=true,follow=false,antialias=true;
+    bool smoothTexture=true,follow=false,antialias=true,multisample=false;
+    double edgeSpeed=0,edgePressure=0;
     double lastPressure=1,diameter=1,sizeGain=0,opacityGain=0,blurGain=0;
     double textureAmount=0,lower=0,spacing=.1,patternOpacity=1;
     QTransform textureMap;
@@ -106,11 +107,15 @@ class NativeDynamics {
         const double alpha=patternOpacity*modulation*factors.opacity*
             gain(pressure,blurGain)*gain(velocity,speedBlur);
         const double rotation=angle+(follow?heading:0.);
-        if(!variation.enabled())return imprint(pos,radius,alpha,rotation);
-        return variation.apply(dabIndex++,pos,radius,alpha,rotation,
-            [this](QPointF p,double r,double opacity,double a){return imprint(p,r,opacity,a);});
+        const auto index=dabIndex++;
+        const auto &edge=profile.edge;
+        const double softness=edge.active()?edge.amount(distance,pathLength,
+            edge.jitter?variation.sample(index,150):.5)*gain(pressure,edgePressure)*gain(velocity,edgeSpeed):0.;
+        if(!variation.enabled())return imprint(pos,radius,alpha,rotation,softness);
+        return variation.apply(index,pos,radius,alpha,rotation,
+            [this,softness](QPointF p,double r,double opacity,double a){return imprint(p,r,opacity,a,softness);});
     }
-    QRect imprint(QPointF pos,double radius,double alpha,double a){
+    QRect imprint(QPointF pos,double radius,double alpha,double a,double softness){
         if(radius<=0||alpha<=0)return {};
         const QPointF offset=(pos-origin)*movement;
         const double c=std::cos(a),s=std::sin(a);
@@ -123,17 +128,30 @@ class NativeDynamics {
             auto *rank=priority.isNull()?nullptr:priority.scanLine(y);
             for(int x=area.left();x<=area.right();++x){
                 const double px=x+.5-pos.x(),py=y+.5-pos.y();
-                const double dx=(c*px+s*py)*sx,dy=(c*py-s*px)*sy;
-                double coverage;
-                if(!tip.isNull()){
-                    const int u=qFloor((.5+dx/(2*radius))*tip.width());
-                    const int v=qFloor((.5+dy/(2*radius))*tip.height());
-                    if(!tip.valid(u,v))continue;
-                    coverage=tip.constScanLine(v)[u]/255.;
-                }else{
-                    coverage=std::clamp(radius+.5-std::hypot(dx,dy),0.,1.);
-                }
-                if(!antialias&&tip.isNull())coverage=coverage>=.5?1.:0.;
+                const auto sampleAt=[&](double u,double v){
+                    const double dx=(c*u+s*v)*sx,dy=(c*v-s*u)*sy;
+                    double value=1.;
+                    if(!tip.isNull()){
+                        const int tx=qFloor((.5+dx/(2*radius))*tip.width());
+                        const int ty=qFloor((.5+dy/(2*radius))*tip.height());
+                        if(!tip.valid(tx,ty))return 0.;
+                        value=tip.constScanLine(ty)[tx]/255.;
+                        if(!softness)return value;
+                    }
+                    if(!softness&&(multisample||!antialias))
+                        return dx*dx+dy*dy<=radius*radius?1.:0.;
+                    const double d=std::hypot(dx,dy);
+                    if(softness){
+                        const double falloff=rebuild::StrokeProfile::SoftEdge::falloff(d/radius,softness);
+                        if(!tip.isNull()||multisample||!antialias)return value*falloff;
+                        return std::min(falloff,std::clamp(radius+.5-d,0.,1.));
+                    }
+                    return std::clamp(radius+.5-d,0.,1.);
+                };
+                const double coverage=multisample?
+                    .25*(sampleAt(px-.375,py-.125)+sampleAt(px+.125,py-.375)+
+                         sampleAt(px+.375,py+.125)+sampleAt(px-.125,py+.375)):
+                    sampleAt(px,py);
                 if(coverage<=0)continue;
                 if(rank){
                     // Keep a single texture phase at overlaps. Taking the
@@ -188,6 +206,20 @@ public:
         aspect=std::clamp(number("2.aspect",0),-100,100)/100.;
         follow=number("2.rotation",0);
         antialias=number("2.aa",1);
+        multisample=antialias&&number("2.msaa",0);
+        if(number("1.blurShape",0)==1){
+            auto &edge=profile.edge;
+            edge.base=percent("1.blur",0);
+            edge.begin=percent("1.begin",0);
+            edge.middle=percent("1.middle",0);
+            edge.end=percent("1.end",0);
+            edge.jitter=percent("1.jitter",0);
+            // The blur tool already uses these inputs for filter intensity.
+            if(!blur){
+                edgeSpeed=std::clamp(number("5.speedBlur",0),-100,100)/100.;
+                if(pen)edgePressure=std::clamp(number("5.pressureBlur",0),-100,100)/100.;
+            }
+        }
         diameter=std::clamp(width,1.,512.);
         if(pen){
             QVector<QPointF> points;
@@ -255,9 +287,9 @@ public:
         variation.deviation=std::clamp(number("3.deviation",0),-100,100)/100.;
         variation.radial=number("3.center",0);
         if(profile.constant)variation.opacity=0;
-        if(variation.enabled())variation.seed=QRandomGenerator::global()->generate();
-        spaced=spacing!=.05||variation.enabled()||capSpacing||profile.blend!=Blend::Maximum;
-        if(!spaced&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
+        if(variation.enabled()||profile.edge.jitter)variation.seed=QRandomGenerator::global()->generate();
+        spaced=spacing!=.05||profile.edge.jitter||variation.enabled()||capSpacing||profile.blend!=Blend::Maximum;
+        if(!spaced&&!multisample&&!profile.edge.active()&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
            !aspect&&!speedSize&&!speedOpacity&&!speedBlur&&!live()&&!deferred())return true;
         if(texture&&textureAmount&&movement&&profile.blend==Blend::Maximum){
             priority=QImage(size,QImage::Format_Alpha8);
@@ -299,7 +331,7 @@ public:
         mask.fill(0);
         if(!priority.isNull())priority.fill(0);
         dabIndex=0;remaining=0;
-        speedSize=speedOpacity=speedBlur=0;
+        speedSize=speedOpacity=speedBlur=edgeSpeed=0;
         // Generated contours use the tip profile, not freehand stabilization.
         fadeStart=fadeEnd=0;
         bool first=true;

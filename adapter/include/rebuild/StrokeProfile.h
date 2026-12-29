@@ -11,8 +11,27 @@ struct StrokeProfile {
     double startSize=1,endSize=1,startOpacity=1,endOpacity=1;
     bool decrease=false,constant=false;
 
+    // Softness is the fraction of the radius occupied by a smooth edge.
+    // Keep the global amount as a floor. Each point can soften it further.
+    struct SoftEdge {
+        double base=0,begin=0,middle=0,end=0,jitter=0;
+        bool active()const{return base||begin||middle||end||jitter;}
+        bool needsLength()const{return begin!=middle||end!=middle;}
+        static double smooth(double t){return t*t*(3-2*t);}
+        double amount(double distance,double length,double noise)const{
+            const double t=length>0?std::clamp(distance/length,0.,1.):.5;
+            const double extra=t<.5?begin+(middle-begin)*smooth(2*t):
+                                      middle+(end-middle)*smooth(2*t-1);
+            return std::clamp(base+(1-base)*extra+jitter*(2*noise-1),0.,1.);
+        }
+        static double falloff(double radial,double softness){
+            if(softness<=0)return 1.;
+            return smooth(std::clamp((1-radial)/softness,0.,1.));
+        }
+    } edge;
+
     bool needsLength()const{
-        return startSize!=1||endSize!=1||startOpacity!=1||endOpacity!=1||decrease;
+        return edge.needsLength()||startSize!=1||endSize!=1||startOpacity!=1||endOpacity!=1||decrease;
     }
     // Smoothly join the end settings to the full-strength middle half.
     static double envelope(double t,double start,double end){

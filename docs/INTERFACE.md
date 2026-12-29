@@ -583,3 +583,22 @@ barra é aplicada uma vez ao gesto completo.
 
 O teste --native-smoke compara pixels nas extremidades, no centro e nas
 sobreposições, verifica um contorno gerado e testa desfazer e refazer.
+
+### Borda da ponta e limites de espessura
+
+Em Ajustes, Espessura mínima e máxima limitam o tamanho escolhido na
+barra antes da pressão, da velocidade e do afinamento. Se os limites se
+cruzarem, prevalece o máximo. Cada ponta usa seus próprios valores.
+
+Em Afinamento, escolha Suave e aumente Grau de desfoque para suavizar
+a borda do pincel, da borracha ou da máscara de Borrar e Desfoque.
+Os controles inicial, intermediário e final aumentam a suavidade ao
+longo do percurso. O perfil é recalculado ao soltar. Um toque ou um
+contorno fechado usa o valor intermediário. Variação de desfoque sorteia
+um ajuste por marca e o mantém ao recalcular o mesmo gesto.
+
+Pressão e velocidade modulam a suavidade da ponta. Na ferramenta
+Desfoque elas continuam modulando a intensidade do filtro gaussiano,
+cujo raio segue o Grau de desfoque mesmo com a borda suave desligada.
+Em Forma, Borda de alta qualidade (MSAA) usa quatro amostras por pixel
+quando Suavização de bordas está ativa, inclusive em pontas de imagem.
