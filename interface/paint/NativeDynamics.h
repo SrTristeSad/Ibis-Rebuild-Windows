@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeRaster.h"
 #include <rebuild/BrushVariation.h>
+#include <rebuild/StrokeProfile.h>
 #include <QRandomGenerator>
 #include <QVariantMap>
 #include <QTabletEvent>
@@ -9,7 +10,7 @@
 #include <QtMath>
 #include <algorithm>
 
-// One Alpha8 footprint for the entire gesture. Maximum coverage avoids
+// One Alpha8 footprint for the entire gesture. Default maximum coverage avoids
 // darkening at event boundaries. Selection and layer locks apply at commit.
 class NativeDynamics {
     QVector<qreal> transfer;
@@ -20,8 +21,9 @@ class NativeDynamics {
     bool after=false,linear=false;
     double fadeStart=0,fadeEnd=0,pathLength=0,traveled=0;
 
+    rebuild::StrokeProfile profile;
     bool live()const{return !after&&(strength||fast);}
-    bool deferred()const{return (after&&strength)||fadeStart||fadeEnd;}
+    bool deferred()const{return (after&&strength)||fadeStart||fadeEnd||profile.needsLength();}
     double taper(double distance)const{
         if(pathLength<=0)return 1.;
         const double t=std::clamp(distance/pathLength,0.,1.);
@@ -98,9 +100,11 @@ class NativeDynamics {
         return gain(pressure,sizeGain)*gain(velocity,speedSize);
     }
     QRect stamp(QPointF pos,double pressure,double velocity,double distance){
-        const double radius=.5*diameter*widthFactor(pressure,velocity)*taper(distance);
-        const double alpha=patternOpacity*gain(pressure,opacityGain)*gain(pressure,blurGain)*
-            gain(velocity,speedOpacity)*gain(velocity,speedBlur);
+        const auto factors=profile.at(distance,pathLength);
+        const double radius=.5*diameter*widthFactor(pressure,velocity)*taper(distance)*factors.width;
+        const double modulation=profile.constant?1.:gain(pressure,opacityGain)*gain(velocity,speedOpacity);
+        const double alpha=patternOpacity*modulation*factors.opacity*
+            gain(pressure,blurGain)*gain(velocity,speedBlur);
         const double rotation=angle+(follow?heading:0.);
         if(!variation.enabled())return imprint(pos,radius,alpha,rotation);
         return variation.apply(dabIndex++,pos,radius,alpha,rotation,
@@ -140,7 +144,7 @@ class NativeDynamics {
                     rank[x]=uchar(score);
                 }
                 const auto value=uchar(qRound(255*coverage*alpha*surface(x,y,offset)));
-                row[x]=rank?value:std::max(row[x],value);
+                row[x]=rank?value:profile.combine(row[x],value);
             }
         }
         return area;
@@ -226,6 +230,17 @@ public:
             }
         }
         if(pattern==2&&tip.isNull()&&!texture)texture=2;
+        profile.startSize=percent("0.startSize",100);
+        profile.endSize=number("0.fadeEnd",0)?0.:percent("0.endSize",100);
+        profile.startOpacity=percent("0.startOpacity",100);
+        profile.endOpacity=percent("0.endOpacity",100);
+        profile.decrease=number("2.decrease",0);
+        profile.constant=number("2.constantOpacity",0);
+        using Blend=rebuild::StrokeProfile::Blend;
+        if(!profile.constant){
+            if(number("2.addOpacity",0))profile.blend=Blend::Add;
+            else if(!number("2.saturation",1))profile.blend=Blend::Over;
+        }
         spacing=std::clamp(number("2.spacing",5),1,200)/100.;
         capSpacing=number("2.max30",0);
         variation.position=percent("3.pos",0);
@@ -239,11 +254,12 @@ public:
         variation.density=percent("3.density",100);
         variation.deviation=std::clamp(number("3.deviation",0),-100,100)/100.;
         variation.radial=number("3.center",0);
+        if(profile.constant)variation.opacity=0;
         if(variation.enabled())variation.seed=QRandomGenerator::global()->generate();
-        spaced=spacing!=.05||variation.enabled()||capSpacing;
+        spaced=spacing!=.05||variation.enabled()||capSpacing||profile.blend!=Blend::Maximum;
         if(!spaced&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
            !aspect&&!speedSize&&!speedOpacity&&!speedBlur&&!live()&&!deferred())return true;
-        if(texture&&textureAmount&&movement){
+        if(texture&&textureAmount&&movement&&profile.blend==Blend::Maximum){
             priority=QImage(size,QImage::Format_Alpha8);
             if(priority.isNull())return false;
             priority.fill(0);
@@ -284,26 +300,37 @@ public:
         if(!priority.isNull())priority.fill(0);
         dabIndex=0;remaining=0;
         speedSize=speedOpacity=speedBlur=0;
+        // Generated contours use the tip profile, not freehand stabilization.
+        fadeStart=fadeEnd=0;
         bool first=true;
         for(const auto &poly:path.toSubpathPolygons()){
             if(poly.isEmpty())continue;
             if(first){origin=poly.first();first=false;}
-            remaining=0;
+            remaining=pathLength=0;
+            double along=0;
+            const bool closed=poly.first()==poly.last();
+            if(profile.needsLength()&&!closed)
+                for(int i=1;i<poly.size();++i)pathLength+=QLineF(poly[i-1],poly[i]).length();
             for(int i=1;i<poly.size();++i){
                 const QLineF line(poly[i-1],poly[i]);
                 heading=std::atan2(line.dy(),line.dx());
                 if(spaced){
                     if(line.isNull())continue;
                     while(remaining<=line.length()){
-                        stamp(line.pointAt(remaining/line.length()),pressure,0,0);
+                        if(!closed||i+1<poly.size()||remaining<line.length()-1e-8)
+                            stamp(line.pointAt(remaining/line.length()),pressure,0,along+remaining);
                         remaining+=stepFor(gain(pressure,sizeGain));
                     }
-                    remaining-=line.length();
+                    remaining-=line.length();along+=line.length();
                     continue;
                 }
                 const double step=std::max(.5,diameter*spacing*gain(pressure,sizeGain));
                 const int n=std::max(1,qCeil(line.length()/step));
-                for(int j=0;j<=n;++j)stamp(line.pointAt(double(j)/n),pressure,0,0);
+                for(int j=0;j<=n;++j){
+                    const double t=double(j)/n;
+                    stamp(line.pointAt(t),pressure,0,along+t*line.length());
+                }
+                along+=line.length();
             }
         }
     }
@@ -324,7 +351,8 @@ public:
         mask.fill(0);
         if(!priority.isNull())priority.fill(0);
         started=false;speed=heading=traveled=0;dabIndex=0;remaining=0;
-        if(fadeStart||fadeEnd){
+        pathLength=0;
+        if(fadeStart||fadeEnd||profile.needsLength()){
             for(int i=1;i<path.size();++i)pathLength+=QLineF(path[i-1],path[i]).length();
         }
         for(int i=0;i<samples.size();++i)

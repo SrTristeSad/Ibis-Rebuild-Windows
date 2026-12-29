@@ -611,6 +611,17 @@
          canvas->brushQuickEyedropper=true;
          eyedropperLayerTarget=button("","layers");eyedropperLayerTarget->setParent(canvas);eyedropperLayerTarget->setObjectName("eyedropperLayerTarget");eyedropperLayerTarget->hide();
          connectButton(eyedropperLayerTarget,[this]{
+@@ -3140,8 +3399,8 @@
+             auto select=[&](QString id,QString title,QStringList values){auto* form=new QFormLayout;c->addLayout(form);choice(form,k+id,title,values);};
+             auto section=[&](QString title){c->addWidget(divider());c->addWidget(label(title,"section"));};
+             if(tab==0){
+-                slider("startSize","Espessura do início",eraser?70:0);slider("endSize","Espessura do fim",eraser?70:0);
+-                slider("startOpacity","Opacidade do início",eraser?1:100);slider("endOpacity","Opacidade do fim",100);check("fadeEnd","Forçar afinamento no fim");
++                slider("startSize","Espessura do início",100);slider("endSize","Espessura do fim",100);
++                slider("startOpacity","Opacidade do início",100);slider("endOpacity","Opacidade do fim",100);check("fadeEnd","Forçar afinamento no fim");
+             }else if(tab==1){
+                 select("blurShape","Forma de desfoque",{"Desativada","Suave"});slider("blur","Grau de desfoque");slider("begin","Desfoque inicial");slider("middle","Desfoque intermediário");slider("end","Desfoque final");slider("jitter","Variação de desfoque");buildStrokeControls(c,key(),true,false,previewStroke);
+             }else if(tab==2){
 @@ -3331,7 +3590,7 @@
          documentsByArt[currentArtwork]=document;previewLayersByArt[currentArtwork]=canvas->previewLayerId;rastersByArt[currentArtwork]=canvas->rasterLayers;
          viewDrafts[currentArtwork]=canvas->viewDraft();
@@ -1736,7 +1747,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +7230,831 @@
+@@ -6245,6 +7230,876 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -2177,6 +2188,51 @@
 +            if(dots.coverage()!=clearMask||firstMask==clearMask)return nativeFailure(__LINE__);
 +            optionValues=savedOptions;
 +            fprintf(stderr,"PASS brush variation, scatter density, spacing across events, replay and undo/redo\n");
++            {
++                optionValues[key+"0.startSize"]=10;
++                optionValues[key+"0.endSize"]=20;
++                saveSelectionRaster(empty);resetHistory();
++                const auto fine=timed(empty,16);
++                if(fine.isNull()||fine.pixelColor(24,72).alpha()>5||fine.pixelColor(104,72).alpha()>5||
++                   fine.pixelColor(64,72).alpha()<240)return nativeFailure(__LINE__);
++                stepHistory(false);if(activeRaster()!=empty)return nativeFailure(__LINE__);
++                stepHistory(true);if(activeRaster()!=fine)return nativeFailure(__LINE__);
++                optionValues=savedOptions;optionValues[key+"0.fadeEnd"]=true;
++                const auto tail=timed(empty,16);
++                if(tail.isNull()||tail.pixelColor(24,72).alpha()<240||tail.pixelColor(104,72).alpha()>5)
++                    return nativeFailure(__LINE__);
++                optionValues=savedOptions;
++                optionValues[key+"0.startOpacity"]=10;optionValues[key+"0.endOpacity"]=35;
++                const auto faded=timed(empty,16);
++                if(faded.isNull()||faded.pixelColor(14,64).alpha()>55||faded.pixelColor(113,64).alpha()<75||
++                   faded.pixelColor(113,64).alpha()>120||faded.pixelColor(64,64).alpha()<240)
++                    return nativeFailure(__LINE__);
++                if(!prepareDots())return nativeFailure(__LINE__);
++                dots.traceOutline(route,1);
++                if(dots.coverage().constScanLine(64)[14]>55||dots.coverage().constScanLine(64)[64]<240)
++                    return nativeFailure(__LINE__);
++                optionValues=savedOptions;optionValues[key+"2.decrease"]=true;
++                const auto decreasing=timed(empty,16);
++                if(decreasing.isNull()||decreasing.pixelColor(32,64).alpha()<230||
++                   decreasing.pixelColor(96,64).alpha()>85)return nativeFailure(__LINE__);
++                optionValues=savedOptions;
++                optionValues[key+"2.spacing"]=50;optionValues[key+"2.patternOpacity"]=50;
++                auto overlap=[&]{
++                    const auto img=timed(empty,16);
++                    return img.isNull()?-1:img.pixelColor(30,64).alpha();
++                };
++                const int maximum=overlap();
++                optionValues[key+"2.saturation"]=false;
++                const int over=overlap();
++                optionValues[key+"2.addOpacity"]=true;
++                const int sum=overlap();
++                optionValues[key+"2.constantOpacity"]=true;optionValues[key+"5.speedOpacity"]=100;
++                const int constant=overlap();
++                if(qAbs(maximum-128)>2||qAbs(over-192)>2||sum<250||constant!=maximum)
++                    return nativeFailure(__LINE__);
++                optionValues=savedOptions;
++                fprintf(stderr,"PASS brush endpoints, forced taper, opacity falloff, blend modes, outline and history\n");
++            }
 +            selectTool(7);sizeBox->setValue(24);opacityBox->setValue(100);
 +            const auto blurKey=strokeProfileKey(7);
 +            optionValues[blurKey+"5.speedBlur"]=100;
@@ -2568,7 +2624,7 @@
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -7068,6 +8878,7 @@
+@@ -7068,6 +8923,7 @@
  };
  
  int main(int argc,char** argv){
@@ -2576,7 +2632,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +9093,15 @@
+@@ -7282,6 +9138,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();

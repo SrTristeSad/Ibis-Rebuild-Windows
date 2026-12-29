@@ -560,3 +560,26 @@ Cada gesto usa uma sequência própria, reutilizada ao recalcular o traço.
 Desfazer e refazer restauram os pixels. Traçar com o pincel também usa
 essas opções em contornos gerados. O teste --native-smoke verifica
 espaçamento, limite, densidade, repetição do contorno e histórico.
+
+### Início, fim e acúmulo do traço
+
+Em Básico, a espessura e a opacidade de cada extremidade são percentuais
+do valor da ponta. Perfis sem ajuste usam 100% para preservar o traço
+uniforme. Forçar afinamento no fim leva a espessura final a zero sem
+apagar o ajuste salvo. O primeiro e o último quarto do percurso fazem
+uma transição suave para a região central. O cálculo usa a distância
+final ao soltar, inclusive com estabilização. Um toque isolado mantém
+a ponta normal. Traçar com o pincel aplica os percentuais a cada
+subcaminho aberto e preserva a emenda em contornos fechados.
+
+Em Forma, Reduzir opacidade diminui a intensidade ao longo do percurso.
+Limitar acúmulo conserva a marca mais forte por pixel. Desativar o limite
+sobrepõe as marcas por composição alfa. Somar opacidade tem prioridade
+sobre esse limite e soma as contribuições até 100%. Opacidade constante
+tem prioridade sobre a soma e desliga as variações de opacidade por
+pressão, velocidade e aleatoriedade. A textura, a opacidade do padrão,
+os ajustes de extremidade e a seleção continuam valendo. A opacidade da
+barra é aplicada uma vez ao gesto completo.
+
+O teste --native-smoke compara pixels nas extremidades, no centro e nas
+sobreposições, verifica um contorno gerado e testa desfazer e refazer.
