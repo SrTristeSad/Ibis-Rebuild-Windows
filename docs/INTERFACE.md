@@ -421,3 +421,34 @@ aceita proporção, ângulo inicial e rotação pela direção do movimento.
 Suavização de bordas controla o contorno das pontas geométricas.
 O teste --native-smoke compara os pixels em percursos idênticos com
 tempos diferentes e verifica os ajustes de textura e proporção.
+
+### Estabilizador e afinamento no Paint
+
+Pincel, Borracha, Borrar e Desfoque usam o perfil geral ou a substituição
+da ponta ativa. Em Tempo real, o adaptador estabiliza uma janela de até
+13 amostras com atraso de uma amostra. O ajuste Traços rápidos complementa
+a intensidade constante conforme a velocidade. O modo antigo usa o valor
+de 0 a 10 convertido para a escala de 0 a 100. Após o traço suaviza o
+percurso completo ao soltar. Borrar e Desfoque continuam mostrando o
+percurso de entrada durante o gesto.
+
+Forçar afinamento usa as distâncias ao longo do percurso final e aplica
+os comprimentos inicial e final em porcentagem, com curva suave ou linear.
+O resultado final aparece ao soltar. Toques sem deslocamento conservam a
+ponta. O teste --native-smoke compara um pico com e sem estabilização,
+a substituição por ponta, extremidades, afinamento e histórico.
+
+### Formas de arraste no Paint
+
+Em Formas, escolha Reta, Retângulo, Círculo, Polígono, Seta fina, Elipse
+ou Retângulo arredondado. Arraste com Pincel ou Borracha. A guia mostra
+o contorno e o gesto grava pixels na camada raster ativa em uma única
+etapa de histórico. Livre restaura o desenho manual. A seleção e o bloqueio
+de alfa seguem as regras do pincel e da borracha.
+
+Há preenchimento com cor atual ou independente, suavização do preenchimento,
+3 a 16 vértices e raio dos cantos. Traçar com o pincel usa a ponta e a textura
+com a pressão inicial, sem simular velocidade nos segmentos gerados.
+O teste --native-smoke cobre as sete formas, cancelamento, seleção,
+preenchimento, borracha e desfazer/refazer. A ordem de traçado da seta,
+Bézier, Polilinha, Balão e Forma inteligente ainda não estão ligados neste painel.

@@ -12,6 +12,33 @@
 class NativeDynamics {
     QVector<qreal> transfer;
     QImage tip,mask,selection;
+    QVector<rebuild::StrokeSample> samples;
+    QVector<QPointF> livePath;
+    int strength=0,fast=0;
+    bool after=false,linear=false;
+    double fadeStart=0,fadeEnd=0,pathLength=0,traveled=0;
+
+    bool live()const{return !after&&(strength||fast);}
+    bool deferred()const{return (after&&strength)||fadeStart||fadeEnd;}
+    double taper(double distance)const{
+        if(pathLength<=0)return 1.;
+        const double t=std::clamp(distance/pathLength,0.,1.);
+        double width=1;
+        if(fadeStart>0)width=std::min(width,t/fadeStart);
+        if(fadeEnd>0)width=std::min(width,(1-t)/fadeEnd);
+        return linear?width:width*width*(3-2*width);
+    }
+    QPointF confirmedPoint()const{
+        // One point of lookahead, at most eleven earlier neighbors.
+        const int n=int(samples.size());
+        const auto &a=samples[n-2],&b=samples[n-1];
+        const double distance=QLineF(a.position,b.position).length()*screenScale;
+        const double dt=std::max(1.,b.timeMs-a.timeMs);
+        const int amount=strength+qRound((100-strength)*fast*.01*distance/(distance+dt));
+        auto window=samples.mid(std::max(0,n-13));
+        const auto filtered=rebuild::Document::stabilizeStroke(window,amount);
+        return filtered[filtered.size()-2].position;
+    }
     QPointF last,origin;
     QImage priority;
     quint64 previousTime=0;
@@ -60,8 +87,8 @@ class NativeDynamics {
     double widthFactor(double pressure,double velocity)const{
         return gain(pressure,sizeGain)*gain(velocity,speedSize);
     }
-    QRect stamp(QPointF pos,double pressure,double velocity){
-        const double radius=.5*diameter*widthFactor(pressure,velocity);
+    QRect stamp(QPointF pos,double pressure,double velocity,double distance){
+        const double radius=.5*diameter*widthFactor(pressure,velocity)*taper(distance);
         const double alpha=patternOpacity*gain(pressure,opacityGain)*gain(pressure,blurGain)*
             gain(velocity,speedOpacity)*gain(velocity,speedBlur);
         if(radius<=0||alpha<=0)return {};
@@ -103,11 +130,14 @@ class NativeDynamics {
         return area;
     }
 public:
-    bool pressureChanged(double input)const{return tablet&&response(input)!=lastPressure;}
+    bool pressureChanged(double input)const{
+        return tablet&&response(input)!=(samples.isEmpty()?lastPressure:response(samples.last().pressure));
+    }
     bool active()const{return !mask.isNull();}
     const QImage &coverage()const{return mask;}
     bool begin(QSize size,double width,const QString &key,const QVariantMap &settings,
-               const QVariantList &curve,bool pen,bool blur,const QImage &image,const QImage &selected,double screenPixelsPerPixel){
+               const QVariantList &curve,bool pen,bool blur,const QImage &image,const QImage &selected,double screenPixelsPerPixel,
+               const QString &stabilizer,const QString &fade){
         *this=NativeDynamics{};
         const auto number=[&](const QString &name,int initial){
             return settings.value(key+name,initial).toInt();
@@ -115,6 +145,18 @@ public:
         const auto percent=[&](const QString &name,int initial){
             return std::clamp(number(name,initial),0,100)/100.;
         };
+        auto control=[&](const QString &name,int initial=0){
+            return std::clamp(settings.value(stabilizer+name,initial).toInt(),0,100);
+        };
+        after=control("method")==1;
+        if(after)strength=10*std::min(10,control("afterStrength"));
+        else if(control("legacy"))strength=10*std::min(10,control("legacyStrength"));
+        else{strength=control("constant");fast=control("fast");}
+        if(settings.value(fade+"force",false).toBool()){
+            fadeStart=std::clamp(settings.value(fade+"start",40).toInt(),0,100)/100.;
+            fadeEnd=std::clamp(settings.value(fade+"end",40).toInt(),0,100)/100.;
+            linear=settings.value(fade+"shape",0).toInt()==1;
+        }
         tablet=pen;
         screenScale=screenPixelsPerPixel;
         speedSize=std::clamp(number("5.speedSize",0),-100,100)/100.;
@@ -169,7 +211,7 @@ public:
         }
         if(pattern==2&&tip.isNull()&&!texture)texture=2;
         if(!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
-           !aspect&&!speedSize&&!speedOpacity&&!speedBlur)return true;
+           !aspect&&!speedSize&&!speedOpacity&&!speedBlur&&!live()&&!deferred())return true;
         if(texture&&textureAmount&&movement){
             priority=QImage(size,QImage::Format_Alpha8);
             if(priority.isNull())return false;
@@ -190,9 +232,65 @@ public:
         return true;
     }
     QRect append(QPointF point,double input,quint64 timeMs){
+        if(!live()&&!deferred())return renderPoint(point,input,timeMs);
+        samples.append(rebuild::StrokeSample{point,input,double(timeMs)});
+        if(live()){
+            if(samples.size()==2)return {};
+            if(samples.size()>2){
+                point=confirmedPoint();
+                const auto &sample=samples[samples.size()-2];
+                input=sample.pressure;timeMs=quint64(sample.timeMs);
+            }
+            livePath.append(point);
+        }
+        return renderPoint(point,input,timeMs);
+    }
+    // Generated contours have no pointer velocity. Keep texture and tip
+    // geometry without interpreting polygon corners as input samples.
+    void traceOutline(const QPainterPath &path,double input){
+        const double pressure=response(input);
+        speedSize=speedOpacity=speedBlur=0;
+        bool first=true;
+        for(const auto &poly:path.toSubpathPolygons()){
+            if(poly.isEmpty())continue;
+            if(first){origin=poly.first();first=false;}
+            for(int i=1;i<poly.size();++i){
+                const QLineF line(poly[i-1],poly[i]);
+                heading=std::atan2(line.dy(),line.dx());
+                const double step=std::max(.5,diameter*spacing*gain(pressure,sizeGain));
+                const int n=std::max(1,qCeil(line.length()/step));
+                for(int j=0;j<=n;++j)stamp(line.pointAt(double(j)/n),pressure,0,0);
+            }
+        }
+    }
+    void finish(QVector<QPointF> &path){
+        if(samples.isEmpty())return;
+        if(live()&&samples.size()>1){
+            const auto &end=samples.last();
+            livePath.append(end.position);
+            if(!deferred())renderPoint(end.position,end.pressure,quint64(end.timeMs));
+        }
+        if(after&&strength)samples=rebuild::Document::stabilizeStroke(samples,strength);
+        path.clear();path.reserve(samples.size());
+        for(int i=0;i<samples.size();++i)path.append(live()?livePath[i]:samples[i].position);
+        if(!deferred())return;
+
+        // Rebuild the footprint once the final arc length is known. Preserve
+        // pressure and input timestamps, including on a two-point stroke.
+        mask.fill(0);
+        if(!priority.isNull())priority.fill(0);
+        started=false;speed=heading=traveled=0;
+        if(fadeStart||fadeEnd){
+            for(int i=1;i<path.size();++i)pathLength+=QLineF(path[i-1],path[i]).length();
+        }
+        for(int i=0;i<samples.size();++i)
+            renderPoint(path[i],samples[i].pressure,quint64(samples[i].timeMs));
+    }
+private:
+    QRect renderPoint(QPointF point,double input,quint64 timeMs){
         const double pressure=response(input);
         QRect dirty;
-        if(!started){origin=point;dirty=stamp(point,pressure,0.);}
+        if(!started){origin=point;dirty=stamp(point,pressure,0.,0.);}
         else{
             const QLineF segment(last,point);
             if(!segment.isNull())heading=std::atan2(segment.dy(),segment.dx());
@@ -204,16 +302,18 @@ public:
             const double next=speed+(measured-speed)*(1-std::exp(-dt/12.));
             const double step=std::max(.5,diameter*spacing*
                 std::min(widthFactor(lastPressure,speed),widthFactor(pressure,next)));
-            const int count=std::max(1,qCeil(segment.length()/step));
+            const double length=segment.length();
+            const int count=std::max(1,qCeil(length/(pathLength>0?std::min(step,std::max(.5,pathLength/64)):step)));
             for(int i=1;i<=count;++i){
                 const double t=double(i)/count;
-                dirty|=stamp(segment.pointAt(t),lastPressure+(pressure-lastPressure)*t,speed+(next-speed)*t);
+                dirty|=stamp(segment.pointAt(t),lastPressure+(pressure-lastPressure)*t,speed+(next-speed)*t,traveled+length*t);
             }
-            speed=next;
+            traveled+=length;speed=next;
         }
         previousTime=timeMs;last=point;lastPressure=pressure;started=true;
         return dirty;
     }
+public:
     void preview(QImage &out,const QImage &base,const QRect &dirty,QColor color,bool erase,bool lock)const{
         if(dirty.isEmpty())return;
         QImage ink(dirty.size(),QImage::Format_ARGB32_Premultiplied);
