@@ -1486,6 +1486,23 @@ bool Document::setSelectionMask(const QImage &coverage) {
     d->recordSelection("Import selection mask",before);
     return true;
 }
+QImage Document::selectionMask() const {
+    if (!d->selection) return {};
+    d->image->waitForDone();
+    QImage coverage(size(),QImage::Format_Alpha8);
+    if (coverage.isNull()) return {};
+    coverage.fill(0);
+    const auto source=d->selection->projection();
+    for (int y=0;y<coverage.height();y+=64) {
+        const int rows=qMin(64,coverage.height()-y),width=coverage.width();
+        QByteArray raw(qsizetype(width)*rows,Qt::Uninitialized);
+        source->readBytes(reinterpret_cast<quint8*>(raw.data()),QRect(0,y,width,rows));
+        const auto *in=reinterpret_cast<const quint8*>(raw.constData());
+        for (int row=0;row<rows;++row)
+            std::copy_n(in+qsizetype(row)*width,width,coverage.scanLine(y+row));
+    }
+    return coverage;
+}
 bool Document::selectRectangle(const QRect &rect, const SelectionOptions &options) {
     if (!rect.isValid() || !d->acceptsSelectionOptions(options)) return false;
     const QRect bounded = rect.intersected(d->image->bounds());
@@ -1626,9 +1643,20 @@ QColor Document::sampleColor(const QPoint &point, bool merged) const {
     return device->pixel(point.x(), point.y(), &color) ? color : QColor();
 }
 bool Document::fill(const QColor &color, int opacity) {
+    return paintRegion(color,opacity,RegionPaintMode::Fill);
+}
+bool Document::paintRegion(const QColor &color,int opacity,RegionPaintMode mode) {
     if (!color.isValid() || opacity < 0 || opacity > 100 || !d->paintable(d->active)) return false;
     auto node = d->layers[d->active];
     if (!node->isEditable(true)) return false;
+    QString composite;
+    switch (mode) {
+    case RegionPaintMode::Fill: composite=COMPOSITE_OVER; break;
+    case RegionPaintMode::Erase: composite=COMPOSITE_ERASE; break;
+    case RegionPaintMode::Behind: composite=COMPOSITE_BEHIND; break;
+    default: return false;
+    }
+    if (mode!=RegionPaintMode::Fill && node->alphaLocked()) return false;
     QRect area = d->selection ? selectionBounds() : d->image->bounds();
     if (area.isEmpty() || opacity == 0 || color.alpha() == 0) return true;
     d->image->waitForDone();
@@ -1636,11 +1664,12 @@ bool Document::fill(const QColor &color, int opacity) {
     KisFillPainter painter(node->paintDevice(), d->selection);
     QColor opaque = color; opaque.setAlpha(255);
     painter.setOpacityF(opacity / 100.0 * color.alphaF());
-    painter.setCompositeOpId(COMPOSITE_OVER);
+    painter.setCompositeOpId(composite);
     painter.setChannelFlags(node->channelLockFlags());
     painter.fillSelection(area, KoColor(opaque, node->paintDevice()->colorSpace()));
     painter.end();
-    d->record("Fill",{},{},transaction.endAndTake());
+    d->record(mode==RegionPaintMode::Erase?"Erase region":mode==RegionPaintMode::Behind?"Fill behind":"Fill",
+              {},{},transaction.endAndTake());
     node->setDirty(area);
     d->image->waitForDone();
     return true;
@@ -2853,6 +2882,31 @@ bool Document::pastePixels(const QImage &pixels,QPoint placement,const QString &
     auto *impl=d.get();
     d->record("Paste pixels",[impl,before,previousSelection]{impl->restoreStructure(before);impl->selection=previousSelection;},
                              [impl,after,selection]{impl->restoreStructure(after);impl->selection=selection;});
+    return true;
+}
+bool Document::compositePixels(const QImage &pixels,QPoint placement,int opacity) {
+    if (pixels.isNull() || pixels.width()>8192 || pixels.height()>8192 ||
+        opacity<0 || opacity>100 || !d->paintable(d->active) ||
+        qAbs(qint64(placement.x()))>65536 || qAbs(qint64(placement.y()))>65536) return false;
+    auto node=d->layers[d->active];
+    if (!node->isEditable(true)) return false;
+    const QRect imageArea=QRect(placement,pixels.size()).intersected(d->image->bounds());
+    const QRect area=d->selection?imageArea.intersected(selectionBounds()):imageArea;
+    if (area.isEmpty() || opacity==0) return true;
+    d->image->waitForDone();
+    auto destination=node->paintDevice();
+    KisPaintDeviceSP source=new KisPaintDevice(destination->colorSpace());
+    source->convertFromQImage(pixels.copy(area.translated(-placement)),nullptr,area.x(),area.y());
+    KisTransaction transaction(destination);
+    KisPainter painter(destination,d->selection);
+    painter.setCompositeOpId(COMPOSITE_OVER);
+    painter.setOpacityF(opacity/100.0);
+    painter.setChannelFlags(node->channelLockFlags());
+    painter.bitBlt(area.topLeft(),source,area);
+    painter.end();
+    d->record("Composite pixels",{},{},transaction.endAndTake());
+    node->setDirty(area);
+    d->image->waitForDone();
     return true;
 }
 QVector<FilterInfo> Document::filters() const {

@@ -28,13 +28,13 @@ class NativeRaster {
         const auto coverage=scaled.convertToFormat(QImage::Format_Alpha8);
         return !coverage.isNull()&&work->setSelectionMask(coverage);
     }
-    template<class Operation> QImage apply(const QImage &base,const QImage &mask,Operation operation){
+    template<class Operation> QImage apply(const QImage &base,const QImage &mask,Operation operation,bool alphaLocked=false){
         try {
             if(prepare(base)){
                 key=0;
                 // The cached raster can be reused while the UI selection changes.
                 // Always sync it, including deselection, before a native edit.
-                if(syncSelection(mask,base.size())&&operation(*work)){
+                if(syncSelection(mask,base.size())&&work->setLayerAlphaLocked(work->activeLayer(),alphaLocked)&&operation(*work)){
                     auto result=work->hasSelection()&&work->selectionBounds().isEmpty()
                         ?base:work->projection().convertToFormat(QImage::Format_ARGB32_Premultiplied);
                     work->clearHistory();
@@ -47,19 +47,103 @@ class NativeRaster {
         work.reset();
         return {};
     }
+    static QImage coverageAtSize(const QImage &mask,QSize size) {
+        if(mask.isNull()||!mask.hasAlphaChannel())return {};
+        return (mask.size()==size?mask:mask.scaled(size,Qt::IgnoreAspectRatio,Qt::SmoothTransformation))
+            .convertToFormat(QImage::Format_Alpha8);
+    }
+    static QImage combinedCoverage(const QImage &region,const QImage &selection,QSize size) {
+        auto result=coverageAtSize(region,size);
+        if(result.isNull()||selection.isNull())return result;
+        const auto other=coverageAtSize(selection,size);
+        if(other.isNull())return {};
+        for(int y=0;y<result.height();++y){
+            auto *out=result.scanLine(y);const auto *in=other.constScanLine(y);
+            for(int x=0;x<result.width();++x)out[x]=uchar((int(out[x])*in[x]+127)/255);
+        }
+        return result;
+    }
+    // The shell expects white premultiplied pixels with coverage in alpha.
+    static QImage uiMask(const QImage &coverage) {
+        if(coverage.isNull())return {};
+        QImage result(coverage.size(),QImage::Format_ARGB32_Premultiplied);
+        if(result.isNull())return {};
+        for(int y=0;y<result.height();++y){
+            auto *out=reinterpret_cast<QRgb*>(result.scanLine(y));
+            const auto *in=coverage.constScanLine(y);
+            for(int x=0;x<result.width();++x)out[x]=qRgba(in[x],in[x],in[x],in[x]);
+        }
+        return result;
+    }
 public:
-    int commits=0;
-    QImage filter(const QImage &base,const rebuild::FilterRequest &request,const QImage &mask={}){
-        return apply(base,mask,[&](auto &doc){return doc.applyFilter(request);});
+    int commits=0,reads=0,selections=0;
+    static QImage polygonMask(QSize size,const QVector<QPointF> &points) {
+        if(!size.isValid())return {};
+        try {
+            rebuild::Document doc(size.width(),size.height());
+            if(doc.selectPolygon(points))return uiMask(doc.selectionMask());
+        }catch(const std::exception &e){qWarning("Native lasso: %s",e.what());}
+        return {};
     }
-    QImage stroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,const QImage &mask={}){
-        return apply(base,mask,[&](auto &doc){return doc.stroke(points,brush);});
+    QImage colorMask(const QImage &reference,QPoint seed,int threshold,bool contiguous) {
+        if(reference.isNull())return {};
+        try {
+            rebuild::Document doc(reference.width(),reference.height());
+            if(!doc.pastePixels(reference,{},QStringLiteral("Reference")))return {};
+            const bool ok=contiguous?doc.selectContiguous(seed,threshold,false)
+                                    :doc.selectSimilarColor(seed,threshold,false);
+            if(ok){
+                auto result=uiMask(doc.selectionMask());
+                if(!result.isNull())++selections;
+                return result;
+            }
+        }catch(const std::exception &e){qWarning("Native color selection: %s",e.what());}
+        return {};
     }
-    QImage gradient(const QImage &base,QPointF a,QPointF b,QColor first,QColor last,bool radial,const QImage &mask={}){
+    QImage region(const QImage &base,const QImage &coverage,const QImage &selection,
+                  QColor color,int opacity,rebuild::RegionPaintMode mode,bool alphaLocked=false) {
+        const auto mask=combinedCoverage(coverage,selection,base.size());
+        if(mask.isNull())return {};
+        return apply(base,mask,[&](auto &doc){return doc.paintRegion(color,opacity,mode);},alphaLocked);
+    }
+    QImage clear(const QImage &base,const QImage &mask={}) {
+        return apply(base,mask,[&](auto &doc){return doc.clearLayerPixels(doc.activeLayer());});
+    }
+    QImage copy(const QImage &base,const QImage &mask,QPoint &origin) {
+        try {
+            if(prepare(base)&&syncSelection(mask,base.size())){
+                auto result=work->copyPixels(false,&origin).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                work->clearHistory();
+                if(!result.isNull())++reads;
+                return result;
+            }
+        }catch(const std::exception &e){qWarning("Native copy: %s",e.what());}
+        return {};
+    }
+    QImage composite(const QImage &base,const QImage &pixels,int opacity=100,bool alphaLocked=false) {
+        return apply(base,{},[&](auto &doc){return doc.compositePixels(pixels,{},opacity);},alphaLocked);
+    }
+    QImage mirror(const QImage &base,bool horizontal) {
+        return apply(base,{},[&](auto &doc){
+            const auto bounds=doc.activePixelBounds();
+            if(bounds.isEmpty())return true;
+            const QPointF pivot=QRectF(bounds).center(),canvasCenter=QRectF(base.rect()).center();
+            const QPointF delta=horizontal?QPointF(2*(canvasCenter.x()-pivot.x()),0)
+                                          :QPointF(0,2*(canvasCenter.y()-pivot.y()));
+            return doc.transformActivePixels(delta,horizontal?-1:1,horizontal?1:-1);
+        });
+    }
+    QImage filter(const QImage &base,const rebuild::FilterRequest &request,const QImage &mask={},bool alphaLocked=false){
+        return apply(base,mask,[&](auto &doc){return doc.applyFilter(request);},alphaLocked);
+    }
+    QImage stroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,const QImage &mask={},bool alphaLocked=false){
+        return apply(base,mask,[&](auto &doc){return doc.stroke(points,brush);},alphaLocked);
+    }
+    QImage gradient(const QImage &base,QPointF a,QPointF b,QColor first,QColor last,bool radial,const QImage &mask={},bool alphaLocked=false){
         rebuild::GradientSettings settings;
         settings.first=first;settings.last=last;
         settings.shape=radial?rebuild::GradientShape::Radial:rebuild::GradientShape::Linear;
-        return apply(base,mask,[&](auto &doc){return doc.paintGradient(a,b,settings);});
+        return apply(base,mask,[&](auto &doc){return doc.paintGradient(a,b,settings);},alphaLocked);
     }
     QImage fillInk(QSize size,QColor color,int opacity){
         QImage blank(size,QImage::Format_ARGB32_Premultiplied);

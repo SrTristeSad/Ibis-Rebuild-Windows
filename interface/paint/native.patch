@@ -13,7 +13,24 @@
  #include "raster_region.hpp"
  #include "raster_stroke.hpp"
  #include "layer_blend_qt.hpp"
-@@ -893,7 +901,11 @@
+@@ -774,7 +782,15 @@
+         setSelection(mask);
+     }
+     void finishLasso(){
+-        if(lassoPoints.size()>=3){QImage mask=emptySelectionMask(maskSize());QPainter painter(&mask);painter.setRenderHint(QPainter::Antialiasing);QPolygonF polygon;for(auto point:lassoPoints)polygon<<maskPoint(point);painter.setPen(Qt::NoPen);painter.setBrush(Qt::white);painter.drawPolygon(polygon);painter.end();setSelection(composeSelection(selectionMask,mask,lassoMode?lassoMode():selectionMode));}
++        if(lassoPoints.size()>=3){
++            QPolygonF polygon;for(auto point:lassoPoints)polygon<<maskPoint(point);
++            auto mask=NativeRaster::polygonMask(maskSize(),polygon);
++            if(mask.isNull()){
++                mask=emptySelectionMask(maskSize());QPainter painter(&mask);painter.setRenderHint(QPainter::Antialiasing);
++                painter.setPen(Qt::NoPen);painter.setBrush(Qt::white);painter.drawPolygon(polygon);
++            }
++            setSelection(composeSelection(selectionMask,mask,lassoMode?lassoMode():selectionMode));
++        }
+         lassoPoints.clear();lassoDragging=false;update();
+     }
+     QImage opacitySelection()const{
+@@ -893,7 +909,11 @@
      }
      void reset(){zoom=1;angle=0;pan={};update();if(changed)changed();}
      void resizeEvent(QResizeEvent* e) override {QWidget::resizeEvent(e);if(resized)resized();}
@@ -25,7 +42,7 @@
          auto image=rasterImage(id);
          if(!colorMode||image.isNull())return image;
          if(id==previewLayerId&&!monochromeImage.isNull())return monochromeImage;
-@@ -915,7 +927,7 @@
+@@ -915,7 +935,7 @@
      mutable QVector<quint64> stackKeys;
      QImage compositeStack(QSize size,bool includeMaterials=true)const{
          if(!doc||!size.isValid()||qint64(size.width())*size.height()>64000000)return {};
@@ -34,7 +51,7 @@
          QVector<quint64> key;
          if(cacheable){key<<quint64(size.width())<<quint64(size.height())<<quint64(doc->width)<<quint64(doc->height)<<quint64(colorMode);
              for(const auto& layer:doc->layers){key<<quint64(layer.id)<<quint64(layer.visible)<<quint64(layer.opacity)<<quint64(layer.clip)<<quint64(layer.blend)<<quint64(rasterImage(layer.id).cacheKey());}
-@@ -1043,7 +1055,10 @@
+@@ -1043,7 +1063,10 @@
          if(!animationPlaybackImage.isNull()){p.drawImage(r,animationPlaybackImage);p.restore();return;}
          for(const auto& ghost:animationGhosts){p.save();p.setOpacity(ghost.second);p.drawImage(r,ghost.first);p.restore();}
          for(const auto& image:animationUnderlays)p.drawImage(r,image);
@@ -46,7 +63,7 @@
          if(frameCreationPreviewActive){
              const auto& f=frameCreationPreview;p.save();p.setBrush(Qt::NoBrush);p.setPen(f.thickness?QPen(f.border,f.thickness):QPen(Qt::NoPen));p.drawPolygon(f.vertices);p.restore();
          }
-@@ -1636,6 +1651,8 @@
+@@ -1636,6 +1659,8 @@
          if(activePanel=="Conta-gotas"){canvas->cancelEyedropper();if(eyedropperLayerTarget)eyedropperLayerTarget->hide();}
          dock->hide();if(layerWindow)layerWindow->hide();if(optionWindow)optionWindow->hide();activePanel.clear();
          if(filterMode){
@@ -55,7 +72,7 @@
              filterMode=false;updateAnimationVisibility();canvas->rulersSuppressed=false;canvas->update();canvas->lassoSelecting=activeTool==2;canvas->wandSelecting=activeTool==1;canvas->brushQuickEyedropper=activeTool==4;canvas->eyedropperActive=activeTool==13;
              if(!keepFilterOptions){
                  for(auto it=optionValues.begin();it!=optionValues.end();){
-@@ -1995,7 +2012,7 @@
+@@ -1995,7 +2020,7 @@
          const int id=gallery.add(name.toStdWString(),false,w,h);if(!loadProjectData(id,o)){gallery.items.pop_back();return false;}refreshGallery();return true;
      }
      QString galleryPath()const{return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/gallery.json";}
@@ -64,7 +81,7 @@
      void saveGallery(){
          if(!persistentSession()||!galleryReady||galleryStorageBlocked)return;if(pages->currentWidget()==editor)rememberCurrentArtwork();QJsonArray entries;
          for(const auto& a:gallery.items){QJsonObject item{{"id",a.id},{"parent",a.parent},{"folder",a.folder},{"name",QString::fromStdWString(a.name)},{"trash",bool(gallery.trash.count(a.id))}};if(!a.folder)item["project"]=projectData(a.id);entries.append(item);}
-@@ -2043,7 +2060,11 @@
+@@ -2043,7 +2068,11 @@
          auto* g=button("A minha galeria","images",true);g->setFixedSize(242,84);g->setIconSize({30,30});actions->addWidget(g);
          actions->addStretch();l->addSpacing(28);l->addLayout(actions);
          connectButton(g,[this]{openGallery();});
@@ -77,21 +94,172 @@
      }
      void buildGallery(){
          galleryPage=block("gallery");galleryPage->setAcceptDrops(true);auto* l=col(galleryPage,0,0);
-@@ -3440,7 +3461,11 @@
-         if(!canvas->selectionMask.isNull()){notice("A edição parcial de uma camada depende do motor de pintura.");return;}
+@@ -3437,11 +3466,22 @@
+     }
+     void editLayerPreview(int op){
+         const int id=document.active;if(document.get(id).locked)return;
+-        if(!canvas->selectionMask.isNull()){notice("A edição parcial de uma camada depende do motor de pintura.");return;}
++        if(!canvas->selectionMask.isNull()&&(op!=0||!selectionRasterAvailable())){
++            notice("A inversão de cores parcial exige uma camada raster.");return;
++        }
          bool edited=false;
          if(auto image=canvas->rasterImage(id);!image.isNull()){
 -            if(op==0){image=image.convertToFormat(QImage::Format_ARGB32);image.invertPixels(QImage::InvertRgb);}
+-            else image=image.mirrored(op==1,op==2);
 +            if(op==0){
-+                auto inverted=nativeRaster.filter(image,{"invert",100,{}});
++                auto inverted=nativeRaster.filter(image,{"invert",100,{}},canvas->selectionMask,document.get(id).alpha);
 +                if(!inverted.isNull())image=inverted;
-+                else{image=image.convertToFormat(QImage::Format_ARGB32);image.invertPixels(QImage::InvertRgb);}
++                else if(canvas->selectionMask.isNull()&&!document.get(id).alpha){
++                    image=image.convertToFormat(QImage::Format_ARGB32);image.invertPixels(QImage::InvertRgb);
++                }else{notice("O Krita não conseguiu inverter as cores da seleção.");return;}
 +            }
-             else image=image.mirrored(op==1,op==2);
++            else{
++                auto mirrored=nativeRaster.mirror(image,op==1);
++                image=mirrored.isNull()?image.mirrored(op==1,op==2):mirrored;
++            }
              canvas->setRasterImage(id,image);edited=true;
          }
-@@ -4139,6 +4164,9 @@
+         for(auto& mat:canvas->materialLayers)if(mat.layerId==id){
+@@ -3461,8 +3501,15 @@
+         const int id=document.active;
+         if(document.get(id).locked||(refresh&&document.get(id).alpha))return;
+         if(auto image=canvas->rasterImage(id);!image.isNull()){
+-            if(canvas->selectionMask.isNull()||!refresh)canvas->setRasterImage(id,QImage());
+-            else{image=image.convertToFormat(QImage::Format_ARGB32_Premultiplied);QPainter painter(&image);painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);painter.drawImage(image.rect(),canvas->selectionMask);painter.end();canvas->setRasterImage(id,image);}
++            if(!refresh)canvas->setRasterImage(id,QImage());
++            else{
++                auto cleared=nativeRaster.clear(image,canvas->selectionMask);
++                if(canvas->selectionMask.isNull())canvas->setRasterImage(id,QImage());
++                else{
++                    if(cleared.isNull()){image=image.convertToFormat(QImage::Format_ARGB32_Premultiplied);QPainter painter(&image);painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);painter.drawImage(image.rect(),canvas->selectionMask);painter.end();cleared=image;}
++                    canvas->setRasterImage(id,cleared);
++                }
++            }
+         }
+         if(canvas->selectionMask.isNull()||!refresh)for(int i=int(canvas->materialLayers.size())-1;i>=0;--i)if(canvas->materialLayers[i].layerId==id)canvas->materialLayers.removeAt(i);
+         if(refresh)updateLayers();
+@@ -3486,7 +3533,14 @@
+         auto size=canvas->rasterResolution();
+         for(int id:{top.id,bottom.id}){const auto pixels=canvas->rasterImage(id);if(qint64(pixels.width())*pixels.height()>qint64(size.width())*size.height())size=pixels.size();}
+         auto result=emptySelectionMask(size);if(result.isNull())return false;
+-        {QPainter p(&result);p.setRenderHint(QPainter::SmoothPixmapTransform);p.setOpacity(bottom.opacity/100.0);p.drawImage(result.rect(),canvas->rasterImage(bottom.id));
++        const auto scaledLayer=[&](int id){
++            const auto image=canvas->rasterImage(id);
++            return image.isNull()?emptySelectionMask(size):image.scaled(size,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
++        };
++        auto nativeBottom=nativeRaster.composite(result,scaledLayer(bottom.id),bottom.opacity);
++        auto nativeMerge=nativeBottom.isNull()?QImage():nativeRaster.composite(nativeBottom,scaledLayer(top.id),top.opacity);
++        if(!nativeMerge.isNull())result=nativeMerge;
++        else{QPainter p(&result);p.setRenderHint(QPainter::SmoothPixmapTransform);p.setOpacity(bottom.opacity/100.0);p.drawImage(result.rect(),canvas->rasterImage(bottom.id));
+             p.setOpacity(top.opacity/100.0);p.drawImage(result.rect(),canvas->rasterImage(top.id));}
+         document.active=top.id;document.erase();document.active=bottom.id;canvas->removeRasterImage(top.id);
+         canvas->setRasterImage(bottom.id,result);document.get(bottom.id).opacity=100;
+@@ -4000,31 +4054,46 @@
+     bool copySelection(bool cut){
+         if(!selectionRasterAvailable()||activeRaster().isNull()){notice("A camada atual não tem imagem raster na prévia.");return false;}
+         if(cut&&(document.get(document.active).locked||document.get(document.active).alpha)){notice("Camada bloqueada.");return false;}
+-        QImage copy=activeRaster().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+-        QImage mask=canvas->selectionMask;
+-        if(!mask.isNull()){
+-            QPainter p(&copy);p.setCompositionMode(QPainter::CompositionMode_DestinationIn);p.drawImage(copy.rect(),mask);p.end();
++        const auto source=activeRaster();
++        const auto mask=canvas->selectionMask;
++        QPoint origin;
++        auto copy=nativeRaster.copy(source,mask,origin);
++        if(copy.isNull()){
++            origin={};copy=source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
++            if(!mask.isNull()){QPainter p(&copy);p.setCompositionMode(QPainter::CompositionMode_DestinationIn);p.drawImage(copy.rect(),mask);p.end();}
+         }
+         // Crop the clipboard to its visible bounds, preserving the source position.
+         int left=copy.width(),top=copy.height(),right=-1,bottom=-1;
+         for(int y=0;y<copy.height();++y){const auto* line=reinterpret_cast<const QRgb*>(copy.constScanLine(y));for(int x=0;x<copy.width();++x)if(qAlpha(line[x])){left=std::min(left,x);right=std::max(right,x);top=std::min(top,y);bottom=std::max(bottom,y);}}
+         if(right<left){notice("Nenhum pixel selecionado.");return false;}
+         const QRect bounds(QPoint(left,top),QPoint(right,bottom));selectionClipboard=copy.copy(bounds);
+-        const double sx=double(document.width)/copy.width(),sy=double(document.height)/copy.height();
+-        selectionClipboardCenter=QPointF((bounds.x()+bounds.width()/2.0-copy.width()/2.0)*sx,(bounds.y()+bounds.height()/2.0-copy.height()/2.0)*sy);selectionClipboardPhysicalSize=QSizeF(bounds.width()*sx,bounds.height()*sy);
++        const double sx=double(document.width)/source.width(),sy=double(document.height)/source.height();
++        selectionClipboardCenter=QPointF((origin.x()+bounds.x()+bounds.width()/2.0-source.width()/2.0)*sx,(origin.y()+bounds.y()+bounds.height()/2.0-source.height()/2.0)*sy);selectionClipboardPhysicalSize=QSizeF(bounds.width()*sx,bounds.height()*sy);
+         QApplication::clipboard()->setImage(selectionClipboard);
+-        if(cut){QImage edited=activeRaster().convertToFormat(QImage::Format_ARGB32_Premultiplied);QPainter p(&edited);
+-            if(mask.isNull()){p.setCompositionMode(QPainter::CompositionMode_Clear);p.fillRect(edited.rect(),Qt::transparent);}
+-            else{p.setCompositionMode(QPainter::CompositionMode_DestinationOut);p.drawImage(edited.rect(),mask);}p.end();saveSelectionRaster(edited);}
++        if(cut){
++            commitHistory();
++            auto edited=nativeRaster.clear(source,mask);
++            if(edited.isNull()){
++                edited=source.convertToFormat(QImage::Format_ARGB32_Premultiplied);QPainter p(&edited);
++                if(mask.isNull()){p.setCompositionMode(QPainter::CompositionMode_Clear);p.fillRect(edited.rect(),Qt::transparent);}
++                else{p.setCompositionMode(QPainter::CompositionMode_DestinationOut);p.drawImage(edited.rect(),mask);}p.end();
++            }
++            saveSelectionRaster(edited);updateLayers();refreshReference();commitHistory();galleryAutosave.start();
++        }
+         return true;
+     }
+     void clearSelectionLayer(){
+         if(!selectionRasterAvailable()||activeRaster().isNull()){notice("A camada atual não tem imagem raster na prévia.");return;}
+         if(document.get(document.active).locked||document.get(document.active).alpha){notice("Camada ou alfa bloqueados.");return;}
+-        QImage edited=activeRaster().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+-        if(canvas->selectionMask.isNull())edited.fill(Qt::transparent);
+-        else{QPainter p(&edited);p.setCompositionMode(QPainter::CompositionMode_DestinationOut);p.drawImage(edited.rect(),canvas->selectionMask);p.end();}
+-        saveSelectionRaster(edited);closePanel();selectionPanel();
++        commitHistory();
++        auto edited=nativeRaster.clear(activeRaster(),canvas->selectionMask);
++        if(edited.isNull()){
++            edited=activeRaster().convertToFormat(QImage::Format_ARGB32_Premultiplied);
++            if(canvas->selectionMask.isNull())edited.fill(Qt::transparent);
++            else{QPainter p(&edited);p.setCompositionMode(QPainter::CompositionMode_DestinationOut);p.drawImage(edited.rect(),canvas->selectionMask);p.end();}
++        }
++        saveSelectionRaster(edited);updateLayers();refreshReference();commitHistory();galleryAutosave.start();
++        closePanel();selectionPanel();
+     }
+     void pasteSelectionPanel(){
+         const QImage image=QApplication::clipboard()->image();
+@@ -4038,8 +4107,15 @@
+         connectButton(apply,[this]{
+             if(!selectionRasterAvailable()||document.get(document.active).locked){closePanel();return;}
+             QImage target=canvas->rasterForEdit(document.active);
+-            if(target.isNull())return;QPainter p(&target);if(document.get(document.active).alpha)p.setCompositionMode(QPainter::CompositionMode_SourceAtop);p.scale(double(target.width())/document.width,double(target.height())/document.height);p.translate(document.width/2.0,document.height/2.0);p.drawImage(QRectF(canvas->pasteCenter-QPointF(canvas->pastePhysicalSize.width()/2.0,canvas->pastePhysicalSize.height()/2.0),canvas->pastePhysicalSize),canvas->pasteImage);p.end();
+-            saveSelectionRaster(target);closePanel();selectionPanel();
++            if(target.isNull())return;
++            const bool alphaLocked=document.get(document.active).alpha;
++            QImage overlay=emptySelectionMask(target.size());if(overlay.isNull())return;
++            {QPainter p(&overlay);p.scale(double(target.width())/document.width,double(target.height())/document.height);p.translate(document.width/2.0,document.height/2.0);p.drawImage(QRectF(canvas->pasteCenter-QPointF(canvas->pastePhysicalSize.width()/2.0,canvas->pastePhysicalSize.height()/2.0),canvas->pastePhysicalSize),canvas->pasteImage);}
++            auto pasted=nativeRaster.composite(target,overlay,100,alphaLocked);
++            if(!pasted.isNull())target=pasted;
++            else{QPainter p(&target);if(alphaLocked)p.setCompositionMode(QPainter::CompositionMode_SourceAtop);p.drawImage(QPoint(),overlay);}
++            commitHistory();saveSelectionRaster(target);updateLayers();refreshReference();commitHistory();galleryAutosave.start();
++            closePanel();selectionPanel();
+         });showPanel("Colar",w,330);
+     }
+     void expandSelectionPanel(){
+@@ -4110,8 +4186,17 @@
+         const bool unpainted=optionValues.value(k+"unpainted",false).toBool();
+         const QImage source=canvas->renderSelectionSource(false,layer<0&&!alphaOnly&&!unpainted,layer);
+         if(source.isNull()||!canvas->artworkRect().contains(point))return {};
++        const auto pos=canvas->maskPoint(point);
++        const QPoint seed(std::clamp(qFloor(pos.x()),0,source.width()-1),std::clamp(qFloor(pos.y()),0,source.height()-1));
++        const int tolerance=std::clamp(optionValues.value(k+"tolerance",5).toInt(),0,100);
++        // Native color similarity for the standard mode. Preserve specialized
++        // gap recognition and alpha/transparent-reference semantics.
++        if(!alphaOnly&&!unpainted&&!(connected&&optionValues.value(k+"gapRecognition",false).toBool())){
++            auto native=nativeRaster.colorMask(source,seed,qRound(255*tolerance/100.0),connected);
++            if(!native.isNull())return native;
++        }
+         QMap<int,QPointF> points;points[0]=point;
+-        QImage mask=matchSelectionColors(source,points,optionValues.value(k+"tolerance",5).toInt(),0,alphaOnly,unpainted);
++        QImage mask=matchSelectionColors(source,points,tolerance,0,alphaOnly,unpainted);
+         if(!connected||mask.isNull())return mask;
+         const int w=mask.width(),h=mask.height();
+         paint::raster::Mask bytes(std::size_t(w)*h);
+@@ -4135,10 +4220,15 @@
+     }
+     QImage polygonRegion(const QPolygonF& polygon)const{
+         if(polygon.size()<3)return {};
+-        auto mask=emptySelectionMask(canvas->maskSize());QPainter p(&mask);p.setRenderHint(QPainter::Antialiasing);p.setPen(Qt::NoPen);p.setBrush(Qt::white);
          QPolygonF pixelPolygon;for(const auto& point:polygon)pixelPolygon<<canvas->maskPoint(point);
++        auto mask=NativeRaster::polygonMask(canvas->maskSize(),pixelPolygon);
++        if(!mask.isNull())return mask;
++        mask=emptySelectionMask(canvas->maskSize());QPainter p(&mask);p.setRenderHint(QPainter::Antialiasing);p.setPen(Qt::NoPen);p.setBrush(Qt::white);
          p.drawPolygon(pixelPolygon);p.end();return mask;
      }
 +    NativeRaster nativeRaster;
@@ -100,7 +268,7 @@
      paint::raster::Stroke rasterStroke;
      QImage rasterBefore,rasterBase;
      int rasterAction=-1,rasterLayerBefore=0;
-@@ -4151,7 +4179,7 @@
+@@ -4151,7 +4241,7 @@
                  (point.y()-bounds.top())*rasterBase.height()/bounds.height()};
      }
      void clearRasterGesture(){
@@ -109,7 +277,7 @@
          canvas->rasterGuideKind=0;canvas->rasterGuide.clear();
      }
      void cancelRasterGesture(){
-@@ -4184,6 +4212,9 @@
+@@ -4184,6 +4274,9 @@
          }
          if(action<=1){
              const double width=std::max(.1,sizeBox->value()*rasterBase.width()/document.width);
@@ -119,7 +287,7 @@
              if(!rasterStroke.begin(rasterBase,canvas->selectionMask,rasterFirst,width,erase,rasterAlphaLock)){clearRasterGesture();return false;}
              canvas->setRasterImage(rasterLayerBefore,rasterBase);
              rasterStroke.segment(canvas->rasterImageRef(rasterLayerBefore),rasterPixel(point),rasterPixel(point));
-@@ -4197,6 +4228,7 @@
+@@ -4197,6 +4290,7 @@
      void moveRasterGesture(QPointF point){
          if(rasterAction<0||point==rasterLast)return;
          if(rasterAction<=1){
@@ -127,15 +295,14 @@
              rasterStroke.segment(canvas->rasterImageRef(rasterLayerBefore),rasterPixel(rasterLast),rasterPixel(point));canvas->refreshColorPreview();
          }else if(rasterAction<=3){
              if(canvas->rasterGuide.isEmpty()||QLineF(canvas->rasterGuide.last(),point).length()>=.5/canvas->viewScale())canvas->rasterGuide<<point;
-@@ -4208,12 +4240,24 @@
+@@ -4208,12 +4302,30 @@
          moveRasterGesture(point);
          if(document.active!=rasterLayerBefore){cancelRasterGesture();return;}
          QImage result=activeRaster();
 +        // Keep the interactive preview. Commit the full gesture once to Krita.
-+        // Preserve the existing fallback for alpha lock and unsupported widths.
-+        const bool nativeEligible=!rasterAlphaLock;
-+        if(nativeEligible&&rasterAction<=1&&nativeBrush.size>=1&&nativeBrush.size<=512){
-+            auto rendered=nativeRaster.stroke(rasterBase,strokePoints,nativeBrush,canvas->selectionMask);
++        // Native alpha lock and selection use the same operation as an unlocked stroke.
++        if(rasterAction<=1&&nativeBrush.size>=1&&nativeBrush.size<=512){
++            auto rendered=nativeRaster.stroke(rasterBase,strokePoints,nativeBrush,canvas->selectionMask,rasterAlphaLock);
 +            if(!rendered.isNull())result=rendered;
 +        }
          if(rasterAction>=2){
@@ -144,27 +311,38 @@
              else ink=paint::raster::gradientInk(rasterBase.size(),rasterPixel(rasterStart),rasterPixel(point),rasterFirst,rasterSecond,rasterAction==5);
              result=paint::raster::composite(rasterBase,ink,canvas->selectionMask,rasterAction==3,rasterAlphaLock);
          }
-+        if(nativeEligible&&rasterAction>=4){
++        if(rasterAction==2||rasterAction==3){
++            QPolygonF pixels;for(const auto& p:canvas->rasterGuide)pixels<<rasterPixel(p);
++            const auto coverage=NativeRaster::polygonMask(rasterBase.size(),pixels);
++            const auto mode=rasterAction==3?rebuild::RegionPaintMode::Erase:rebuild::RegionPaintMode::Fill;
++            auto rendered=nativeRaster.region(rasterBase,coverage,canvas->selectionMask,rasterFirst,100,mode,rasterAlphaLock);
++            if(!rendered.isNull())result=rendered;
++        }
++        if(rasterAction>=4){
 +            auto rendered=nativeRaster.gradient(rasterBase,rasterPixel(rasterStart),rasterPixel(point),
-+                                                 rasterFirst,rasterSecond,rasterAction==5,canvas->selectionMask);
++                                                 rasterFirst,rasterSecond,rasterAction==5,canvas->selectionMask,rasterAlphaLock);
 +            if(!rendered.isNull())result=rendered;
 +        }
          if(result==rasterBase){cancelRasterGesture();return;}
          saveSelectionRaster(result);clearRasterGesture();
          updateLayers();refreshReference();commitHistory();galleryAutosave.start();
-@@ -4238,9 +4282,10 @@
+@@ -4238,6 +4350,15 @@
          if(target.isNull())return false;
          const auto before=target;
          const QColor color=erase?QColor(Qt::white):canvas->displayColor(currentColor);
-+        const auto ink=nativeRaster.fillInk(target.size(),color,opacityBox->value());
++        const auto modeNative=erase?rebuild::RegionPaintMode::Erase:rebuild::RegionPaintMode::Fill;
++        auto rendered=nativeRaster.region(target,mask,canvas->selectionMask,color,opacityBox->value(),modeNative,layer.alpha);
++        if(!rendered.isNull()&&under&&!layer.alpha&&!fringe.isNull())
++            rendered=nativeRaster.region(rendered,fringe,canvas->selectionMask,color,opacityBox->value(),rebuild::RegionPaintMode::Behind);
++        if(!rendered.isNull()){
++            if(rendered==before)return false;
++            saveSelectionRaster(rendered);return true;
++        }
++        // Compatibility fallback for images/gestures beyond native limits.
          auto makeOverlay=[&](const QImage& coverage){
              QImage overlay(target.size(),QImage::Format_ARGB32_Premultiplied);
--            QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));overlay.fill(tint);
-+            QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));if(ink.isNull())overlay.fill(tint);else overlay=ink;
-             QPainter p(&overlay);p.setRenderHint(QPainter::SmoothPixmapTransform);
-             p.setCompositionMode(QPainter::CompositionMode_DestinationIn);p.drawImage(overlay.rect(),coverage);
-             if(!canvas->selectionMask.isNull())p.drawImage(overlay.rect(),canvas->selectionMask);
-@@ -6112,6 +6157,43 @@
+             QColor tint=color;tint.setAlpha(qRound(255*opacityBox->value()/100.0));overlay.fill(tint);
+@@ -6112,6 +6233,42 @@
          }
          else {body->addWidget(label("Sem parâmetros adicionais.","muted"));}
      }
@@ -182,13 +360,12 @@
 +            return;
 +        }
 +        if(!selectionRasterAvailable()||canvas->selectionLayerActive||activeRaster().isNull()||
-+            document.get(document.active).locked||!document.get(document.active).visible||
-+            document.get(document.active).alpha){
++            document.get(document.active).locked||!document.get(document.active).visible){
 +            if(commit)notice("Use uma camada raster visível com pixels, sem bloqueios.");
 +            return;
 +        }
 +        const auto base=activeRaster();
-+        const auto result=nativeRaster.filter(base,*request,canvas->selectionMask);
++        const auto result=nativeRaster.filter(base,*request,canvas->selectionMask,document.get(document.active).alpha);
 +        if(result.isNull()){
 +            if(commit)notice("O Krita não conseguiu processar este filtro.");
 +            return;
@@ -208,7 +385,7 @@
      void filterPanel(){
          if(filterMode){closePanel();return;}
          if(!prefOn("saveFilter"))clearOptionPrefix("filter.");
-@@ -6135,7 +6217,7 @@
+@@ -6135,7 +6292,7 @@
          cancel->setObjectName("filterCancel");
          for(auto* b:{apply,reset,cancel}){b->setFixedSize(32,30);b->setMinimumSize(32,30);actions->addWidget(b);}
          actions->addStretch();
@@ -217,7 +394,7 @@
          connectButton(cancel,[this]{closePanel();});
          const QVector<QPair<QString,QStringList>> catalog={
              {"Ajustar cor",{"Brilho e contraste","Curvas de tom","Matiz, saturação e luminosidade","Equilíbrio de cores","Extrair linhas","Detectar contorno manuscrito","Detectar bordas","Alterar cor do desenho","Monocromático","Escala de cinza","Preto e branco","Posterizar","Inverter cores","Mapa de degradê","Níveis","Substituir cor"}},
-@@ -6180,7 +6262,17 @@
+@@ -6180,7 +6337,17 @@
              int c=item->data(Qt::UserRole).toInt();QString category=c==0?"Cor":c==8?"Molduras":catalog[c].first;
              return "filter."+category+"."+item->text()+".";
          };
@@ -235,7 +412,7 @@
              replaceVisualBody(params);if(index<0)return;
              const QString n=list->item(index)->text();const QString k=keyFor(list->item(index));
              auto* child=block("panel");auto* body=col(child,0,6);pl->addWidget(child);body->addWidget(label(n,"section"));
-@@ -6191,6 +6283,12 @@
+@@ -6191,6 +6358,12 @@
              else if(n=="Gaussiano"||n=="Mosaico"){visualSlider(body,k+"radius",n=="Mosaico"?"Tamanho":"Raio",1,100,8," px");}
              else if(n=="Sombra projetada"){visualSlider(body,k+"radius","Raio",0,100,8," px");visualSlider(body,k+"distance","Distância",0,100,8," px");visualSlider(body,k+"angle","Ângulo",-180,180,45,"°");auto* f=new QFormLayout;body->addLayout(f);colorField(f,k+"color","Cor");visualSlider(body,k+"alpha","Opacidade",0,100,75,"%");}
              else buildEffectControls(body,k,n);
@@ -248,7 +425,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +6343,141 @@
+@@ -6245,6 +6418,192 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -385,12 +562,63 @@
 +        auto unrestricted=nativeRaster.stroke(untouched,{{56,16}},soft);
 +        if(unrestricted.isNull()||unrestricted.pixelColor(56,16).alpha()<240)return nativeFailure(__LINE__);
 +        auto radial=nativeRaster.gradient(blank,{16,16},{32,16},Qt::blue,Qt::green,true,small);
-+        return !radial.isNull()&&radial.pixelColor(16,16).alpha()>=120&&radial.pixelColor(16,16).alpha()<=136;
++        if(radial.isNull()||radial.pixelColor(16,16).alpha()<120||radial.pixelColor(16,16).alpha()>136)return nativeFailure(__LINE__);
++
++        // The original Paint controls now execute region, clipboard and layer
++        // operations through the native bridge, not just native ink creation.
++        const int toolArt=gallery.add(L"Teste de ferramentas nativas",false,128,128);
++        openDocument(toolArt);QApplication::processEvents();
++        QImage reference(128,128,QImage::Format_ARGB32_Premultiplied);reference.fill(Qt::white);
++        {QPainter p(&reference);p.fillRect(0,0,64,128,Qt::blue);}
++        saveSelectionRaster(reference);commitHistory();
++        optionValues["wand.source"]=0;optionValues["wand.limit"]=1;optionValues["wand.unpainted"]=false;
++        optionValues["wand.gapRecognition"]=false;optionValues["wand.continuous"]=true;
++        optionValues["wand.tolerance"]=0;optionValues["wand.expand"]=0.0;optionValues["wand.underside"]=false;optionValues["wand.mode"]=0;
++        selectTool(1);int selections=nativeRaster.selections;selectWandPreview({-32,0});
++        if(nativeRaster.selections!=selections+1||canvas->selectionMask.isNull()||
++            qAlpha(canvas->selectionMask.pixel(32,64))<250||qAlpha(canvas->selectionMask.pixel(96,64))!=0)return nativeFailure(__LINE__);
++        const auto wand=canvas->selectionMask;
++        selectTool(9);currentColor=Qt::red;opacityBox->setValue(100);
++        optionValues["bucket.mode"]=0;optionValues["bucket.source"]=0;optionValues["bucket.limit"]=1;
++        optionValues["bucket.unpainted"]=false;optionValues["bucket.gapRecognition"]=false;
++        optionValues["bucket.tolerance"]=0;optionValues["bucket.expand"]=0.0;optionValues["bucket.underside"]=false;
++        calls=nativeRaster.commits;selections=nativeRaster.selections;
++        if(!applyBucketPreview({-32,0})||nativeRaster.commits!=calls+1||nativeRaster.selections!=selections+1)return nativeFailure(__LINE__);
++        const auto bucket=activeRaster();
++        if(bucket.pixelColor(32,64)!=QColor(Qt::red)||bucket.pixelColor(96,64)!=QColor(Qt::white))return nativeFailure(__LINE__);
++        commitHistory();
++        const int reads=nativeRaster.reads;calls=nativeRaster.commits;
++        if(!copySelection(true)||nativeRaster.reads!=reads+1||nativeRaster.commits!=calls+1)return nativeFailure(__LINE__);
++        const auto cut=activeRaster();
++        if(cut.pixelColor(32,64).alpha()!=0||cut.pixelColor(96,64)!=QColor(Qt::white)||canvas->selectionMask!=wand)return nativeFailure(__LINE__);
++        stepHistory(false);if(activeRaster()!=bucket)return nativeFailure(__LINE__);
++        stepHistory(true);if(activeRaster()!=cut)return nativeFailure(__LINE__);
++
++        // A delimited fill must also route to native compositing.
++        canvas->removeSelection();optionValues["special.type"]=1;selectTool(8);opacityBox->setValue(100);currentColor=Qt::green;
++        calls=nativeRaster.commits;
++        if(!beginRasterGesture({-50,-50}))return nativeFailure(__LINE__);
++        moveRasterGesture({-20,-50});moveRasterGesture({-20,-20});moveRasterGesture({-50,-20});
++        finishRasterGesture({-50,-50});
++        if(nativeRaster.commits!=calls+1||activeRaster().pixelColor(24,24)!=QColor(Qt::green))return nativeFailure(__LINE__);
++
++        // Validate native compositing, alpha lock, and mirror coordinates with
++        // isolated images so shell fallback cannot make the test pass.
++        QImage halfLayer(64,64,QImage::Format_ARGB32_Premultiplied);halfLayer.fill(Qt::transparent);
++        {QPainter p(&halfLayer);p.fillRect(4,8,12,16,Qt::red);}
++        auto flipped=nativeRaster.mirror(halfLayer,true);
++        if(flipped.isNull()||flipped!=halfLayer.mirrored(true,false))return nativeFailure(__LINE__);
++        QImage chipImage(64,64,QImage::Format_ARGB32_Premultiplied);chipImage.fill(Qt::blue);
++        auto locked=nativeRaster.composite(halfLayer,chipImage,100,true);
++        if(locked.isNull()||locked.pixelColor(8,12)!=QColor(Qt::blue)||locked.pixelColor(48,12).alpha()!=0)return nativeFailure(__LINE__);
++        const auto unlocked=nativeRaster.composite(locked,chipImage);
++        if(unlocked.isNull()||unlocked.pixelColor(48,12)!=QColor(Qt::blue))return nativeFailure(__LINE__);
++        return true;
 +    }
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -7068,6 +7301,7 @@
+@@ -7068,6 +7427,7 @@
  };
  
  int main(int argc,char** argv){
@@ -398,7 +626,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +7516,15 @@
+@@ -7282,6 +7642,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();

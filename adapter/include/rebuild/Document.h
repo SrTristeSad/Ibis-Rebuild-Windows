@@ -36,6 +36,7 @@ struct TextSpan {
 };
 // Selection options belong to each operation, not global document state.
 enum class SelectionCombine { Replace, Add, Subtract, Intersect };
+enum class RegionPaintMode { Fill, Erase, Behind };
 // Destination control points are ordered left-to-right, top-to-bottom.
 enum class SelectionDeformation { Perspective, BezierMesh };
 struct SelectionOptions {
@@ -284,6 +285,7 @@ public:
     // Replace with canvas-sized, 8-bit alpha coverage (0–255). A null image
     // deselects; a non-null all-zero mask remains active. Undoable, no resampling.
     bool setSelectionMask(const QImage &coverage);
+    QImage selectionMask() const; // Canvas-sized Alpha8; null if deselected.
     // Subtract/intersect require an existing mask. Adding without one starts a new mask.
     bool selectRectangle(const QRect &rect, const SelectionOptions &options = {});
     bool selectEllipse(const QRectF &rect, const SelectionOptions &options = {});
@@ -304,6 +306,9 @@ public:
     QColor sampleColor(const QPoint &point, bool merged = true) const;
     // Solid fill respects the current selection; bucket fills a contiguous region.
     bool fill(const QColor &color, int opacity = 100);
+    // Native compositing through the active selection. Behind preserves existing
+    // linework; alpha-locked layers reject erase/behind.
+    bool paintRegion(const QColor &color,int opacity,RegionPaintMode mode);
     bool floodFill(const QPoint &seed, const QColor &color, int threshold = 0,
                    bool sampleMerged = false, int opacity = 100);
     // Transform selected pixels and their mask around the selection center.
@@ -377,6 +382,9 @@ public:
     // Pasting creates a separate raster layer; vector source is not flattened.
     QImage copyPixels(bool merged=false,QPoint *placement=nullptr) const;
     bool pastePixels(const QImage &pixels,QPoint placement,const QString &name);
+    // Composite a raster into the existing active layer, without creating a
+    // new layer or changing its metadata. Honors selection and alpha lock.
+    bool compositePixels(const QImage &pixels,QPoint placement={},int opacity=100);
     // Synchronous native filter execution. Preview returns the merged image
     // without mutating the document. Null image/false means invalid request.
     QVector<FilterInfo> filters() const;

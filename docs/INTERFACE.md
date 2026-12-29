@@ -13,11 +13,34 @@ não modifica a obra até confirmar; cancelar preserva os pixels.
 O teste `--native-smoke` inclui laço, cobertura parcial, seleção retirada,
 prévia e histórico de pincel/borracha/degradê/filtro.
 
-A máscara ainda é criada pela interface (resolução limitada a 2048 no
-maior lado); não há migração do cálculo das seleções para o motor neste
-passo. Gestos fora dos limites nativos e camadas com bloqueio alfa mantêm
-o caminho anterior; filtros continuam exigindo camada raster visível e
-desbloqueada. O núcleo fixado do Krita e a apresentação visual não mudam.
+### Continuação: ferramentas e comandos raster
+
+- Laço e polígono delimitado usam a seleção poligonal do adaptador.
+- Varinha e balde usam seleção contígua/por cor semelhante do Krita
+  no modo comum. Referência ativa, específica e mesclada continuam sendo
+  escolhidas pela interface. Modos especiais de opacidade, transparência
+  e reconhecimento de lacunas preservam o cálculo anterior da região.
+- Os quatro modos do balde e a caneta especial delimitada compõem os
+  pixels usando seleção nativa (incluindo apagar e preencher por trás).
+  Interseção com a máscara anterior e expansão continuam preservadas.
+- Pincel, degradê, preenchimento, filtro e colagem enviam o bloqueio alfa
+  ao adaptador. A borracha continua indisponível em camada alfa bloqueada.
+- Copiar/cortar, limpar, colar, inverter cores (inclusive seleção),
+  espelhar camada inteira e mesclar camadas raster normais usam a ponte
+  nativa. A camada, histórico e posicionamento continuam sob controle da
+  interface Paint, sem substituir o modelo de projetos.
+- A validação `--native-smoke` cobre a varinha, o balde, o recorte,
+  preenchimento delimitado, a composição com bloqueio alfa e o espelho;
+  `engine-smoke` verifica cobertura, preenchimento/erase/behind, composição
+  e histórico em nível de adaptador.
+
+A máscara de interação continua limitada a 2048 no maior lado, mapeada
+à resolução da camada no momento da edição. Gestos e imagens fora dos
+limites ou modos nativos podem recorrer ao caminho anterior. Seleção por
+intervalo multiponto, expansão/contração, transformações interativas
+(livre, perspectiva e malha), vetores/texto do Paint, materiais, presets
+avançados e demais efeitos ainda precisam de integração dedicada. A
+apresentação visual e o núcleo fixado do Krita permanecem intactos.
 
 A interface é um aplicativo Qt Widgets em C++17. Ela consome exclusivamente a
 API pública de `rebuild::Document`; o código original do Krita permanece

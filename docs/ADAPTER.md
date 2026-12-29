@@ -37,6 +37,10 @@ without re-thresholding its soft edges. A null image deselects; an all-zero
 image remains an active selection. Invalid sizes and formats leave the
 previous selection unchanged. The import is undoable and preserves row
 strides and selection history.
+The reciprocal `selectionMask()` returns the full canvas in Alpha8,
+preserving exact coverage (including an active empty mask), for the
+independent interface. Native polygon/contiguous/similar-color selectors
+can now return masks to Paint without exposing Krita objects.
 These APIs do not yet implement freehand, vector or transformed selections.
 Engine smoke tests cover composition ordering, layer removal and pixel
 coverage before and after inversion.
@@ -46,6 +50,11 @@ coverage before and after inversion.
 - Solid fill and contiguous bucket use KisFillPainter with native selection,
   opacity, alpha lock and composite operations. Bucket preview/reference is
   either the active device or the merged image, with threshold 0–255.
+  `paintRegion` additionally exposes erase and behind compositing for
+  caller-provided coverage; these two modes reject alpha-locked layers.
+  `compositePixels` blends a raster into the active layer (without inserting a
+  layer), including placement, opacity, selection, channel locks and undo.
+  The original `pastePixels` still creates a separate layer.
 - Clipping uses Krita's native alpha inheritance against the composite of
   layers below, not an exclusive immediate-neighbor mask. The bottom layer
   cannot enable clipping. The layer's original pixels remain intact.

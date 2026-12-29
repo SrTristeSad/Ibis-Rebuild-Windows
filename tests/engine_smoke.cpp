@@ -279,6 +279,10 @@ static int test_selection() {
     CHECK(imported.selectionCoverage({12,66})==255);
     CHECK(imported.selectionCoverage({32,65})==128);
     CHECK(imported.selectionCoverage({64,66})==0);
+    const auto roundtrip=imported.selectionMask();
+    CHECK(roundtrip.format()==QImage::Format_Alpha8&&roundtrip.size()==mask.size());
+    for (int y=0;y<67;++y)
+        CHECK(std::equal(mask.constScanLine(y),mask.constScanLine(y)+65,roundtrip.constScanLine(y)));
     const int maskHistory=imported.historyIndex();
     CHECK(!imported.setSelectionMask(QImage(65,67,QImage::Format_RGB32)));
     CHECK(!imported.setSelectionMask(QImage(64,67,QImage::Format_Alpha8)));
@@ -319,7 +323,7 @@ static int test_selection() {
     CHECK(imported.applyFilter({"invert",100,{}})&&imported.projection()==filtered);
     CHECK(imported.undo()&&imported.selectionCoverage({32,65})==128);
     CHECK(imported.redo()&&imported.hasSelection()&&imported.selectionBounds().isEmpty());
-    CHECK(imported.setSelectionMask({})&&!imported.hasSelection());
+    CHECK(imported.setSelectionMask({})&&!imported.hasSelection()&&imported.selectionMask().isNull());
     CHECK(imported.stroke({{56,32}},solid)&&imported.sampleColor({56,32}).alpha()<10);
     return EXIT_SUCCESS;
 }
@@ -343,6 +347,39 @@ static int test_fill() {
     CHECK(!fills.floodFill(QPoint(-1,0),Qt::green));
     fills.clearSelection();
 
+    using rebuild::RegionPaintMode;
+    rebuild::Document regions(65,67);
+    CHECK(regions.selectRectangle({0,0,32,67}));
+    CHECK(regions.paintRegion(Qt::red,100,RegionPaintMode::Fill));
+    const auto half=regions.projection();
+    CHECK(half.pixelColor(16,32)==QColor(Qt::red)&&half.pixelColor(48,32).alpha()==0);
+    CHECK(regions.paintRegion(Qt::white,50,RegionPaintMode::Erase));
+    const int erasedAlpha=regions.sampleColor({16,32},false).alpha();
+    CHECK(erasedAlpha>=120&&erasedAlpha<=136);
+    CHECK(regions.undo()&&regions.projection()==half);
+    regions.clearSelection();
+    CHECK(regions.paintRegion(Qt::blue,100,RegionPaintMode::Behind));
+    CHECK(regions.sampleColor({16,32},false)==QColor(Qt::red));
+    CHECK(regions.sampleColor({48,32},false)==QColor(Qt::blue));
+    CHECK(regions.undo()&&regions.projection()==half);
+    CHECK(regions.setLayerAlphaLocked(0,true));
+    CHECK(!regions.paintRegion(Qt::white,100,RegionPaintMode::Erase));
+    CHECK(!regions.paintRegion(Qt::white,100,RegionPaintMode::Behind));
+    CHECK(regions.paintRegion(Qt::green,100,RegionPaintMode::Fill));
+    CHECK(regions.sampleColor({16,32},false)==QColor(Qt::green));
+    CHECK(regions.sampleColor({48,32},false).alpha()==0);
+    QImage chip(24,24,QImage::Format_ARGB32_Premultiplied);chip.fill(Qt::blue);
+    CHECK(regions.compositePixels(chip,{24,20}));
+    CHECK(regions.layers().size()==1&&regions.sampleColor({26,24},false)==QColor(Qt::blue));
+    CHECK(regions.sampleColor({40,24},false).alpha()==0);
+    CHECK(regions.setLayerAlphaLocked(0,false));
+    CHECK(regions.selectRectangle({32,0,33,67}));
+    const auto beforeComposite=regions.projection();
+    CHECK(regions.compositePixels(chip,{24,20},50));
+    CHECK(regions.sampleColor({26,24},false)==beforeComposite.pixelColor(26,24));
+    const auto placed=regions.sampleColor({40,24},false);
+    CHECK(placed.blue()>240&&placed.alpha()>=120&&placed.alpha()<=136);
+    CHECK(regions.undo()&&regions.projection()==beforeComposite);
     return EXIT_SUCCESS;
 }
 
