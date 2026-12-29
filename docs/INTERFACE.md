@@ -715,3 +715,21 @@ espaçamento, rotação da ponta, rotação da cópia e variação por marca.
 As doze pontas usam perfis geométricos aproximados e amostragem pelo
 pixel mais próximo. O teste --native-smoke usa eventos de mouse,
 compara a prévia e o resultado, verifica seleção e desfazer/refazer.
+
+### Caneta especial — Liquificar (F02)
+
+Arrastar empurra os pixels no sentido do movimento. Contrair e Expandir
+aceitam um clique ou percurso. A espessura delimita o alcance, e a
+opacidade multiplica a força. Suavizar reduz gradualmente o deslocamento
+local da malha. Reverter aplica uma recuperação local mais forte, com
+borda suave. Para desfazer exatamente o gesto inteiro, use Desfazer.
+
+O adaptador usa KisLiquifyTransformWorker do Krita. A prévia trabalha
+numa cópia da malha. A confirmação recalcula a partir dos pixels originais
+e aplica seleção e bloqueio de alfa. Cada gesto alterado gera uma edição.
+A malha é temporária. Uma nova obra ou um gesto com outra camada, pixels
+diferentes, seleção diferente ou outro bloqueio de alfa inicia nova sessão.
+O projeto salva os pixels resultantes, sem a malha de liquificação.
+
+O teste --native-smoke aciona os cinco modos pelo painel e compara prévia,
+cancelamento, seleção, direção de arrasto, recuperação, força zero e histórico.

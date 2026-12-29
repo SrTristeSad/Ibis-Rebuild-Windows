@@ -25,6 +25,7 @@
 #include <kis_fill_painter.h>
 #include <kis_gradient_painter.h>
 #include <kis_transform_worker.h>
+#include <kis_liquify_transform_worker.h>
 #include <kis_perspectivetransform_worker.h>
 #include <KisBezierTransformMesh.h>
 #include <kis_filter_strategy.h>
@@ -2589,6 +2590,88 @@ bool Document::strokePreset(const QString &id,const QVector<StrokeSample> &sampl
         if (!appendStrokeSample(sample)) {cancelStroke();return false;}
     return finishStroke();
 }
+// A session keeps only the native deformation grid. The caller always supplies
+// the unwarped layer, so repeated strokes never resample already warped pixels.
+struct LiquifyGrid {
+    KisLiquifyTransformWorker worker;
+    QSize size;
+    explicit LiquifyGrid(const QRect &bounds)
+        :worker(bounds,nullptr,qMax(2,qCeil(std::sqrt(double(bounds.width())*bounds.height()/250000.)))),
+         size(bounds.size()){}
+};
+
+bool Document::liquify(const QVector<QPointF> &points,LiquifyMode mode,double diameter,
+                       double amount,LiquifyState &state){
+    if(!d->paintable(d->active)||points.isEmpty()||!qIsFinite(diameter)||diameter<1||diameter>1000||
+       !qIsFinite(amount)||amount<0||amount>1||mode<LiquifyMode::Drag||mode>LiquifyMode::Restore)return false;
+    auto node=d->layers[d->active];
+    const auto bounds=d->image->bounds();
+    if(!node->visible()||!node->isEditable(true)||bounds.width()<2||bounds.height()<2||
+       (state&&state->size!=bounds.size()))return false;
+    for(auto p:points)if(!finitePoint(p)||!QRectF(bounds).contains(p))return false;
+    if(!amount||(d->selection&&selectionBounds().isEmpty()))return true;
+    auto next=state?std::make_shared<LiquifyGrid>(*state):std::make_shared<LiquifyGrid>(bounds);
+    auto &worker=next->worker;
+    const double sigma=qMax(1.,diameter/6.);
+    const double spacing=qMax(1.,sigma*.5);
+    auto dab=[&](QPointF center){
+        switch(mode){
+        case LiquifyMode::Shrink:worker.scalePoints(center,-.45*amount,sigma,false,1);break;
+        case LiquifyMode::Expand:worker.scalePoints(center,.55*amount,sigma,false,1);break;
+        case LiquifyMode::Smooth:worker.undoPoints(center,.25*amount,sigma);break;
+        case LiquifyMode::Restore:
+            // A stronger, wider recovery near the center with a soft rim.
+            for(int pass=0;pass<4;++pass)worker.undoPoints(center,amount,sigma);
+            break;
+        case LiquifyMode::Drag:break;
+        }
+    };
+    if(mode!=LiquifyMode::Drag)dab(points.front());
+    double gap=spacing;
+    for(int i=1;i<points.size();++i){
+        const QLineF line(points[i-1],points[i]);
+        const double length=line.length();
+        if(length<1e-6)continue;
+        if(mode==LiquifyMode::Drag){
+            const int n=qMax(1,qCeil(length/spacing));
+            const QPointF delta=(line.p2()-line.p1())/n;
+            for(int j=0;j<n;++j)
+                worker.translatePoints(line.p1()+delta*j,delta*(amount*.8),sigma,false,1);
+        }else{
+            while(gap<=length){
+                dab(line.pointAt(gap/length));
+                gap+=spacing;
+            }
+            gap-=length;
+        }
+    }
+    if(worker.isIdentity()){state.reset();return true;}
+    d->image->waitForDone();
+    auto device=node->paintDevice();
+    KisPaintDeviceSP warped=new KisPaintDevice(device->colorSpace());
+    worker.run(device,warped);
+    QRect dirty=worker.accumulatedStrokesBounds().toAlignedRect().intersected(bounds);
+    if(d->selection)dirty&=selectionBounds();
+    if(dirty.isEmpty())return true;
+    KisSelectionSP mask=d->selection;
+    if(!mask&&node->alphaLocked()){
+        mask=d->newSelection();
+        mask->pixelSelection()->select(dirty);
+        mask->updateProjection();
+    }
+    KisTransaction transaction(device);
+    KisPainter painter(device,mask);
+    painter.setCompositeOpId(COMPOSITE_COPY);
+    painter.setChannelFlags(node->channelLockFlags());
+    painter.bitBlt(dirty.topLeft(),warped,dirty);
+    painter.end();
+    d->record("Liquify",{},{},transaction.endAndTake());
+    node->setDirty(dirty);
+    d->image->waitForDone();
+    state=next;
+    return true;
+}
+
 bool Document::smudge(const QVector<QPointF> &points,const Brush &brush) {
     if(!d->paintable(d->active)||points.isEmpty()||!validBrush(brush)||brush.eraser)return false;
     auto node=d->layers[d->active];

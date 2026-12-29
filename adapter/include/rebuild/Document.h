@@ -38,6 +38,9 @@ struct TextSpan {
 enum class SelectionCombine { Replace, Add, Subtract, Intersect };
 enum class RegionPaintMode { Fill, Erase, Behind };
 // Destination control points are ordered left-to-right, top-to-bottom.
+enum class LiquifyMode { Drag, Shrink, Expand, Smooth, Restore };
+struct LiquifyGrid;
+using LiquifyState=std::shared_ptr<const LiquifyGrid>;
 enum class SelectionDeformation { Perspective, BezierMesh };
 struct SelectionOptions {
     SelectionCombine combine = SelectionCombine::Replace;
@@ -383,6 +386,9 @@ public:
     QVector<QLineF> guideLines() const; // Clipped overlay geometry, never painted.
     QVector<QLineF> symmetryAxes() const;
     QVector<QPointF> snapStroke(const QVector<QPointF> &points) const;
+    // Apply the accumulated deformation to an unmodified source layer.
+    bool liquify(const QVector<QPointF> &points,LiquifyMode mode,double diameter,
+                 double amount,LiquifyState &state);
     bool smudge(const QVector<QPointF> &points,const Brush &brush);
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
     bool drawShape(DrawingShape shape,QPointF start,QPointF end,const Brush &brush,bool filled=false);

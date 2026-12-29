@@ -174,6 +174,12 @@ public:
     QImage filter(const QImage &base,const rebuild::FilterRequest &request,const QImage &mask={},bool alphaLocked=false){
         return apply(base,mask,[&](auto &doc){return doc.applyFilter(request);},alphaLocked);
     }
+    QImage liquify(const QImage &original,const QVector<QPointF> &points,rebuild::LiquifyMode mode,
+                    double diameter,double amount,const QImage &selection,bool lock,rebuild::LiquifyState &state){
+        return apply(original,selection,[&](auto &doc){
+            return doc.liquify(points,mode,diameter,amount,state);
+        },lock);
+    }
     QImage smudge(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,
                   const QImage &selection,bool alphaLocked){
         return apply(base,selection,[&](auto &doc){return doc.smudge(points,brush);},alphaLocked);
