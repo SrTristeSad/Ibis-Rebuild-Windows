@@ -2585,6 +2585,73 @@ bool Document::strokePreset(const QString &id,const QVector<StrokeSample> &sampl
         if (!appendStrokeSample(sample)) {cancelStroke();return false;}
     return finishStroke();
 }
+bool Document::smudge(const QVector<QPointF> &points,const Brush &brush) {
+    if(!d->paintable(d->active)||points.isEmpty()||!validBrush(brush)||brush.eraser)return false;
+    auto node=d->layers[d->active];
+    if(!node->isEditable(true)||!node->visible())return false;
+    const QRect canvas=d->image->bounds();
+    for(auto p:points)if(!finitePoint(p)||!QRectF(canvas).contains(p))return false;
+    if(!brush.opacity||points.size()<2||(d->selection&&selectionBounds().isEmpty()))return true;
+    d->image->waitForDone();
+    auto original=node->paintDevice();
+    KisPaintDeviceSP work=new KisPaintDevice(*original);
+    KisPaintDeviceSP dab=new KisPaintDevice(original->colorSpace());
+    // Use one local soft tip. Copy each destination patch into the dab before
+    // pulling the preceding patch over it, so overlapping reads stay stable.
+    const int radius=qCeil(brush.size/2),side=2*radius+1;
+    QByteArray weights(side*side,Qt::Uninitialized);
+    for(int y=0;y<side;++y)for(int x=0;x<side;++x){
+        const double distance=std::hypot(x-radius,y-radius);
+        weights[y*side+x]=char(qRound(255*qBound(0.,(brush.size/2+.5-distance)/qMax(1.,brush.size*.35),1.)));
+    }
+    KisSelectionSP tip=new KisSelection();
+    tip->pixelSelection()->writeBytes(reinterpret_cast<const quint8*>(weights.constData()),QRect(0,0,side,side));
+    tip->pixelSelection()->invalidateOutlineCache();
+    tip->updateProjection();
+    QRect dirty;
+    QPoint previous=points.first().toPoint();
+    const double spacing=qMax(1.,brush.size*.16);
+    for(int i=1;i<points.size();++i){
+        const QLineF line(points[i-1],points[i]);
+        const int steps=qMax(1,qCeil(line.length()/spacing));
+        for(int j=1;j<=steps;++j){
+            const QPoint center=line.pointAt(double(j)/steps).toPoint();
+            if(center==previous)continue;
+            const QPoint delta=center-previous,corner=center-QPoint(radius,radius);
+            previous=center;
+            const QRect target=QRect(corner,QSize(side,side))&canvas&canvas.translated(delta);
+            if(target.isEmpty())continue;
+            const QRect local=target.translated(-corner);
+            KisPainter::copyAreaOptimized(local.topLeft(),work,dab,target);
+            KisPainter pull(dab,tip);
+            pull.setCompositeOpId(COMPOSITE_COPY);
+            pull.bitBlt(local.topLeft(),work,target.translated(-delta));
+            pull.end();
+            KisPainter::copyAreaOptimized(target.topLeft(),dab,work,local);
+            dirty|=target;
+        }
+    }
+    if(d->selection)dirty&=selectionBounds();
+    if(dirty.isEmpty())return true;
+    // Apply opacity and fractional selection once, including on retraced paths.
+    KisSelectionSP mask=d->selection;
+    if(!mask&&node->alphaLocked()){
+        mask=d->newSelection();
+        mask->pixelSelection()->select(dirty);
+        mask->updateProjection();
+    }
+    KisTransaction transaction(original);
+    KisPainter blend(original,mask);
+    blend.setCompositeOpId(COMPOSITE_COPY);
+    blend.setChannelFlags(node->channelLockFlags());
+    blend.setOpacityF(brush.opacity/100.);
+    blend.bitBlt(dirty.topLeft(),work,dirty);
+    blend.end();
+    d->record("Smudge",{},{},transaction.endAndTake());
+    node->setDirty(dirty);
+    d->image->waitForDone();
+    return true;
+}
 bool Document::stroke(const QVector<QPointF> &points,const Brush &brush) {
     // Keep the batch API using the same native geometric path renderer.
     if (!d->paintable(d->active) || points.isEmpty() || !validBrush(brush)) return false;

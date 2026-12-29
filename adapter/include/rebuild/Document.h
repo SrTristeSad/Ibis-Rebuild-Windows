@@ -380,6 +380,7 @@ public:
     QVector<QLineF> guideLines() const; // Clipped overlay geometry, never painted.
     QVector<QLineF> symmetryAxes() const;
     QVector<QPointF> snapStroke(const QVector<QPointF> &points) const;
+    bool smudge(const QVector<QPointF> &points,const Brush &brush);
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
     bool drawShape(DrawingShape shape,QPointF start,QPointF end,const Brush &brush,bool filled=false);
     bool paintGradient(QPointF start,QPointF end,const GradientSettings &settings);

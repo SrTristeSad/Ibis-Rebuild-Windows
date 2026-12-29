@@ -370,3 +370,18 @@ Se algum objeto exceder os limites do adaptador (por exemplo, texto acima de
 8192 por eixo, o Paint desenha o conjunto pelo caminho Qt anterior.
 O teste --native-smoke cria duas legendas pelo painel, verifica o quadro na
 projeção, edita texto e vértice, desfaz, refaz e edita após reler o JSON.
+
+### Borrar e Desfoque locais no Paint
+
+Na camada raster ativa, Borrar arrasta os pixels com uma ponta circular
+suave e cópias sucessivas do dispositivo de pintura do Krita. Desfoque
+combina a cobertura do traço com a seleção antes de aplicar o filtro
+gaussiano nativo. O controle Grau de desfoque aumenta o raio de 5% a 50%
+da espessura, limitado ao intervalo de 0,5 a 100 pixels.
+
+Durante o arraste a tela mostra o percurso. Ao soltar, a interface aplica
+o resultado em uma etapa de histórico. Cancelar mantém a imagem anterior.
+Ambos usam opacidade, seleção e bloqueio de alfa. A ponta efetiva é redonda
+e mede de 1 a 512 pixels no raster. Textura, dinâmica e variações por pressão
+dessas duas ferramentas ainda não são aplicadas. O teste --native-smoke
+verifica a borda entre duas cores, cancelamento, seleção, alfa e histórico.

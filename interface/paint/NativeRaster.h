@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <rebuild/Document.h>
+#include <QPainter>
 
 // The UI owns the gallery, animation cels and undo snapshots. Keep one native
 // working layer. A different image (undo, layer switch, etc.) invalidates it.
@@ -172,6 +173,28 @@ public:
     }
     QImage filter(const QImage &base,const rebuild::FilterRequest &request,const QImage &mask={},bool alphaLocked=false){
         return apply(base,mask,[&](auto &doc){return doc.applyFilter(request);},alphaLocked);
+    }
+    QImage smudge(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,
+                  const QImage &selection,bool alphaLocked){
+        return apply(base,selection,[&](auto &doc){return doc.smudge(points,brush);},alphaLocked);
+    }
+    QImage blurStroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,
+                      int strength,const QImage &selection,bool alphaLocked){
+        if(points.isEmpty()||base.isNull())return {};
+        QImage path(base.size(),QImage::Format_Alpha8);
+        if(path.isNull())return {};
+        path.fill(0);
+        {
+            QPainter p(&path);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(Qt::white,brush.size,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            if(points.size()==1)p.drawPoint(points.first());
+            else p.drawPolyline(points.constData(),int(points.size()));
+        }
+        const auto mask=combinedCoverage(path,selection,base.size());
+        if(mask.isNull())return {};
+        const double radius=std::clamp(brush.size*(.05+.45*strength/100.),.5,100.);
+        return filter(base,{"gaussian blur",brush.opacity,{{"horizRadius",radius},{"vertRadius",radius}}},mask,alphaLocked);
     }
     QImage stroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,const QImage &mask={},bool alphaLocked=false){
         return apply(base,mask,[&](auto &doc){return doc.stroke(points,brush);},alphaLocked);
