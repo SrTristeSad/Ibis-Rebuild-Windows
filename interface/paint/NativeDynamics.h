@@ -3,6 +3,7 @@
 #include "NativeRaster.h"
 #include <rebuild/BrushVariation.h>
 #include <rebuild/StrokeProfile.h>
+#include <rebuild/WaterBrush.h>
 #include <QRandomGenerator>
 #include <QVariantMap>
 #include <QTabletEvent>
@@ -22,6 +23,7 @@ class NativeDynamics {
     double fadeStart=0,fadeEnd=0,pathLength=0,traveled=0;
 
     rebuild::StrokeProfile profile;
+    rebuild::WaterBrush water;
     bool live()const{return !after&&(strength||fast);}
     bool deferred()const{return (after&&strength)||fadeStart||fadeEnd||profile.needsLength();}
     double taper(double distance)const{
@@ -106,6 +108,7 @@ class NativeDynamics {
         const double modulation=profile.constant?1.:gain(pressure,opacityGain)*gain(velocity,speedOpacity);
         const double alpha=patternOpacity*modulation*factors.opacity*
             gain(pressure,blurGain)*gain(velocity,speedBlur);
+        if(water.active()&&radius>0&&alpha>0)water.advance(pos,radius,selection);
         const double rotation=angle+(follow?heading:0.);
         const auto index=dabIndex++;
         const auto &edge=profile.edge;
@@ -126,6 +129,8 @@ class NativeDynamics {
         for(int y=area.top();y<=area.bottom();++y){
             auto *row=mask.scanLine(y);
             auto *rank=priority.isNull()?nullptr:priority.scanLine(y);
+            auto *pigment=water.active()?water.row(y):nullptr;
+            const auto *selected=pigment&&!selection.isNull()?selection.constScanLine(y):nullptr;
             for(int x=area.left();x<=area.right();++x){
                 const double px=x+.5-pos.x(),py=y+.5-pos.y();
                 const auto sampleAt=[&](double u,double v){
@@ -162,7 +167,10 @@ class NativeDynamics {
                     rank[x]=uchar(score);
                 }
                 const auto value=uchar(qRound(255*coverage*alpha*surface(x,y,offset)));
-                row[x]=rank?value:profile.combine(row[x],value);
+                const auto previous=row[x];
+                row[x]=rank?value:profile.combine(previous,value);
+                if(pigment&&value&&(rank||value>=previous||row[x]>previous))
+                    pigment[x]=water.deposit(row[x],selected?selected[x]:255);
             }
         }
         return area;
@@ -173,9 +181,11 @@ public:
     }
     bool active()const{return !mask.isNull();}
     const QImage &coverage()const{return mask;}
+    const QImage &waterInk()const{return water.pixels();}
     bool begin(QSize size,double width,const QString &key,const QVariantMap &settings,
                const QVariantList &curve,bool pen,bool blur,const QImage &image,const QImage &selected,double screenPixelsPerPixel,
-               const QString &stabilizer,const QString &fade){
+               const QString &stabilizer,const QString &fade,
+               const QImage &paintLayer={},QRgb paintColor=0){
         *this=NativeDynamics{};
         const auto number=[&](const QString &name,int initial){
             return settings.value(key+name,initial).toInt();
@@ -288,7 +298,11 @@ public:
         variation.radial=number("3.center",0);
         if(profile.constant)variation.opacity=0;
         if(variation.enabled()||profile.edge.jitter)variation.seed=QRandomGenerator::global()->generate();
-        spaced=spacing!=.05||profile.edge.jitter||variation.enabled()||capSpacing||profile.blend!=Blend::Maximum;
+        if(!paintLayer.isNull()&&number("4.type",0)==1){
+            const double mix=percent("4.mix",0),wet=percent("4.wet",0),drag=percent("4.drag",0);
+            if((mix||wet||drag)&&!water.begin(paintLayer,paintColor,mix,wet,drag))return false;
+        }
+        spaced=water.active()||spacing!=.05||profile.edge.jitter||variation.enabled()||capSpacing||profile.blend!=Blend::Maximum;
         if(!spaced&&!multisample&&!profile.edge.active()&&!pen&&!texture&&!pattern&&tip.isNull()&&patternOpacity==1&&antialias&&
            !aspect&&!speedSize&&!speedOpacity&&!speedBlur&&!live()&&!deferred())return true;
         if(texture&&textureAmount&&movement&&profile.blend==Blend::Maximum){
@@ -330,6 +344,7 @@ public:
         // Recognition replaces the freehand preview, including texture ranks.
         mask.fill(0);
         if(!priority.isNull())priority.fill(0);
+        water.reset();
         dabIndex=0;remaining=0;
         speedSize=speedOpacity=speedBlur=edgeSpeed=0;
         // Generated contours use the tip profile, not freehand stabilization.
@@ -382,6 +397,7 @@ public:
         // pressure and input timestamps, including on a two-point stroke.
         mask.fill(0);
         if(!priority.isNull())priority.fill(0);
+        water.reset();
         started=false;speed=heading=traveled=0;dabIndex=0;remaining=0;
         pathLength=0;
         if(fadeStart||fadeEnd||profile.needsLength()){
@@ -446,6 +462,12 @@ public:
             auto *row=reinterpret_cast<QRgb*>(ink.scanLine(y));
             for(int x=0;x<ink.width();++x){
                 const int u=x+dirty.x();
+                if(water.active()){
+                    const QRgb pixel=reinterpret_cast<const QRgb*>(water.pixels().constScanLine(v))[u];
+                    row[x]=qPremultiply(qRgba(qRed(pixel),qGreen(pixel),qBlue(pixel),
+                        (qAlpha(pixel)*color.alpha()+127)/255));
+                    continue;
+                }
                 const int a=mask.constScanLine(v)[u]*(selection.isNull()?255:selection.constScanLine(v)[u]);
                 row[x]=qPremultiply(qRgba(color.red(),color.green(),color.blue(),(a*color.alpha()+32512)/65025));
             }

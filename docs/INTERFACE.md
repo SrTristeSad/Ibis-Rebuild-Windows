@@ -602,3 +602,25 @@ Desfoque elas continuam modulando a intensidade do filtro gaussiano,
 cujo raio segue o Grau de desfoque mesmo com a borda suave desligada.
 Em Forma, Borda de alta qualidade (MSAA) usa quatro amostras por pixel
 quando Suavização de bordas está ativa, inclusive em pontas de imagem.
+
+### Pincel de água no Paint
+
+Em Pincel → Tipo, escolha Água. Os três controles pertencem à ponta
+ativa. Com todos em zero, o traço mantém o comportamento de Mono.
+
+- Mistura de cores combina a cor escolhida com a média de nove amostras
+  sob a ponta na camada raster ativa. Pixels transparentes não escurecem
+  a tinta. A seleção também restringe a captação de cor.
+- Umidade dilui a tinta. Em 100%, a marca conserva 20% da cobertura
+  original. A umidade também prolonga o transporte da cor captada.
+- Arrasto leva a cor pelo caminho do pincel. A distância percorrida e o
+  raio da ponta controlam a troca de pigmento com a camada. Inverter o
+  sentido do gesto muda o resultado ao atravessar uma área pintada.
+
+A captação usa os pixels anteriores ao gesto. A prévia não alimenta a
+mistura. Ao soltar, o adaptador compõe a tinta colorida com a opacidade
+da barra e o bloqueio de alfa. O gesto pode ser cancelado ou desfeito.
+Em formas raster, Traçar com o pincel aplica Água ao contorno e mantém
+o preenchimento separado. O teste --native-smoke compara as cores,
+a diluição e os sentidos do arrasto, além de verificar seleção, bloqueio
+de alfa, prévia, cancelamento, histórico e contorno.
