@@ -488,8 +488,7 @@ selecioná-la. Arraste o objeto, um vértice ou uma alça de Bézier. Esc cancel
 o arraste. Atributos da forma altera as cores e a espessura. Os comandos
 permitem espelhar, mudar a ordem, excluir, converter em curva ou polilinha,
 abrir e fechar contornos. Simplificar remove vértices próximos da reta em
-segmentos sem tangentes. A borracha vetorial aceita Linha inteira. O corte
-até a interseção, a seleção múltipla e os estilos de bico ainda estão pendentes.
+segmentos sem tangentes. A borracha vetorial aceita Linha inteira. Também é possível cortar trechos nas interseções.
 
 Objetos e subcaminhos cúbicos são salvos por camada e por quadro. Projetos
 com objetos usam PaintInterface-project-3 e requerem esta versão ou posterior.
@@ -502,3 +501,28 @@ até 512 px. A prévia durante o arraste usa Qt.
 O teste --native-smoke confirma duas formas na mesma camada, altera a
 tangente de uma sem modificar a outra, move vértice e objeto, verifica
 ordem, cores, histórico, bloqueio e reedição após importar um .paintproj.
+
+### Seleção múltipla, cortes e canetas vetoriais
+
+Em Vetor, arraste a partir de uma área vazia para selecionar as formas
+atingidas na mesma camada. Ctrl ou Shift + clique alterna uma forma.
+Arraste um contorno selecionado para mover o grupo. Esc cancela o movimento.
+Atributos da forma altera apenas o atributo escolhido no grupo. É possível
+espelhar, excluir ou mudar a ordem do grupo, preservando a ordem relativa.
+Para editar um vértice, selecione somente uma forma.
+
+Na Borracha vetorial, escolha Até a interseção e clique no trecho.
+O corte considera cruzamentos das linhas centrais com outros caminhos
+da mesma camada. Não considera a espessura como cruzamento nem detecta
+auto-interseções de um único caminho. Se não houver cruzamento, o objeto
+é preservado. Contornos fechados precisam de dois cruzamentos e perdem
+o preenchimento quando abertos. Os trechos restantes continuam editáveis.
+O cálculo aproxima as interseções por subdivisão e conserva as curvas
+cúbicas ao dividir. As extremidades novas podem ser afinadas ou arredondadas.
+
+Bico usa extremidades planas e junções em ângulo. Feltro arredonda ambas.
+Os arquivos .paintproj guardam a caneta por objeto e as extremidades por
+caminho. Objetos antigos sem estilo conservam a aparência arredondada.
+O teste --native-smoke compara pixels, seleção por caixa, movimento e
+cancelamento em grupo, histórico, cortes em retas, curvas e contornos,
+e a leitura dos estilos salvos.

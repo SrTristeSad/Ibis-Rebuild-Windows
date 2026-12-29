@@ -97,6 +97,9 @@ struct GeometrySettings {
     QVector<QPointF> vertices; // Local vertices for custom polygons.
     QVector<CurveNode> curveNodes;
     bool curveClosed=false;
+    // Paint projection metadata. -1 inherits the nib, 0 tapers, 1 rounds.
+    bool flatNib=false;
+    int startCap=-1,endCap=-1;
 };
 using VectorObjectSettings=std::variant<TextSettings,GeometrySettings>;
 enum class GradientShape { Linear, Radial, Square, Conical, Bilinear };

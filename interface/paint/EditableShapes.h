@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "NativeShapes.h"
+#include <rebuild/VectorTools.h>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPainterPathStroker>
@@ -11,13 +12,14 @@ struct Object {
     QString name;
     QColor stroke=Qt::black,fill=Qt::transparent;
     double width=1;
+    bool felt=true;
     QVector<rebuild::GeometrySettings> parts;
 
     bool operator==(const Object &o)const{
-        if(name!=o.name||stroke!=o.stroke||fill!=o.fill||width!=o.width||parts.size()!=o.parts.size())return false;
+        if(felt!=o.felt||name!=o.name||stroke!=o.stroke||fill!=o.fill||width!=o.width||parts.size()!=o.parts.size())return false;
         for(int i=0;i<parts.size();++i){
             const auto &a=parts[i],&b=o.parts[i];
-            if(a.curveClosed!=b.curveClosed||a.curveNodes.size()!=b.curveNodes.size())return false;
+            if(a.startCap!=b.startCap||a.endCap!=b.endCap||a.curveClosed!=b.curveClosed||a.curveNodes.size()!=b.curveNodes.size())return false;
             for(int j=0;j<a.curveNodes.size();++j){
                 const auto &x=a.curveNodes[j],&y=b.curveNodes[j];
                 if(x.anchor!=y.anchor||x.incoming!=y.incoming||x.outgoing!=y.outgoing)return false;
@@ -85,9 +87,9 @@ inline QJsonArray encode(const Layers &layers){
             QJsonArray nodes;
             for(auto n:g.curveNodes)nodes.append(QJsonArray{n.anchor.x(),n.anchor.y(),n.incoming.x(),
                 n.incoming.y(),n.outgoing.x(),n.outgoing.y()});
-            parts.append(QJsonObject{{"closed",g.curveClosed},{"nodes",nodes}});
+            parts.append(QJsonObject{{"startCap",g.startCap},{"endCap",g.endCap},{"closed",g.curveClosed},{"nodes",nodes}});
         }
-        list.append(QJsonObject{{"layer",it.key()},{"name",o.name},{"width",o.width},
+        list.append(QJsonObject{{"layer",it.key()},{"name",o.name},{"width",o.width},{"felt",o.felt},
             {"stroke",o.stroke.name(QColor::HexArgb)},{"fill",o.fill.name(QColor::HexArgb)},{"parts",parts}});
     }
     return list;
@@ -101,11 +103,13 @@ inline bool decode(QJsonValue value,const paint::Document &doc,Layers &layers){
         const auto j=v.toObject();const int id=j.value("layer").toInt();
         if(std::none_of(doc.layers.begin(),doc.layers.end(),[id](const auto &l){
             return l.id==id&&l.kind==paint::VectorLayer;}))return false;
-        Object o;o.name=j.value("name").toString().left(80);o.width=j.value("width").toDouble();
+        Object o;o.felt=j.value("felt").toBool(true);o.name=j.value("name").toString().left(80);o.width=j.value("width").toDouble();
         o.stroke=QColor(j.value("stroke").toString());o.fill=QColor(j.value("fill").toString());
         for(auto part:j.value("parts").toArray()){
             if(o.parts.size()>=16)return false;
             rebuild::GeometrySettings g;g.shape=rebuild::DrawingShape::Bezier;
+            g.startCap=std::clamp(part.toObject().value("startCap").toInt(-1),-1,1);
+            g.endCap=std::clamp(part.toObject().value("endCap").toInt(-1),-1,1);
             g.curveClosed=part.toObject().value("closed").toBool();
             for(auto item:part.toObject().value("nodes").toArray()){
                 auto a=item.toArray();
@@ -132,7 +136,7 @@ struct Projection {
         try{
             QVector<rebuild::GeometrySettings> paths;
             for(const auto &o:objects)for(auto g:o.parts){
-                g.stroke=canvas.displayColor(o.stroke);g.strokeWidth=o.width;
+                g.flatNib=!o.felt;g.stroke=canvas.displayColor(o.stroke);g.strokeWidth=o.width;
                 g.fill=canvas.displayColor(o.fill);
                 g.transform.translate(size.width()/2.,size.height()/2.);
                 paths.append(g);

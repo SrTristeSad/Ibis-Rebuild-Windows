@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
+#include <rebuild/VectorTools.h>
 #include "ProjectFormat.h"
 #include "ImageFormat.h"
 #include <QSaveFile>
@@ -310,9 +311,12 @@ std::optional<PreparedText> prepareGeometry(const GeometrySettings &g) {
     if(g.shape==DrawingShape::Bezier&&g.curveClosed)shape->closeMerge();
     if(g.fill.alpha()&&Document::geometryClosed(g))
         shape->setBackground(QSharedPointer<KoColorBackground>::create(g.fill));
-    if(g.stroke.alpha()&&g.strokeWidth>0) {
+    if(!Document::geometryClosed(g)&&(g.startCap>=0||g.endCap>=0)){
+        shape.reset(KoPathShape::createShapeFromPainterPath(vectorTools::outline(g)));
+        shape->setBackground(QSharedPointer<KoColorBackground>::create(g.stroke));
+    }else if(g.stroke.alpha()&&g.strokeWidth>0) {
         auto stroke=QSharedPointer<KoShapeStroke>::create(g.strokeWidth,g.stroke);
-        stroke->setCapStyle(Qt::RoundCap);stroke->setJoinStyle(Qt::RoundJoin);
+        stroke->setCapStyle(g.flatNib?Qt::FlatCap:Qt::RoundCap);stroke->setJoinStyle(g.flatNib?Qt::MiterJoin:Qt::RoundJoin);
         shape->setStroke(stroke);
     }
     shape->setTransformation(g.transform);
