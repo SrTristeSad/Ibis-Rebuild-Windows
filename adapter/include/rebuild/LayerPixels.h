@@ -33,6 +33,40 @@ inline QImage removeWhite(const QImage &source,const QImage &selection,bool gray
     return image;
 }
 
+// Blend the result of a whole-projection filter back through saved coverage.
+// Filtering first lets neighborhood kernels sample across the mask boundary.
+// Source-over cannot remove alpha, so interpolate all premultiplied channels.
+inline QImage maskedProjection(const QImage &base,QImage filtered,const QImage &coverage){
+    if(coverage.isNull())return filtered;
+    if(base.isNull()||filtered.size()!=base.size()||coverage.format()!=QImage::Format_Alpha8)return {};
+    const auto source=base.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    filtered.convertTo(QImage::Format_ARGB32_Premultiplied);
+    const auto mask=coverage.scaled(base.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation)
+                            .convertToFormat(QImage::Format_Alpha8);
+    if(source.isNull()||filtered.isNull()||mask.isNull())return {};
+    for(int y=0;y<base.height();++y){
+        const auto *src=source.constScanLine(y);
+        const auto *weights=mask.constScanLine(y);
+        auto *dst=filtered.scanLine(y);
+        for(int x=0;x<base.width();++x){
+            const int w=weights[x];
+            if(w==255)continue;
+            for(int i=x*4;i<x*4+4;++i)
+                dst[i]=(src[i]*(255-w)+dst[i]*w+127)/255;
+        }
+    }
+    return filtered;
+}
+
+inline QImage invertedCoverage(QImage mask){
+    if(mask.format()!=QImage::Format_Alpha8)return {};
+    for(int y=0;y<mask.height();++y){
+        auto *row=mask.scanLine(y);
+        for(int x=0;x<mask.width();++x)row[x]=255-row[x];
+    }
+    return mask;
+}
+
 inline bool savePng(const QString &path,const QImage &pixels){
     if(path.isEmpty()||pixels.isNull())return false;
     QSaveFile output(path);

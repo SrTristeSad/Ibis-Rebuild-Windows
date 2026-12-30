@@ -965,15 +965,30 @@ corresponde à opacidade. Inverter cores, Escala de cinza, Preto e branco,
 Posterizar, Gaussiano, Mosaico e Nitidez usam o adaptador nativo.
 O seletor Todos inclui ainda os outros 69 efeitos do catálogo raster,
 agrupados nas mesmas dez categorias. Use Redefinir para voltar aos
-valores iniciais do filtro e à intensidade de 100%. Os sete primeiros
-mantêm os controles originais. As variantes por canal, difusão de erro
-e nitidez acima de 50 px continuam no painel raster.
+valores iniciais do filtro e à intensidade de 100%. Inverter cores aceita
+RGB ou um canal individual. Preto e branco aceita limiar ou difusão de
+erro. Nitidez aceita raios até 200 px. Para canais individuais, difusão e
+raios acima de 50 px, a composição usa o mesmo algoritmo local do painel
+raster. A opacidade da camada controla a intensidade.
 
 Cada camada guarda o ID estável do efeito e os parâmetros em effectOptions,
 incluindo cores ARGB, pontos de curva e conteúdo de QR. A composição usa
 apenas a projeção temporária e interpola também o alfa pela intensidade.
-A seleção não vira máscara permanente. Miniaturas são aproximações em
-escala reduzida. Se um recorte impedir o encaixe de um QR ou de uma tabela,
+Ao criar um ajuste com seleção ativa, Área começa em Seleção atual.
+Aplique para guardar uma cópia independente da seleção na camada. Uma
+seleção vazia protege todos os pixels. Sem máscara aplica no nível inteiro.
+Ao reabrir, use Máscara salva, Seleção atual ou Sem máscara. Inverter
+troca áreas protegidas e afetadas. Cancelar preserva a máscara anterior.
+No menu Mais opções da camada, Carregar máscara como seleção permite
+retocá-la com as ferramentas de seleção. Depois reabra o ajuste e escolha
+Seleção atual para substituir a máscara. O histórico registra a troca.
+
+A miniatura da máscara mostra em branco as regiões afetadas, em preto as
+protegidas e em cinza as transições suaves. A cobertura é salva em PNG
+de 8 bits no campo opcional effectMask, com a resolução da seleção
+(até 2048 px no maior lado). Ela acompanha as transformações do canvas.
+Projetos antigos sem o campo continuam com o efeito na área inteira.
+Miniaturas são aproximações em escala reduzida. Se um recorte impedir o encaixe de um QR ou de uma tabela,
 o ajuste fica sem efeito até que caiba novamente. Reabra o ajuste para
 ver o aviso e editar as configurações.
 Projetos antigos carregam camadas sem pai na raiz e ajustes sem parâmetros

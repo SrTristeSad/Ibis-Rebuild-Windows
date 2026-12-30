@@ -3,6 +3,7 @@
 #include "LayerDocument.h"
 #include "NativeRaster.h"
 #include "NativeEffects.h"
+#include <rebuild/LayerPixels.h>
 #include "layer_blend_qt.hpp"
 #include <functional>
 
@@ -31,12 +32,18 @@ inline QVariantMap unpackOptions(const QJsonObject &parameters){
 
 // Evaluate only a temporary projection. Reuse the native adapter and its
 // parameter bounds, never the working document or the artist's selection.
-inline QImage adjusted(const QImage &input,const Adjustment &a,int opacity,double scale,QSize documentSize={}){
-    if(input.isNull()||!a.kind||!opacity)return input;
-    if(a.kind>Adjustment::Sharpen){
+inline QImage filterProjection(const QImage &input,const Adjustment &a,int opacity,double scale,QSize documentSize){
+    if(a.kind>Adjustment::Sharpen||(a.kind==Adjustment::Sharpen&&a.value>50)||
+       (a.kind==Adjustment::Invert&&a.parameters.value("channel").toInt())||
+       (a.kind==Adjustment::Threshold&&a.parameters.value("method").toInt())){
+        auto options=unpackOptions(a.parameters);
+        if(a.kind==Adjustment::Threshold)options["threshold"]=a.value;
+        if(a.kind==Adjustment::Sharpen){
+            options["radius"]=a.value;
+            options["strength"]=100; // The adjustment opacity controls strength.
+        }
         for(const auto &item:catalogEntries())if(item.adjustmentId==a.kind)
-            return rebuild::effects::renderAdjustment(input,item.kind,unpackOptions(a.parameters),
-                                                      opacity,documentSize.isEmpty()?input.size():documentSize);
+            return rebuild::effects::renderAdjustment(input,item.kind,options,opacity,documentSize);
         return {};
     }
     rebuild::FilterRequest request;
@@ -73,6 +80,13 @@ inline QImage adjusted(const QImage &input,const Adjustment &a,int opacity,doubl
         painter.drawImage(core.topLeft(),pixels,core.translated(-area.topLeft()));
     }
     painter.end();return result;
+}
+
+inline QImage adjusted(const QImage &input,const Adjustment &a,int opacity,double scale,QSize documentSize={}){
+    if(input.isNull()||!a.kind||!opacity)return input;
+    if(documentSize.isEmpty())documentSize=input.size();
+    auto filtered=filterProjection(input,a,opacity,scale,documentSize);
+    return rebuild::layerPixels::maskedProjection(input,std::move(filtered),a.mask);
 }
 
 // Each folder has its own blend surface, adjustment scope and clipping base.

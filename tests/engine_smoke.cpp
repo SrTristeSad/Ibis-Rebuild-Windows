@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
+#include <rebuild/LayerPixels.h>
 #include <QApplication>
 #include <QLineF>
 #include <QTemporaryDir>
@@ -283,6 +284,21 @@ static int test_selection() {
     CHECK(roundtrip.format()==QImage::Format_Alpha8&&roundtrip.size()==mask.size());
     for (int y=0;y<67;++y)
         CHECK(std::equal(mask.constScanLine(y),mask.constScanLine(y)+65,roundtrip.constScanLine(y)));
+    // Coverage read from the native selection must also work for filters
+    // that remove alpha. Exercise padding, soft edges and resized masks.
+    {
+        QImage base(65,67,QImage::Format_ARGB32_Premultiplied);base.fill(Qt::red);
+        auto clear=base;clear.fill(Qt::transparent);
+        const auto masked=rebuild::layerPixels::maskedProjection(base,clear,roundtrip);
+        CHECK(!masked.isNull()&&masked.pixel(12,66)==0);
+        CHECK(masked.pixel(32,65)==qRgba(127,0,0,127));
+        CHECK(masked.pixel(64,66)==base.pixel(64,66));
+        const auto inverse=rebuild::layerPixels::invertedCoverage(roundtrip);
+        CHECK(inverse.constScanLine(65)[32]==127&&roundtrip.constScanLine(65)[32]==128);
+        const auto reduced=rebuild::layerPixels::maskedProjection(base.scaled(32,32),clear.scaled(32,32),inverse);
+        CHECK(!reduced.isNull()&&qAlpha(reduced.pixel(2,3))==255&&reduced.pixel(30,3)==0);
+        CHECK(rebuild::layerPixels::maskedProjection(base,clear,base).isNull());
+    }
     const int maskHistory=imported.historyIndex();
     CHECK(!imported.setSelectionMask(QImage(65,67,QImage::Format_RGB32)));
     CHECK(!imported.setSelectionMask(QImage(64,67,QImage::Format_Alpha8)));

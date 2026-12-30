@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QColor>
+#include <QImage>
 
 namespace paint {
 // Stable IDs, in bottom-to-top postorder. A folder immediately follows
@@ -14,12 +15,20 @@ struct LayerDocument : Document {
         int kind=None,value=0;
         static constexpr int LastEffect=76;
         QJsonObject parameters;
+        QImage mask; // Alpha8. Null means unrestricted, zero coverage hides the effect.
         static int initial(int k){return k==Threshold?128:k==Posterize?5:k>=Blur&&k<=Sharpen?8:0;}
         static int minimum(int k){return k==Posterize?2:k>=Blur&&k<=Sharpen?1:0;}
-        static int maximum(int k){return k==Threshold?255:k==Posterize?32:k==Sharpen?50:k>=Blur&&k<=Pixelize?100:0;}
+        static int maximum(int k){return k==Threshold?255:k==Posterize?32:k==Sharpen?200:k>=Blur&&k<=Pixelize?100:0;}
         bool valid()const{
             if(kind<None||kind>LastEffect||value<minimum(kind)||value>maximum(kind))return false;
-            if(kind<=Sharpen)return parameters.isEmpty();
+            if(!mask.isNull()&&(!kind||mask.format()!=QImage::Format_Alpha8||
+                               mask.width()>2048||mask.height()>2048))return false;
+            if(kind<=Sharpen){
+                if(parameters.isEmpty())return true;
+                if(parameters.size()!=1||(kind!=Invert&&kind!=Threshold))return false;
+                const int variant=parameters.value(kind==Invert?"channel":"method").toInt(-1);
+                return variant>=0&&variant<=(kind==Invert?3:1);
+            }
             if(parameters.size()>24)return false;
             for(auto it=parameters.begin();it!=parameters.end();++it){
                 const auto key=it.key();
@@ -47,11 +56,16 @@ struct LayerDocument : Document {
             return true;
         }
         bool operator==(const Adjustment &b)const{
-            return kind==b.kind&&value==b.value&&parameters==b.parameters;
+            return kind==b.kind&&value==b.value&&parameters==b.parameters&&mask==b.mask;
         }
     };
     std::map<int,int> parents;
     std::map<int,Adjustment> adjustments;
+    qint64 maskBytes()const{
+        qint64 bytes=0;
+        for(const auto &entry:adjustments)bytes+=entry.second.mask.sizeInBytes();
+        return bytes;
+    }
     std::set<int> collapsed;
     int parentOf(int id)const{
         auto it=parents.find(id);return it==parents.end()?0:it->second;
