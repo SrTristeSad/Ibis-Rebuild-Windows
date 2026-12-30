@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "model.hpp"
+
+namespace paint {
+// Stable IDs, in bottom-to-top postorder. A folder immediately follows
+// its children, so a subtree is one contiguous range even after a move.
+struct LayerDocument : Document {
+    struct Adjustment {
+        enum Kind { None,Invert,Gray,Threshold,Posterize,Blur,Pixelize,Sharpen };
+        int kind=None,value=0;
+        static int initial(int k){return k==Threshold?128:k==Posterize?5:k>=Blur?8:0;}
+        static int minimum(int k){return k==Posterize?2:k>=Blur?1:0;}
+        static int maximum(int k){return k==Threshold?255:k==Posterize?32:k==Sharpen?50:k>=Blur?100:0;}
+        bool valid()const{return kind>=None&&kind<=Sharpen&&value>=minimum(kind)&&value<=maximum(kind);}
+        bool operator==(const Adjustment &b)const{return kind==b.kind&&value==b.value;}
+    };
+    std::map<int,int> parents;
+    std::map<int,Adjustment> adjustments;
+    std::set<int> collapsed;
+    int parentOf(int id)const{
+        auto it=parents.find(id);return it==parents.end()?0:it->second;
+    }
+    Adjustment adjustment(int id)const{
+        auto it=adjustments.find(id);return it==adjustments.end()?Adjustment{}:it->second;
+    }
+    bool within(int id,int root)const{
+        for(;id;id=parentOf(id))if(id==root)return true;
+        return false;
+    }
+    int depth(int id)const{
+        int count=0;
+        while((id=parentOf(id)))++count;
+        return count;
+    }
+    bool listed(int id)const{
+        while((id=parentOf(id)))if(collapsed.count(id))return false;
+        return true;
+    }
+    bool blocked(int id)const{
+        for(;id;id=parentOf(id))if(get(id).locked)return true;
+        return false;
+    }
+    bool shown(int id)const{
+        for(;id;id=parentOf(id))if(!get(id).visible||!get(id).opacity)return false;
+        return true;
+    }
+    bool validTree()const{
+        // Read top down. Only folders still open on this branch can be parents.
+        std::vector<int> path{0};
+        for(auto it=layers.rbegin();it!=layers.rend();++it){
+            const int p=parentOf(it->id);
+            while(!path.empty()&&path.back()!=p)path.pop_back();
+            if(path.empty()||path.size()>33)return false;
+            if(it->kind==FolderLayer)path.push_back(it->id);
+            if(collapsed.count(it->id)&&it->kind!=FolderLayer)return false;
+            if(adjustments.count(it->id)&&(it->kind!=AdjustmentLayer||!adjustment(it->id).valid()))return false;
+        }
+        return true;
+    }
+    void setParent(int id,int folder){
+        if(folder)parents[id]=folder;else parents.erase(id);
+    }
+    int add(int kind=RasterLayer){
+        if(layers.empty())return Document::add(kind);
+        restore();
+        const int previous=active;
+        const int folder=get(previous).kind==FolderLayer&&depth(previous)<32?previous:parentOf(previous);
+        const int id=Document::add(kind);
+        setParent(id,folder);
+        if(folder==previous){
+            Document::moveLayer(id,previous);
+            collapsed.erase(folder);
+        }
+        return id;
+    }
+    // target==0 appends at the top of the destination. Moving a folder
+    // never changes the relative order or ownership of its descendants.
+    bool relocate(int id,int folder,int target=0,bool after=true){
+        if(!id||blocked(id)||within(folder,id)||within(target,id))return false;
+        if(folder&&(get(folder).kind!=FolderLayer||blocked(folder)))return false;
+        if(target&&parentOf(target)!=folder)return false;
+        const int delta=(folder?depth(folder)+1:0)-depth(id);
+        std::vector<Layer> block,rest;
+        for(const auto &l:layers){
+            if(within(l.id,id)){
+                if(depth(l.id)+delta>32)return false;
+                block.push_back(l);
+            }else rest.push_back(l);
+        }
+        if(block.empty())return false;
+        auto at=rest.end();
+        if(target){
+            at=std::find_if(rest.begin(),rest.end(),[&](const Layer &l){return after?l.id==target:within(l.id,target);});
+            if(at==rest.end())return false;
+            if(after)++at;
+        }else if(folder)at=std::find_if(rest.begin(),rest.end(),[&](const Layer &l){return l.id==folder;});
+        rest.insert(at,block.begin(),block.end());
+        layers=std::move(rest);restore();setParent(id,folder);collapsed.erase(folder);active=id;
+        return true;
+    }
+    bool moveLayer(int id,int target){
+        if(id==target)return false;
+        if(get(target).kind==FolderLayer)return relocate(id,target);
+        auto first=std::find_if(layers.begin(),layers.end(),[&](const Layer &l){return l.id==id||l.id==target;});
+        return relocate(id,parentOf(target),target,first!=layers.end()&&first->id==id);
+    }
+    int sibling(int id,int direction)const{
+        int last=0;
+        for(const auto &l:layers)if(parentOf(l.id)==parentOf(id)){
+            if(direction<0&&l.id==id)return last;
+            if(direction>0&&last==id)return l.id;
+            last=l.id;
+        }
+        return 0;
+    }
+    void erase(){
+        if(layers.size()<=1)return;
+        const int old=active,folder=parentOf(old);
+        for(const auto &l:layers)if(parentOf(l.id)==old)setParent(l.id,folder);
+        parents.erase(old);collapsed.erase(old);adjustments.erase(old);
+        Document::erase();
+    }
+    std::map<int,int> copyBranch(){
+        restore();
+        std::map<int,int> ids;
+        for(const auto &l:layers)if(within(l.id,active))ids.emplace(l.id,next+int(ids.size()));
+        if(ids.empty()||layers.size()+ids.size()>2048||next+int(ids.size())>10000001)return {};
+        std::vector<Layer> copies;
+        for(auto l:layers)if(ids.count(l.id)){
+            const int old=l.id,p=parentOf(old);
+            l.id=ids.at(old);
+            if(old==active)l.name=l.name.substr(0,72)+L" cópia";
+            setParent(l.id,ids.count(p)?ids.at(p):p);
+            if(adjustments.count(old))adjustments[l.id]=adjustments.at(old);
+            if(collapsed.count(old))collapsed.insert(l.id);
+            copies.push_back(std::move(l));
+        }
+        auto at=std::find_if(layers.begin(),layers.end(),[&](const Layer &l){return l.id==active;});
+        layers.insert(at+1,copies.begin(),copies.end());
+        active=ids.at(active);next+=int(ids.size());return ids;
+    }
+    void toggleSolo(int id){
+        if(solo==id){restore();return;}
+        restore();
+        for(const auto &l:layers)before[l.id]=l.visible;
+        solo=id;
+        for(auto &l:layers)l.visible=within(id,l.id)||(within(l.id,id)&&before.at(l.id));
+    }
+};
+}

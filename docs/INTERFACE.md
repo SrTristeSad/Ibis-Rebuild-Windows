@@ -941,8 +941,32 @@ Em uma camada raster criam uma camada vetorial acima. Para editar, escolha
 a camada correspondente. Ocultar, mudar a opacidade, ordenar, duplicar,
 limpar, excluir, exportar PNG e rasterizar respeitam esse vínculo. Projetos
 antigos com objetos sem camada recebem uma camada vetorial no topo ao abrir.
-Ainda não há máscaras permanentes por quadro nem hierarquia de pastas.
+Ainda não há máscaras permanentes por quadro.
 
 O teste --native-smoke usa uma pasta temporária para testar migração,
 concorrência, falha de gravação, corrupção de uma obra e recuperação. Testa
 também independência de cópias, opacidade, bloqueio e histórico de vetores.
+
+### Pastas e ajustes não destrutivos
+
+Em Camadas, use Adicionar camada especial para criar uma pasta. Com a pasta
+selecionada, as novas camadas entram nela. Arraste a alça sobre a pasta ou
+use Mais opções → Mover para pasta. Sair da pasta sobe um nível. A seta da
+pasta recolhe os itens sem alterar o desenho. Subir e Descer reordenam
+irmãos. Duplicar uma pasta copia a árvore com novos IDs. Excluir a pasta
+desagrupa os filhos e remove os efeitos de composição da própria pasta.
+A hierarquia aceita até 32 níveis e rejeita ciclos e referências inválidas.
+
+Cada pasta é composta separadamente antes de receber opacidade, recorte
+e mesclagem. Camada de ajuste afeta o resultado abaixo dela no mesmo nível.
+Use o botão de ajuste para criar ou reabrir o editor. A prévia usa uma
+cópia temporária da obra. Cancelar não grava mudanças. A intensidade
+corresponde à opacidade. Inverter cores, Escala de cinza, Preto e branco,
+Posterizar, Gaussiano, Mosaico e Nitidez usam o adaptador nativo.
+A camada de ajuste não usa a seleção como máscara permanente.
+Projetos antigos carregam camadas sem pai na raiz e ajustes sem parâmetros
+ficam inativos até a primeira configuração.
+
+O teste --native-smoke verifica o editor, aplicação, cancelamento, isolamento
+da pasta, atualização ao repintar a origem, histórico, reabertura, duplicação,
+bloqueio, recolhimento e desagrupamento.
