@@ -1108,3 +1108,24 @@ parágrafos, alças com rotação, cancelamento, histórico, PNG e compatibilida
 com textos antigos. Capturas em `text-box-controls.png` e `text-box-canvas.png`.
 No Divisor de quadros, a escolha da camada ocupa uma linha própria acima
 das ações de recorte para acomodar o nome da opção inicial.
+
+### Altura e ordem das colunas no Paint (X02)
+
+Em **Texto**, marque **Escrita vertical** e escolha se a próxima coluna
+aparece à esquerda ou à direita. O alinhamento passa a usar **Topo**,
+**Centro** e **Base**. Em **Tamanho**, ajuste **Altura da caixa** em pixels.
+Na tela, arraste a alça superior ou inferior, inclusive em caixas giradas.
+Esc cancela o arraste. **Livre** remove o limite apenas da orientação ativa.
+
+A projeção distribui as palavras em colunas. Quando uma palavra não cabe,
+a divisão respeita os grafemas, mantendo letras e acentos juntos. A altura
+usa a métrica da fonte e o espaçamento. Glifos individuais podem exceder
+uma caixa menor que um caractere. As quebras manuais continuam no texto.
+O projeto .paintproj guarda a altura em `wrapHeight` e a direção em
+`columnsLTR` por objeto, separadas de `wrapWidth`. Sem esses campos, a
+altura é livre e as colunas avançam para a esquerda, como antes.
+
+Os testes `vertical_flow` e `--native-smoke` exercitam a orientação,
+os dois sentidos, o ajuste pela tela, Esc, desfazer/refazer, o PNG da
+camada e a reabertura. As capturas são `vertical-writing.png`,
+`vertical-controls.png` e `vertical-canvas.png`.

@@ -3,7 +3,9 @@
 #include <QFont>
 #include <QFontMetricsF>
 #include <QStringList>
+#include <QTextBoundaryFinder>
 #include <QTextLayout>
+#include <QVector>
 #include <algorithm>
 
 namespace rebuild {
@@ -43,6 +45,48 @@ struct TextFlow {
                 append(paragraph.mid(start,end-start));
             }
             layout.endLayout();
+        }
+        return result;
+    }
+    // Upright SVG text advances down the column, one grapheme per cell.
+    // Use the same cell and pixel spacing for the handles and the projection.
+    static qreal verticalStep(qreal cell,qreal spacing){
+        return std::max(1.,cell+spacing);
+    }
+    static TextFlow vertical(const QString &source,qreal cell,qreal spacing,int height){
+        TextFlow result;
+        cell=std::max(1.,cell);
+        const auto step=verticalStep(cell,spacing);
+        const int capacity=height>0?1+int(std::max(0.,std::min(height,maxWidth)-cell)/step):0;
+        const auto paragraphs=QString(source).replace("\r\n","\n").replace('\r','\n').split('\n');
+        for(const auto &paragraph:paragraphs){
+            if(paragraph.isEmpty()){result.lines.append(QString());continue;}
+            QTextBoundaryFinder clusters(QTextBoundaryFinder::Grapheme,paragraph);
+            QTextBoundaryFinder breaks(QTextBoundaryFinder::Line,paragraph);
+            QVector<int> offsets{0},lastBreak{0};
+            for(int end=clusters.toNextBoundary();end>=0;end=clusters.toNextBoundary()){
+                breaks.setPosition(end);
+                lastBreak.append(breaks.isAtBoundary()?int(offsets.size()):lastBreak.last());
+                offsets.append(end);
+            }
+            const int count=int(offsets.size())-1;
+            for(int start=0;start<count;){
+                int end=capacity?start+std::min(capacity,count-start):count;
+                if(end<count&&lastBreak[end]>start&&paragraph.at(offsets[end])!=' ')
+                    end=lastBreak[end];
+                // Hide spaces at a soft break only. Keep hard breaks and the
+                // complete editable string, including spaces, in the draft.
+                int visible=end;
+                if(end<count){
+                    while(visible>start&&paragraph.at(offsets[visible-1])==' ')--visible;
+                    while(end<count&&paragraph.at(offsets[end])==' ')++end;
+                }
+                if(visible>start||end==count){
+                    result.lines.append(paragraph.mid(offsets[start],offsets[visible]-offsets[start]));
+                    result.advance=std::max(result.advance,cell+std::max(0,visible-start-1)*step);
+                }
+                start=end;
+            }
         }
         return result;
     }

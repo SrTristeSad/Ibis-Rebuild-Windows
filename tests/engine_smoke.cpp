@@ -47,6 +47,26 @@ static int test_text_flow(){
     return EXIT_SUCCESS;
 }
 
+static int test_vertical_flow(){
+    using rebuild::TextFlow;
+    const QString word="ABC";
+    const QString original="ABC DEF\r\n\r\nGHI\n";
+    const auto flow=TextFlow::vertical(original,20,0,80);
+    CHECK(flow.lines.join('\n')=="ABC\nDEF\n\nGHI\n");
+    CHECK(flow.advance==60&&flow.centerOffset(80,0)==-10&&
+          flow.centerOffset(80,1)==0&&flow.centerOffset(80,2)==10);
+    CHECK(TextFlow::vertical(word,20,0,60).lines.size()==1);
+    CHECK(TextFlow::vertical(word,20,1,60).lines.join('\n')=="AB\nC");
+    CHECK(TextFlow::vertical(word,20,-2,56).lines.size()==1);
+    CHECK(TextFlow::vertical("ABC DEF",20,0,0).lines.join('\n')=="ABC DEF");
+    const QString a=QStringLiteral("a\u0301"),b=QStringLiteral("\U0001F600");
+    const auto narrow=TextFlow::vertical(a+b+a,24,0,1);
+    CHECK(narrow.lines.size()==3&&narrow.lines.first()==a&&narrow.lines.at(1)==b&&narrow.lines.last()==a);
+    const auto longWord=TextFlow::vertical(word.repeated(100),12,0,84);
+    CHECK(longWord.lines.size()==43&&longWord.lines.join(QString())==word.repeated(100));
+    return EXIT_SUCCESS;
+}
+
 static int test_panel_mask(){
     rebuild::PanelMask mask;
     CHECK(mask.empty()&&!mask.add(QPolygonF{}));
@@ -1899,6 +1919,7 @@ static int test_typography(){
 static const TestCase cases[] = {
     {"layers",test_layers},
     {"text_flow",test_text_flow},
+    {"vertical_flow",test_vertical_flow},
     {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
     {"selection",test_selection},
