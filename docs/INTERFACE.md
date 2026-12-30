@@ -917,3 +917,32 @@ continua em vigor.
 
 O --native-smoke aciona o painel, verifica as posições da textura, as
 camadas e a seleção, relê o projeto e o PNG e testa desfazer e refazer.
+
+### Galeria local, recuperação e camadas de texto e quadros
+
+A galeria v2 grava um índice gallery.json e obras individuais em
+gallery.json.works. Cada projeto continua limitado a 256 MiB de JSON.
+A galeria v1 é lida e preservada em gallery.json.legacy na migração.
+O salvamento verifica a leitura das obras modificadas, grava seus arquivos
+por conteúdo e substitui o índice com QSaveFile. Uma segunda instância não
+pode gravar a mesma galeria simultaneamente. O índice anterior fica em
+gallery.json.bak. Para copiar a galeria, inclua a pasta de obras e os índices.
+
+Na inicialização, se o índice ou um dos projetos falhar na verificação,
+o aplicativo tenta carregar o conjunto anterior inteiro, avisa o usuário e
+preserva o índice danificado. A recuperação pode perder alterações desde a
+última cópia válida. Uma obra danificada comum às duas versões pode impedir
+a recuperação. Se ambas falharem, a gravação fica bloqueada. Se o salvamento
+falhar ao sair, o padrão é cancelar o fechamento. Descartar é explícito.
+O histórico de desfazer permanece na sessão.
+
+Texto e Divisor de quadros usam o ID da camada vetorial ou de texto ativa.
+Em uma camada raster criam uma camada vetorial acima. Para editar, escolha
+a camada correspondente. Ocultar, mudar a opacidade, ordenar, duplicar,
+limpar, excluir, exportar PNG e rasterizar respeitam esse vínculo. Projetos
+antigos com objetos sem camada recebem uma camada vetorial no topo ao abrir.
+Ainda não há máscaras permanentes por quadro nem hierarquia de pastas.
+
+O teste --native-smoke usa uma pasta temporária para testar migração,
+concorrência, falha de gravação, corrupção de uma obra e recuperação. Testa
+também independência de cópias, opacidade, bloqueio e histórico de vetores.

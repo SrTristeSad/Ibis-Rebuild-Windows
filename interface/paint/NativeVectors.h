@@ -10,12 +10,13 @@ class NativeVectors {
     QVector<int> textIndices;
 
     template<class CanvasType>
-    bool rebuildLayer(const CanvasType &canvas,QSize size) {
+    bool rebuildLayer(const CanvasType &canvas,QSize size,int layer) {
         using namespace rebuild;
         const QPointF origin(size.width()/2.,size.height()/2.);
         QVector<VectorObjectSettings> objects;
         textIndices.clear();
         for(const auto &frame:canvas.frameDrafts){
+            if(frame.layerId!=layer)continue;
             if(!frame.thickness&&!frame.fillOpacity)continue;
             GeometrySettings g;
             g.shape=DrawingShape::Polygon;
@@ -29,6 +30,7 @@ class NativeVectors {
         }
         for(int i=0;i<canvas.textDrafts.size();++i){
             const auto &draft=canvas.textDrafts[i];
+            if(draft.layerId!=layer)continue;
             if(draft.content.isEmpty())continue;
             TextSettings t;
             t.content=draft.content;
@@ -75,7 +77,7 @@ class NativeVectors {
 public:
     const rebuild::Document *document()const{return pixels.isNull()?nullptr:work.get();}
     template<class CanvasType>
-    QImage projection(const CanvasType &canvas){
+    QImage projection(const CanvasType &canvas,int layer){
         const QSize size(canvas.doc->width,canvas.doc->height);
         if(size.isEmpty()||size.width()>8192||size.height()>8192||
            (canvas.textDrafts.isEmpty()&&canvas.frameDrafts.isEmpty())){
@@ -83,26 +85,28 @@ public:
         }
         QByteArray next;
         QDataStream out(&next,QIODevice::WriteOnly);
-        out<<size<<canvas.colorMode<<int(canvas.frameDrafts.size());
+        out<<size<<canvas.colorMode<<layer<<int(canvas.frameDrafts.size());
         for(const auto &f:canvas.frameDrafts)
-            out<<f.vertices<<f.border<<f.fill<<f.thickness<<f.fillOpacity;
-        for(const auto &t:canvas.textDrafts)
-            out<<t.content<<t.family<<t.fontStyle<<t.size<<t.alignment<<t.letterSpacing
+            if(f.layerId==layer)out<<f.vertices<<f.border<<f.fill<<f.thickness<<f.fillOpacity;
+        for(int i=0;i<canvas.textDrafts.size();++i){
+            const auto &t=canvas.textDrafts[i];
+            if(t.layerId==layer)out<<i<<t.content<<t.family<<t.fontStyle<<t.size<<t.alignment<<t.letterSpacing
                <<t.rowSpacing<<t.outlineWidth<<t.marginX<<t.marginY<<t.backgroundOpacity
                <<t.vertical<<t.color<<t.outline<<t.background<<t.center<<t.scale<<t.rotation<<t.canvasAffine;
+        }
         if(next==key)return pixels;
         if(pixels.size()!=size)work.reset();
         key=next;
         pixels={};
         try{
-            if(rebuildLayer(canvas,size))return pixels;
+            if(rebuildLayer(canvas,size,layer))return pixels;
         }catch(const std::exception &e){qWarning("Native vectors: %s",e.what());}
         work.reset();
         return {};
     }
     template<class CanvasType>
     int hit(const CanvasType &canvas,QPointF point){
-        if(projection(canvas).isNull())return -1;
+        if(!canvas.editableDraft(canvas.doc->active)||projection(canvas,canvas.doc->active).isNull())return -1;
         const auto index=work->textObjectAt(work->activeLayer(),point-canvas.artworkRect().topLeft());
         return textIndices.value(index,-1);
     }
