@@ -1751,7 +1751,8 @@
 +                        QPainter stripes(&base);
 +                        for(int x=42;x<base.width();x+=84)
 +                            stripes.fillRect(x,0,42,base.height(),QColor("#455b78"));
-+                    }
+                     }
+-                    grad.setColorAt(1,dark);p.fillRect(QRectF(W*.5,0,W*.5,H),grad);
 +                    if(amplitude<=0)return QPixmap::fromImage(base);
 +                    if(!sample.begin(pm.size(),sampleWidth,prefix,optionValues,{},false,blur,
 +                                     brushPattern(prefix),{},1,effectiveStrokePrefix(prefix,false),
@@ -1760,8 +1761,7 @@
 +                    for(int i=0;i<=64;++i){
 +                        points.append(path.pointAtPercent(i/64.));
 +                        if(sample.active())sample.append(points.last(),-1,8*i);
-                     }
--                    grad.setColorAt(1,dark);p.fillRect(QRectF(W*.5,0,W*.5,H),grad);
++                    }
 +                    if(sample.active())sample.finish(points);
 +                    NativeRaster scratch;
 +                    const rebuild::Brush brush{Qt::black,sampleWidth,amplitude,false};
@@ -4308,11 +4308,13 @@
          }
          l->addWidget(divider());auto* host=block("panel");auto* detail=col(host,0,8);l->addWidget(host,1);
          auto rebuild=std::make_shared<std::function<void(int)>>();std::weak_ptr<std::function<void(int)>> weak=rebuild;
-@@ -5426,7 +7733,66 @@
+@@ -5425,8 +7732,67 @@
+             replaceVisualBody(host);
              auto* body=block("panel");auto* c=col(body,0,7);detail->addWidget(body);auto* draft=canvas->activeText();if(!draft)return;
              if(page==0){
-                 auto* edit=new QTextEdit;edit->setObjectName("textContent");edit->setAcceptRichText(false);edit->setPlaceholderText("Digite seu texto");edit->setPlainText(draft->content);edit->setMinimumHeight(115);c->addWidget(edit);
+-                auto* edit=new QTextEdit;edit->setObjectName("textContent");edit->setAcceptRichText(false);edit->setPlaceholderText("Digite seu texto");edit->setPlainText(draft->content);edit->setMinimumHeight(115);c->addWidget(edit);
 -                connect(edit,&QTextEdit::textChanged,body,[=]{if(auto* t=canvas->activeText()){t->content=edit->toPlainText();canvas->update();}});
++                auto* edit=new QTextEdit;edit->setObjectName("textContent");edit->setAcceptRichText(false);edit->setPlaceholderText("Digite seu texto");edit->setPlainText(draft->content);edit->setMinimumHeight(115);edit->setMaximumHeight(140);c->addWidget(edit);
 +                for(const auto &span:draft->spans){
 +                    QTextCursor cursor(edit->document());
 +                    cursor.setPosition(span.start);
@@ -4334,7 +4336,7 @@
 +                auto* color=button("Cor");color->setObjectName("textSpanColor");
 +                auto* clear=button("Limpar estilo");clear->setObjectName("textSpanClear");
 +                for(auto* b:{bold,italic,color,clear}){
-+                    b->setFocusPolicy(Qt::NoFocus);b->setEnabled(false);
++                    b->setFocusPolicy(Qt::NoFocus);b->setEnabled(false);b->setMinimumHeight(30);
 +                    b->setToolTip("Selecione uma parte do texto para formatar");
 +                    selection->addWidget(b,1);
 +                }
@@ -4456,16 +4458,29 @@
                          canvas->textDrafts.swapItemsAt(old,target);canvas->selectedText=target;canvas->update();if(auto fn=weak.lock())(*fn)(5);
                      });
                  }
-@@ -5488,7 +7895,7 @@
+@@ -5486,9 +7893,19 @@
+                 connectButton(del,[this]{if(canvas->activeText()){canvas->textDrafts.removeAt(canvas->selectedText);canvas->selectedText=canvas->textDrafts.size()-1;canvas->update();}closePanel();textPanel();});
+             }
              c->addStretch();
++            // New tab pages are hidden until Qt processes the next show
++            // event. Measure the visible layout now, before sizing the scroll
++            // viewport. The contents must scroll instead of overlapping.
++            body->show();body->ensurePolished();
++            c->invalidate();c->activate();
++            body->setMinimumHeight(c->minimumSize().height());
++            detail->invalidate();detail->activate();l->invalidate();l->activate();
++            w->setMinimumHeight(l->minimumSize().height());
              if(activePanel=="Texto"&&optionWindow&&optionWindow->isVisible()){
-                 body->layout()->activate();detail->activate();l->activate();
+-                body->layout()->activate();detail->activate();l->activate();
 -                optionWindow->resize(optionWindow->width(),std::clamp(w->sizeHint().height()+52,240,std::max(240,canvas->height()-178)));placeEditorOverlays();
-+                optionWindow->resize(optionWindow->width(),std::clamp(std::max(w->sizeHint().height()+52,page==1?285:240),240,std::max(240,canvas->height()-178)));placeEditorOverlays();
++                const int preferred=std::max(w->sizeHint().height(),w->minimumHeight())+52;
++                const int available=std::max(240,canvas->height()-178);
++                optionWindow->resize(optionWindow->width(),std::clamp(preferred,page==1?std::min(285,available):240,available));
++                placeEditorOverlays();
              }
          };
          connect(tabs,&QButtonGroup::idClicked,w,[=](int i){(*rebuild)(i);});
-@@ -5498,11 +7905,118 @@
+@@ -5498,11 +7915,118 @@
          const qreal mx=std::min(optionValues.value("frames.marginx",30).toDouble(),std::max(0.0,document.width/2.0-1));
          const qreal my=std::min(optionValues.value("frames.marginy",30).toDouble(),std::max(0.0,document.height/2.0-1));
          const QRectF rect(-document.width/2.0+mx,-document.height/2.0+my,document.width-2*mx,document.height-2*my);
@@ -4585,7 +4600,7 @@
      void framesPanel(){
          if(panelToggle("Divisor de quadros"))return;
          auto* w=block("panel");auto* l=col(w,9,8);
-@@ -5541,6 +8055,7 @@
+@@ -5541,6 +8065,7 @@
          }else{
              auto* hint=label(canvas->frameSelected.isEmpty()?"Toque em um quadro ou arraste na diagonal para selecionar vários.":QString("%1 quadro(s) selecionado(s). Arraste os vértices para deformar.").arg(canvas->frameSelected.size()),"muted");
              hint->setWordWrap(true);l->addWidget(hint);
@@ -4593,7 +4608,7 @@
              l->addWidget(label("Atributos do quadro","section"));
              auto* attributes=block("panel");auto* form=col(attributes,0,7);l->addWidget(attributes);
              if(!canvas->frameSelected.isEmpty()){
-@@ -5548,7 +8063,7 @@
+@@ -5548,7 +8073,7 @@
                  optionValues["frames.edit.stroke"]=frame.thickness;optionValues["frames.edit.border"]=frame.border;optionValues["frames.edit.fill"]=frame.fill;optionValues["frames.edit.alpha"]=frame.fillOpacity;
              }
              auto edit=[this](const QString& key){
@@ -4602,7 +4617,7 @@
                      if(key=="stroke")f.thickness=optionValues["frames.edit.stroke"].toInt();
                      else if(key=="border")f.border=optionValues["frames.edit.border"].value<QColor>();
                      else if(key=="fill")f.fill=optionValues["frames.edit.fill"].value<QColor>();
-@@ -5561,72 +8076,66 @@
+@@ -5561,72 +8086,66 @@
              colorField(f,"frames.edit.fill","Cor de preenchimento",Qt::white,[=]{edit("fill");});
              visualSlider(form,"frames.edit.alpha","Opacidade do preenchimento",0,100,0,"%",[=]{edit("alpha");});
              attributes->setEnabled(!canvas->frameSelected.isEmpty());
@@ -4713,7 +4728,7 @@
      }
      bool applyCanvasQuick(int op){
          QTransform t;int nw=document.width,nh=document.height;
-@@ -5649,7 +8158,7 @@
+@@ -5649,7 +8168,7 @@
          };
          if(op==0||op==1){
              const int oldW=document.width,oldH=document.height;const double ratio=double(oldW)/oldH;
@@ -4722,7 +4737,7 @@
              auto* width=intField("Largura","canvasWidth",1,16384,oldW);
              auto* height=intField("Altura","canvasHeight",1,16384,oldH);
              auto sync=[=]{sizeInfo->setText(dimensions(width->value(),height->value()));};
-@@ -5666,7 +8175,7 @@
+@@ -5666,7 +8185,7 @@
                  auto* interp=new QComboBox;interp->setObjectName("canvasInterpolation");interp->addItems({"Vizinho mais próximo (pixel)","Média de cores (pixel)","Bilinear"});interp->setCurrentIndex(2);form->addRow("Interpolação",interp);
                  auto* print=new QCheckBox("Opções de impressão");l->addWidget(print);
                  auto* printing=block("panel");auto* printForm=new QFormLayout(printing);printing->hide();l->addWidget(printing);
@@ -4731,7 +4746,7 @@
                  auto* mmW=new QDoubleSpinBox;auto* mmH=new QDoubleSpinBox;
                  for(auto* v:{mmW,mmH}){v->setDecimals(2);v->setRange(.01,500000);v->setSuffix(" mm");}
                  printForm->addRow("Largura",mmW);printForm->addRow("Altura",mmH);
-@@ -5676,7 +8185,7 @@
+@@ -5676,7 +8195,7 @@
                  connect(mmW,&QDoubleSpinBox::valueChanged,w,[=](double v){width->setValue(qRound(v*dpi->value()/25.4));syncMm();});
                  connect(mmH,&QDoubleSpinBox::valueChanged,w,[=](double v){height->setValue(qRound(v*dpi->value()/25.4));syncMm();});
                  connect(dpi,&QSpinBox::valueChanged,w,[=](int v){const double x=mmW->value(),y=mmH->value();{QSignalBlocker a(width),b(height);width->setValue(qRound(x*v/25.4));height->setValue(qRound(y*v/25.4));}sync();syncMm();});
@@ -4740,7 +4755,7 @@
              }
          }else if(op==2){
              const int ow=document.width,oh=document.height;
-@@ -5739,10 +8248,43 @@
+@@ -5739,10 +8258,43 @@
          auto* done=button("Concluir","check");l->addWidget(done,0,Qt::AlignRight);connectButton(done,[this]{closePanel();selectTool(lastQuickTool);});
          showPanel("Conta-gotas",w,330);updateEyedropperSwatch();
      }
@@ -4786,7 +4801,7 @@
          else if(n=="Equilíbrio de cores"){
              slider("red","Ciano / vermelho",-100,100,0,"%");
              slider("green","Magenta / verde",-100,100,0,"%");
-@@ -5788,7 +8330,7 @@
+@@ -5788,7 +8340,7 @@
          else if(n=="Mapa de degradê"){
              slider("strength","Intensidade",0,100,50,"%");
              colorField(form,k+"color0","Sombras");
@@ -4795,7 +4810,7 @@
          }
          else if(n=="Níveis"){
              slider("black","Entrada preta",0,254,0,"");
-@@ -5801,7 +8343,7 @@
+@@ -5801,7 +8353,7 @@
              slider("tolerance","Tolerância",0,100,50,"%");
              slider("strength","Intensidade",0,100,50,"%");
              colorField(form,k+"color0","Cor original");
@@ -4804,7 +4819,7 @@
          }
          else if(n=="Zoom"){
              slider("radius","Raio",1,200,8," px");
-@@ -5834,7 +8376,7 @@
+@@ -5834,7 +8386,7 @@
              slider("width","Espessura",1,100,3," px");
              slider("outerWidth","Espessura externa",1,100,5," px");
              colorField(form,k+"color0","Cor interna");
@@ -4813,7 +4828,7 @@
          }
          else if(n=="Vitral"){
              slider("size","Tamanho",1,200,20," px");
-@@ -5850,47 +8392,47 @@
+@@ -5850,47 +8402,47 @@
              slider("radius","Raio",1,200,8," px");
              slider("strength","Intensidade",0,100,50,"%");
              slider("alpha","Opacidade",0,100,100,"%");
@@ -4868,7 +4883,7 @@
              colorField(form,k+"color1","Sombra");
          }
          else if(n=="Gota"){
-@@ -5923,13 +8465,13 @@
+@@ -5923,13 +8475,13 @@
              slider("density","Densidade",0,100,50,"%");
              slider("centerX","Centro horizontal",0,100,50,"%");
              slider("centerY","Centro vertical",0,100,50,"%");
@@ -4884,7 +4899,7 @@
          }
          else if(n=="Degradê circular"){
              slider("scale","Escala",1,200,100,"%");
-@@ -5937,7 +8479,7 @@
+@@ -5937,7 +8489,7 @@
              slider("centerX","Centro horizontal",0,100,50,"%");
              slider("centerY","Centro vertical",0,100,50,"%");
              colorField(form,k+"color0","Início");
@@ -4893,7 +4908,7 @@
          }
          else if(n=="Degradê radial"){
              slider("scale","Escala",1,200,100,"%");
-@@ -5945,7 +8487,7 @@
+@@ -5945,7 +8497,7 @@
              slider("centerX","Centro horizontal",0,100,50,"%");
              slider("centerY","Centro vertical",0,100,50,"%");
              colorField(form,k+"color0","Início");
@@ -4902,7 +4917,7 @@
          }
          else if(n=="Linhas radiais"){
              slider("density","Densidade",0,100,50,"%");
-@@ -5964,15 +8506,15 @@
+@@ -5964,15 +8516,15 @@
              slider("scale","Escala",1,200,100,"%");
              slider("density","Densidade",0,100,50,"%");
              slider("alpha","Opacidade",0,100,100,"%");
@@ -4921,7 +4936,7 @@
          }
          else if(n=="Aquarela"){
              slider("strength","Intensidade",0,100,50,"%");
-@@ -6112,6 +8654,56 @@
+@@ -6112,6 +8664,56 @@
          }
          else {body->addWidget(label("Sem parâmetros adicionais.","muted"));}
      }
@@ -4978,7 +4993,7 @@
      void filterPanel(){
          if(filterMode){closePanel();return;}
          if(!prefOn("saveFilter"))clearOptionPrefix("filter.");
-@@ -6135,19 +8727,9 @@
+@@ -6135,19 +8737,9 @@
          cancel->setObjectName("filterCancel");
          for(auto* b:{apply,reset,cancel}){b->setFixedSize(32,30);b->setMinimumSize(32,30);actions->addWidget(b);}
          actions->addStretch();
@@ -5000,7 +5015,7 @@
          auto* categories=new QButtonGroup(w);categories->setExclusive(true);
          auto* categoryScroll=new QScrollArea;categoryScroll->setObjectName("filterCategories");categoryScroll->setFrameShape(QFrame::NoFrame);
          categoryScroll->setWidgetResizable(true);categoryScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-@@ -6180,17 +8762,32 @@
+@@ -6180,17 +8772,32 @@
              int c=item->data(Qt::UserRole).toInt();QString category=c==0?"Cor":c==8?"Molduras":catalog[c].first;
              return "filter."+category+"."+item->text()+".";
          };
@@ -5039,7 +5054,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +8842,3121 @@
+@@ -6245,6 +8852,3127 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -6435,6 +6450,12 @@
 +            tabs->button(1)->click();tabs->button(0)->click();QApplication::processEvents();
 +            edit=optionWindow->findChild<QTextEdit*>("textContent");
 +            if(!edit||textEditor::textSpans(edit->document())!=styled)return nativeFailure(__LINE__);
++            const auto* fontBox=optionWindow->findChild<QFontComboBox*>("textFont");
++            const auto* controls=optionWindow->findChild<QPushButton*>("textSpanBold");
++            if(!fontBox||!controls||!controls->isVisible()||controls->height()<28||
++               controls->mapTo(optionWindow,QPoint()).y()<edit->mapTo(optionWindow,QPoint(0,edit->height())).y()||
++               fontBox->mapTo(optionWindow,QPoint()).y()<controls->mapTo(optionWindow,QPoint(0,controls->height())).y())
++                return nativeFailure(__LINE__);
 +            const auto dir=qEnvironmentVariable("PAINT_CAPTURE_DIR");
 +            if(!dir.isEmpty()){
 +                optionWindow->grab().save(dir+"/span-controls.png");
@@ -6476,7 +6497,7 @@
 +            AnimationCel legacy;
 +            if(!readCelData(data,legacy)||legacy.text.size()!=1||!legacy.text.first().spans.isEmpty())
 +                return nativeFailure(__LINE__);
-+            fprintf(stderr,"PASS styled spans: selection, bold, italic, color, cancel, clear, insert, both flows, history, PNG, project, invalid range and legacy\n");
++            fprintf(stderr,"PASS styled spans: tab layout, selection, bold, italic, color, cancel, clear, insert, both flows, history, PNG, project, invalid range and legacy\n");
 +        }
 +        {
 +            openDocument(gallery.add(L"Texto em colunas",false,620,360));
@@ -8161,7 +8182,7 @@
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -7068,6 +12780,7 @@
+@@ -7068,6 +12796,7 @@
  };
  
  int main(int argc,char** argv){
@@ -8169,7 +8190,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +12995,15 @@
+@@ -7282,6 +13011,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();
