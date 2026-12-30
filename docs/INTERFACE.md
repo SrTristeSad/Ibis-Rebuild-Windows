@@ -854,3 +854,23 @@ nativa. Aplicar recalcula com os controles atuais e cria uma etapa no
 histórico se houver mudança. Cancelar descarta a prévia. O --native-smoke
 verifica amostras, operadores, distância, bordas, prévia, histórico e
 preenchimento nativo recortado pela seleção.
+
+### Conta-gotas e localização de camada (C02)
+
+Em Conta-gotas, Tela considera as camadas visíveis, opacidade, mistura,
+recorte e o fundo da obra. Camada atual amostra o conteúdo da camada
+ativa com sua opacidade, antes da mistura e do recorte. A lupa mostra
+9 × 9 pixels da obra, sem a grade, as guias ou o xadrez de transparência.
+
+A ponte monta a região sob o cursor com ColorProbe. Ao soltar, lê o
+centro por Document::sampleColor em um documento temporário, sem tocar
+nas camadas, na seleção ou no histórico de pintura. Um centro totalmente
+transparente mantém a cor anterior. Esc cancela. A pipeta rápida do
+pincel e a janela de referência usam o mesmo caminho.
+
+Com a preferência de seleção por conteúdo ligada, Alt+Shift+clique com
+o pincel permite localizar a camada visível no ponto sem trocar a cor.
+A busca respeita o alfa da base de recorte. Textos e quadros desenhados
+como sobreposição participam da cor da tela e não geram uma camada
+raster própria. O teste --native-smoke inclui a lupa, os dois modos,
+cancelamento, opacidade, multiplicação, recorte, bordas e captura rápida.

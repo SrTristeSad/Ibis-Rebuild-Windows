@@ -2,6 +2,7 @@
 #pragma once
 #include <rebuild/Document.h>
 #include <rebuild/SelectionMasks.h>
+#include <rebuild/ColorProbe.h>
 #include <QPainter>
 
 // The UI owns the gallery, animation cels and undo snapshots. Keep one native
@@ -79,6 +80,14 @@ class NativeRaster {
     }
 public:
     int commits=0,reads=0,selections=0;
+    static QColor sampleColor(const QImage &patch){
+        try{
+            return rebuild::ColorProbe::read(patch);
+        }catch(const std::exception &e){
+            qWarning("Native eyedropper: %s",e.what());
+            return {};
+        }
+    }
     static QImage composeMask(const QImage &base,const QImage &next,int mode){
         if(next.isNull())return base;
         using Combine=rebuild::SelectionCombine;
