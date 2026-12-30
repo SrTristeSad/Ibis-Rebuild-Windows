@@ -3157,7 +3157,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +7803,2119 @@
+@@ -6245,6 +7803,2123 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -4214,6 +4214,9 @@
 +            openDocument(gallery.add(L"Geometria da tela",false,128,96));
 +            QApplication::processEvents();
 +            const int bottom=document.active;
++            auto basePixels=emptySelectionMask({128,96});
++            basePixels.setPixelColor(0,0,Qt::red);
++            canvas->setRasterImage(bottom,basePixels);
 +            auto left=emptySelectionMask({128,96});
 +            {QPainter p(&left);p.fillRect(0,0,64,96,Qt::white);}
 +            saveSelectionRaster(left);canvas->setSelection(left);
@@ -4242,6 +4245,7 @@
 +            keep->setChecked(false);dpi->setValue(600);width->setValue(192);height->setValue(72);
 +            interp->setCurrentIndex(0);apply->click();closePanel();
 +            if(document.width!=192||document.height!=72||canvasDpi.value(currentArtwork)!=600||
++               canvas->rasterImage(bottom).pixelColor(0,0)!=QColor(Qt::red)||
 +               canvas->rasterImage(bottom).size()!=QSize(192,72)||canvas->selectionMask.size()!=QSize(192,72)||
 +               !qAlpha(canvas->selectionMask.pixel(95,35))||qAlpha(canvas->selectionMask.pixel(96,35))||
 +               canvas->materialLayers.size()!=1||!canvas->rasterImage(top).isNull())return nativeFailure(__LINE__);
@@ -5277,7 +5281,7 @@
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -7068,6 +10739,7 @@
+@@ -7068,6 +10743,7 @@
  };
  
  int main(int argc,char** argv){
@@ -5285,7 +5289,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +10954,15 @@
+@@ -7282,6 +10958,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();
