@@ -794,7 +794,7 @@ pura, a fase só gira as guias, mantendo o ângulo relativo das cópias.
 
 Pincel à mão livre, Borracha, Borrar e Desfoque compartilham a seleção e
 um passo de histórico por gesto. Podem usar uma régua normal junto com
-a simetria. Formas explícitas ficam fora desta integração. O teste --native-smoke verifica o painel, as cópias,
+a simetria. O teste --native-smoke verifica o painel, as cópias,
 a prévia, o cancelamento, a seleção, o histórico e a desativação.
 
 ### Matriz e Matriz perspectiva (A01)
@@ -815,3 +815,22 @@ A direção da ponta e sua escala local acompanham a projeção. A escala do
 raio é limitada entre 0,125 e 4 para evitar extremos junto à fuga.
 O --native-smoke compara prévia e pixels, testa seleção, bloqueio, rotação,
 cantos, faces, fase, cancelamento e histórico. Capturas em grid-*.png.
+
+### Formas com réguas de simetria (A01, A02)
+
+Ative Espelho, Rotação, Caleidoscópio, Matriz ou Matriz perspectiva e
+escolha uma forma. A prévia mostra todos os contornos. Edite os pontos
+da forma de origem e confirme o gesto para criar as cópias. Esc cancela
+o conjunto. Um passo de desfazer remove a operação inteira.
+
+Com formas editáveis, cada cópia é um objeto independente. A original
+permanece selecionada. Em perspectiva os nós e as alças são projetados
+individualmente, com largura vetorial constante. A camada aceita até
+128 partes vetoriais. Se o conjunto não couber, nada é inserido.
+Com seleção, borracha ou contorno de pincel, o resultado segue o caminho
+raster, incluindo preenchimento independente. A detecção automática
+de formas permanece desligada durante um traço livre com simetria.
+
+O teste --native-smoke compara preenchimentos e contornos, borracha com
+seleção, histórico, nós e alças de Bézier, gravação e leitura dos objetos
+e contagem de cópias nas cinco réguas. Capturas em shape-copies-*.png.

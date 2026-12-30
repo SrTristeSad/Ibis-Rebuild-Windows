@@ -79,6 +79,21 @@ struct Object {
 };
 using Objects=QVector<Object>;
 using Layers=QMap<int,Objects>;
+// Match the decoder's document-wide budgets when adding a batch.
+constexpr int MaxShapes=4096,MaxNodes=262144;
+inline bool fitsProject(const Layers &layers,const Object &source,int copies){
+    auto countNodes=[](const Object &o){
+        int n=0;
+        for(const auto &part:o.parts)n+=int(part.curveNodes.size());
+        return n;
+    };
+    int objects=copies,nodes=copies*countNodes(source);
+    for(const auto &layer:layers){
+        objects+=int(layer.size());
+        for(const auto &o:layer)nodes+=countNodes(o);
+    }
+    return objects<=MaxShapes&&nodes<=MaxNodes;
+}
 inline QJsonArray encode(const Layers &layers){
     QJsonArray list;
     for(auto it=layers.cbegin();it!=layers.cend();++it)for(const auto &o:it.value()){
@@ -97,7 +112,7 @@ inline QJsonArray encode(const Layers &layers){
 inline bool decode(QJsonValue value,const paint::Document &doc,Layers &layers){
     layers.clear();
     if(value.isUndefined())return true;
-    if(!value.isArray()||value.toArray().size()>4096)return false;
+    if(!value.isArray()||value.toArray().size()>MaxShapes)return false;
     int total=0;
     for(auto v:value.toArray()){
         const auto j=v.toObject();const int id=j.value("layer").toInt();
@@ -113,7 +128,7 @@ inline bool decode(QJsonValue value,const paint::Document &doc,Layers &layers){
             g.curveClosed=part.toObject().value("closed").toBool();
             for(auto item:part.toObject().value("nodes").toArray()){
                 auto a=item.toArray();
-                if(a.size()!=6||g.curveNodes.size()>=128||++total>262144)return false;
+                if(a.size()!=6||g.curveNodes.size()>=128||++total>MaxNodes)return false;
                 for(auto val:a)if(!val.isDouble())return false;
                 g.curveNodes.append(rebuild::CurveNode{{a[0].toDouble(),a[1].toDouble()},
                     {a[2].toDouble(),a[3].toDouble()},{a[4].toDouble(),a[5].toDouble()}});

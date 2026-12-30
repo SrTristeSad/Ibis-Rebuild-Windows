@@ -53,6 +53,21 @@ struct StrokeSymmetry {
         }
         return true;
     }
+    // Shape guides and editable nodes use centered document coordinates.
+    // Conjugate the raster mapping once per gesture, excluding the original.
+    QVector<QTransform> shapeCopies(const QTransform &toPixels)const{
+        QVector<QTransform> result;
+        const auto toDocument=toPixels.inverted();
+        const auto shift=QTransform::fromTranslate(center.x(),center.y());
+        for(int i=1;i<arms.size();++i){
+            const auto &arm=arms[i];
+            const double sign=arm.reflected?-1.:1.;
+            const auto linear=arm.projected?arm.projection:
+                QTransform(arm.c,arm.s,-arm.s*sign,arm.c*sign,0.,0.);
+            result.append(toPixels*shift.inverted()*linear*shift*toDocument);
+        }
+        return result;
+    }
     QPointF map(const Arm &arm,QPointF p)const{
         if(arm.projected){
             // center also accounts for the cropped soft-tool preview.
