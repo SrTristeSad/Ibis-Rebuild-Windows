@@ -1129,3 +1129,20 @@ Os testes `vertical_flow` e `--native-smoke` exercitam a orientação,
 os dois sentidos, o ajuste pela tela, Esc, desfazer/refazer, o PNG da
 camada e a reabertura. As capturas são `vertical-writing.png`,
 `vertical-controls.png` e `vertical-canvas.png`.
+
+### Formatação de trechos no Paint (X02)
+
+Em **Texto**, selecione uma palavra ou parte do conteúdo no campo de edição.
+Os botões **Negrito**, **Itálico** e **Cor** afetam somente a seleção.
+**Limpar estilo** restaura a aparência geral do objeto no trecho selecionado.
+Alterar a cor de base na aba **Estilo** preserva as cores explícitas.
+
+O .paintproj guarda os intervalos UTF-16 em `spans` por objeto. Projetos
+anteriores sem o campo continuam legíveis. A camada C++ remapeia os
+intervalos nas quebras horizontais e verticais antes de criar a projeção
+vetorial. A fonte, o tamanho e o contorno ainda são definidos por objeto.
+
+O teste `span_flow` cobre espaços, linhas vazias e caracteres suplementares.
+O `--native-smoke` verifica o editor, cancelamento da cor, inserção de texto,
+histórico, reabertura, rejeição de intervalos inválidos e exportação de PNG.
+Capturas em `span-controls.png` e `span-canvas.png`.

@@ -61,11 +61,13 @@ class NativeVectors {
             if(extent>0){
                 const auto flow=draft.vertical?
                     TextFlow::vertical(draft.content,metrics.height(),t.letterSpacing,extent):
-                    TextFlow::wrap(draft.content,font,t.letterSpacing,extent);
+                    TextFlow::wrap(draft.content,font,t.letterSpacing,extent,draft.spans);
+                t.spans=flow.projected(draft.spans);
                 t.content=flow.lines.join('\n');
                 const auto axis=draft.vertical?QPointF(m.m21(),m.m22()):QPointF(m.m11(),m.m12());
                 t.position+=axis*flow.centerOffset(extent,draft.alignment);
-            }
+            }else t.spans=draft.spans;
+            for(auto &span:t.spans)if(span.color.isValid())span.color=canvas.displayColor(span.color);
             t.scaleX=std::hypot(m.m11(),m.m12());
             t.scaleY=std::abs(m.determinant())/t.scaleX;
             t.mirrorY=m.determinant()<0;
@@ -100,7 +102,10 @@ public:
             if(f.layerId==layer)out<<f.vertices<<f.border<<f.fill<<f.thickness<<f.fillOpacity;
         for(int i=0;i<canvas.textDrafts.size();++i){
             const auto &t=canvas.textDrafts[i];
-            if(t.layerId==layer)out<<i<<t.content<<t.family<<t.fontStyle<<t.size<<t.alignment<<t.letterSpacing
+            if(t.layerId!=layer)continue;
+            out<<int(t.spans.size());
+            for(const auto &s:t.spans)out<<s.start<<s.length<<s.weight<<s.italic<<s.color;
+            out<<i<<t.content<<t.family<<t.fontStyle<<t.size<<t.alignment<<t.letterSpacing
                <<t.wrapWidth<<t.wrapHeight<<t.columnsLTR<<t.rowSpacing<<t.outlineWidth<<t.marginX<<t.marginY<<t.backgroundOpacity
                <<t.vertical<<t.color<<t.outline<<t.background<<t.center<<t.scale<<t.rotation<<t.canvasAffine;
         }

@@ -34,6 +34,10 @@ struct TextSpan {
     int start=0, length=0;
     int weight=0, italic=-1;
     QColor color;
+    bool operator==(const TextSpan &other)const{
+        return start==other.start&&length==other.length&&weight==other.weight&&
+               italic==other.italic&&color==other.color;
+    }
 };
 // Selection options belong to each operation, not global document state.
 enum class SelectionCombine { Replace, Add, Subtract, Intersect };

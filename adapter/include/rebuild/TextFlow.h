@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <rebuild/Document.h>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QStringList>
 #include <QTextBoundaryFinder>
+#include <QTextCharFormat>
 #include <QTextLayout>
 #include <QVector>
 #include <algorithm>
@@ -12,10 +14,48 @@ namespace rebuild {
 // Visual lines are a projection. Never put soft breaks in the editable source.
 struct TextFlow {
     QStringList lines;
+    // Source coordinates are UTF-16, as in QTextCursor and TextSpan. A soft
+    // break may replace several spaces or split a word without removing any.
+    QVector<int> starts;
+    static QVector<TextSpan> slice(const QVector<TextSpan> &spans,int start,int length){
+        QVector<TextSpan> result;
+        auto it=std::partition_point(spans.cbegin(),spans.cend(),
+            [start](const TextSpan &s){return s.start+s.length<=start;});
+        for(;it!=spans.cend()&&it->start<start+length;++it){
+            const int left=std::max(start,it->start);
+            const int right=std::min(start+length,it->start+it->length);
+            if(right>left)result.append(TextSpan{left-start,right-left,it->weight,it->italic,it->color});
+        }
+        return result;
+    }
+    QVector<TextSpan> projected(const QVector<TextSpan> &spans)const{
+        QVector<TextSpan> result;
+        if(spans.isEmpty())return result;
+        int offset=0;
+        for(int i=0;i<lines.size();++i){
+            for(auto span:slice(spans,starts.at(i),int(lines[i].size()))){
+                span.start+=offset;result.append(span);
+            }
+            offset+=int(lines[i].size())+1;
+        }
+        return result;
+    }
+    static QList<QTextLayout::FormatRange> formats(const QVector<TextSpan> &spans){
+        QList<QTextLayout::FormatRange> result;
+        for(const auto &span:spans){
+            QTextCharFormat f;
+            if(span.weight)f.setFontWeight(span.weight);
+            if(span.italic>=0)f.setFontItalic(span.italic!=0);
+            if(span.color.isValid())f.setForeground(span.color);
+            result.append(QTextLayout::FormatRange{span.start,span.length,f});
+        }
+        return result;
+    }
     qreal advance=0;
     static constexpr int maxWidth=65536;
 
-    static TextFlow wrap(const QString &source,QFont font,qreal spacing,int width){
+    static TextFlow wrap(const QString &source,QFont font,qreal spacing,int width,
+                         const QVector<TextSpan> &spans={}){
         TextFlow result;
         font.setLetterSpacing(QFont::AbsoluteSpacing,spacing);
         const QFontMetricsF metrics(font);
@@ -23,14 +63,20 @@ struct TextFlow {
         options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         options.setUseDesignMetrics(true);
         const auto paragraphs=QString(source).replace("\r\n","\n").replace('\r','\n').split('\n');
-        auto append=[&](const QString &line){
+        int offset=0;
+        auto append=[&](const QString &line,int sourceStart,qreal measured=-1){
+            result.starts.append(sourceStart);
             result.lines.append(line);
-            result.advance=std::max(result.advance,metrics.horizontalAdvance(line));
+            result.advance=std::max(result.advance,measured<0?metrics.horizontalAdvance(line):measured);
         };
         for(const auto &paragraph:paragraphs){
-            if(width<=0||paragraph.isEmpty()){append(paragraph);continue;}
+            const int base=offset;
+            offset+=int(paragraph.size())+1;
+            if(width<=0||paragraph.isEmpty()){append(paragraph,base);continue;}
             QTextLayout layout(paragraph,font);
             layout.setTextOption(options);
+            const auto local=slice(spans,base,int(paragraph.size()));
+            if(!local.isEmpty())layout.setFormats(formats(local));
             layout.beginLayout();
             for(;;){
                 auto line=layout.createLine();
@@ -42,7 +88,7 @@ struct TextFlow {
                 // intentional paragraph indentation and hard line endings.
                 if(end<paragraph.size())
                     while(end>start&&paragraph.at(end-1)==' ')--end;
-                append(paragraph.mid(start,end-start));
+                append(paragraph.mid(start,end-start),base+start,local.isEmpty()?-1:line.horizontalAdvance());
             }
             layout.endLayout();
         }
@@ -59,8 +105,11 @@ struct TextFlow {
         const auto step=verticalStep(cell,spacing);
         const int capacity=height>0?1+int(std::max(0.,std::min(height,maxWidth)-cell)/step):0;
         const auto paragraphs=QString(source).replace("\r\n","\n").replace('\r','\n').split('\n');
+        int offset=0;
         for(const auto &paragraph:paragraphs){
-            if(paragraph.isEmpty()){result.lines.append(QString());continue;}
+            const int base=offset;
+            offset+=int(paragraph.size())+1;
+            if(paragraph.isEmpty()){result.lines.append(QString());result.starts.append(base);continue;}
             QTextBoundaryFinder clusters(QTextBoundaryFinder::Grapheme,paragraph);
             QTextBoundaryFinder breaks(QTextBoundaryFinder::Line,paragraph);
             QVector<int> offsets{0},lastBreak{0};
@@ -82,6 +131,7 @@ struct TextFlow {
                     while(end<count&&paragraph.at(offsets[end])==' ')++end;
                 }
                 if(visible>start||end==count){
+                    result.starts.append(base+offsets[start]);
                     result.lines.append(paragraph.mid(offsets[start],offsets[visible]-offsets[start]));
                     result.advance=std::max(result.advance,cell+std::max(0,visible-start-1)*step);
                 }

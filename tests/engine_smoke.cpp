@@ -67,6 +67,31 @@ static int test_vertical_flow(){
     return EXIT_SUCCESS;
 }
 
+static int test_span_flow(){
+    using namespace rebuild;
+    const QString text=QStringLiteral("AB   CDEFG\n\n\U0001F600YZ");
+    const QVector<TextSpan> spans{{1,8,700,1,Qt::red},{12,3,400,0,Qt::blue}};
+    const auto test=[&](const TextFlow &flow){
+        const auto projected=flow.projected(spans);
+        TextSettings t;t.content=flow.lines.join('\n');t.spans=projected;
+        if(!t.validTypography())return false;
+        QString red,blue;
+        for(const auto &s:projected){
+            auto value=t.content.mid(s.start,s.length);
+            if(s.color==QColor(Qt::red)&&s.weight==700&&s.italic==1)red+=value;
+            if(s.color==QColor(Qt::blue)&&s.weight==400&&s.italic==0)blue+=value;
+        }
+        return red.remove(' ')=="BCDEF"&&blue==QStringLiteral("\U0001F600Y");
+    };
+    QFont font;font.setPixelSize(24);
+    CHECK(test(TextFlow::wrap(text,font,0,32,spans)));
+    CHECK(test(TextFlow::vertical(text,20,0,40)));
+    CHECK(test(TextFlow::wrap(text,font,0,800,spans)));
+    CHECK(TextFlow::slice(spans,8,1).first().length==1);
+    CHECK(TextFlow::slice(spans,9,3).isEmpty());
+    return EXIT_SUCCESS;
+}
+
 static int test_panel_mask(){
     rebuild::PanelMask mask;
     CHECK(mask.empty()&&!mask.add(QPolygonF{}));
@@ -1920,6 +1945,7 @@ static const TestCase cases[] = {
     {"layers",test_layers},
     {"text_flow",test_text_flow},
     {"vertical_flow",test_vertical_flow},
+    {"span_flow",test_span_flow},
     {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
     {"selection",test_selection},
