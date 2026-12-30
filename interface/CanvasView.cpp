@@ -555,7 +555,7 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     if(tool==Tool::Picker) { if(picked) picked(doc->sampleColor(start.toPoint(),sampleMerged)); return; }
     if(tool==Tool::Text) { if(textRequested) textRequested(start); return; }
     if(tool==Tool::Bucket) {
-        if(doc->floodFill(start.toPoint(),brush.color,threshold,sampleMerged,brush.opacity)) { if(changed) changed(); }
+        if(doc->floodFill(start.toPoint(),brush.color,threshold,sampleMerged,brush.opacity,bucketGap)) { if(changed) changed(); }
         else if(rejected) rejected(tr("Não foi possível preencher a camada."));
         return;
     }
@@ -567,6 +567,7 @@ void CanvasView::begin(QPointF pos,qreal pressure,bool pan) {
     gestureShape=selectionShape; lasso.clear();
     gestureSelectionSettings=selectionSettings;
     gestureSelectionTolerance=selectionTolerance;
+    gestureWandGap=wandGap;
     gestureSelectionSampleMerged=selectionSampleMerged;
     if(tool==Tool::Select && gestureShape==SelectionShape::Lasso) lasso.append(start);
     if(usesBrush(tool)) {
@@ -641,7 +642,7 @@ void CanvasView::end(QPointF pos,qreal pressure) {
             case SelectionShape::Lasso:
                 ok=doc->selectPolygon(lasso,gestureSelectionSettings);break;
             case SelectionShape::MagicWand:
-                ok=doc->selectContiguous(seed,gestureSelectionTolerance,gestureSelectionSampleMerged,gestureSelectionSettings);break;
+                ok=doc->selectContiguous(seed,gestureSelectionTolerance,gestureSelectionSampleMerged,gestureSelectionSettings,gestureWandGap);break;
             case SelectionShape::SimilarColor:
                 ok=doc->selectSimilarColor(seed,gestureSelectionTolerance,gestureSelectionSampleMerged,gestureSelectionSettings);break;
             case SelectionShape::Rectangle:

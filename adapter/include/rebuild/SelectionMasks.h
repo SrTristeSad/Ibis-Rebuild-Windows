@@ -137,5 +137,37 @@ public:
         }
         return result;
     }
+    // Wand and bucket share the same seed, reference and native connectivity.
+    // For opacity and empty-area matching, send a binary passability image to
+    // the flood painter, then restore the soft coverage on reachable pixels.
+    static QImage referenceRegion(const QImage &reference,QPoint seed,int tolerance,
+                                  bool contiguous,int gap,bool alphaOnly,bool unpainted){
+        if(!reference.valid(seed)||reference.width()>8192||reference.height()>8192||
+           tolerance<0||tolerance>100||gap<0||gap>32)return {};
+        QImage source=reference,coverage;
+        SelectionOptions options;
+        int threshold=qRound(255.*tolerance/100);
+        if(alphaOnly||unpainted){
+            coverage=colorRange(reference,{seed},tolerance,0,alphaOnly,unpainted);
+            if(coverage.isNull()||!contiguous)return coverage;
+            source=QImage(reference.size(),QImage::Format_ARGB32);
+            if(source.isNull())return {};
+            for(int y=0;y<source.height();++y){
+                const auto *in=coverage.constScanLine(y);
+                auto *out=reinterpret_cast<QRgb*>(source.scanLine(y));
+                for(int x=0;x<source.width();++x)out[x]=in[x]?qRgb(255,255,255):qRgb(0,0,0);
+            }
+            options.antialias=false;
+            threshold=0;
+        }
+        Document doc(source.width(),source.height());
+        if(!doc.pastePixels(source,{},QStringLiteral("Reference")))return {};
+        const bool ok=contiguous?doc.selectContiguous(seed,threshold,false,options,gap)
+                                :doc.selectSimilarColor(seed,threshold,false,options);
+        if(!ok)return {};
+        const auto region=doc.selectionMask();
+        if(coverage.isNull()||region.isNull())return region;
+        return combine(coverage,region,SelectionCombine::Intersect);
+    }
 };
 }

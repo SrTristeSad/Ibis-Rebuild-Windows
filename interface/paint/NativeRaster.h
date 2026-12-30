@@ -110,18 +110,13 @@ public:
         }catch(const std::exception &e){qWarning("Native lasso: %s",e.what());}
         return {};
     }
-    QImage colorMask(const QImage &reference,QPoint seed,int threshold,bool contiguous) {
-        if(reference.isNull())return {};
+    QImage colorMask(const QImage &reference,QPoint seed,int tolerance,bool contiguous,
+                     int gap,bool alphaOnly,bool unpainted) {
         try {
-            rebuild::Document doc(reference.width(),reference.height());
-            if(!doc.pastePixels(reference,{},QStringLiteral("Reference")))return {};
-            const bool ok=contiguous?doc.selectContiguous(seed,threshold,false)
-                                    :doc.selectSimilarColor(seed,threshold,false);
-            if(ok){
-                auto result=uiMask(doc.selectionMask());
-                if(!result.isNull())++selections;
-                return result;
-            }
+            auto result=uiMask(rebuild::SelectionMasks::referenceRegion(
+                reference,seed,tolerance,contiguous,gap,alphaOnly,unpainted));
+            if(!result.isNull())++selections;
+            return result;
         }catch(const std::exception &e){qWarning("Native color selection: %s",e.what());}
         return {};
     }

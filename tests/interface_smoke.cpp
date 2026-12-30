@@ -892,11 +892,15 @@ int main(int argc,char **argv){
     stroke(canvas,{380,180},{400,180});
     select->click();shape->setCurrentIndex(3);
     CHECK(tolerance->isVisible()&&merged->isVisible());
+    auto *gap=window.findChild<QSpinBox*>("wandGap");
+    CHECK(gap&&gap->isVisible()&&gap->value()==0);
+    gap->setValue(2);CHECK(canvas->wandGap==2);
     tolerance->setValue(0);merged->setChecked(false);
     stroke(canvas,{190,180},{190,180});
     CHECK(canvas->transformBounds().contains(QPointF(190,180)));
     CHECK(!canvas->transformBounds().contains(QPointF(390,180)));
     shape->setCurrentIndex(4);
+    CHECK(!gap->isVisible());
     stroke(canvas,{190,180},{190,180});
     CHECK(canvas->transformBounds().contains(QPointF(190,180)));
     CHECK(canvas->transformBounds().contains(QPointF(390,180)));

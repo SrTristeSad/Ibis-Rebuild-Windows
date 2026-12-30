@@ -323,8 +323,9 @@ public:
     bool selectEllipse(const QRectF &rect, const SelectionOptions &options = {});
     bool selectPolygon(const QVector<QPointF> &points, const SelectionOptions &options = {});
     // Contiguous (magic wand) or all similar colors, using native color-difference policies.
+    // Native gap radius in reference pixels, 0 disables closing (maximum 32).
     bool selectContiguous(const QPoint &seed, int tolerance, bool sampleMerged,
-                          const SelectionOptions &options = {});
+                          const SelectionOptions &options = {}, int closeGapPixels = 0);
     bool selectSimilarColor(const QPoint &seed, int tolerance, bool sampleMerged,
                             const SelectionOptions &options = {});
     // Smooth the existing mask in place as a separate, undoable operation.
@@ -342,7 +343,7 @@ public:
     // linework; alpha-locked layers reject erase/behind.
     bool paintRegion(const QColor &color,int opacity,RegionPaintMode mode);
     bool floodFill(const QPoint &seed, const QColor &color, int threshold = 0,
-                   bool sampleMerged = false, int opacity = 100);
+                   bool sampleMerged = false, int opacity = 100, int closeGapPixels = 0);
     // Transform selected pixels and their mask around the selection center.
     // Positive rotation is clockwise; negative scales reflect across the center.
     bool transformSelection(QPointF translation, qreal scaleX = 1, qreal scaleY = 1,
@@ -456,7 +457,7 @@ private:
     bool transferPixels(const QImage &pixels,QPoint placement,int opacity,bool replace);
     bool selectPath(const QPainterPath &path, const QString &label, const SelectionOptions &options);
     bool selectColorInternal(const QPoint &seed, int tolerance, bool sampleMerged,
-                             const SelectionOptions &options, bool contiguous);
+                             const SelectionOptions &options, bool contiguous, int closeGapPixels);
     std::optional<TextSettings> transformedTextSettings(int index, QPointF translation,
         qreal scaleX, qreal scaleY, qreal clockwiseDegrees) const;
     bool transformSelectionInternal(QPointF translation, qreal scaleX, qreal scaleY,

@@ -51,11 +51,11 @@ public:
     rebuild::Brush brush;
     QString preset;
     int stabilization=0;
-    int threshold=0;
+    int threshold=0, bucketGap=0;
     bool sampleMerged=true;
     bool cloneSampleMerged=false;
     rebuild::SelectionOptions selectionSettings;
-    int selectionTolerance=0;
+    int selectionTolerance=0, wandGap=0;
     bool selectionSampleMerged=true;
     std::function<void()> changed;
     std::function<void(QColor)> picked;
@@ -112,7 +112,7 @@ private:
     rebuild::SelectionOptions polygonSettings;
     int polygonLayer=-1;
     rebuild::SelectionOptions gestureSelectionSettings;
-    int gestureSelectionTolerance=0;
+    int gestureSelectionTolerance=0, gestureWandGap=0;
     bool gestureSelectionSampleMerged=true;
     Tool tool=Tool::Brush, gestureTool=Tool::Brush;
     rebuild::Brush gestureBrush;

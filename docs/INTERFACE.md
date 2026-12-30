@@ -18,8 +18,8 @@ prévia e histórico de pincel/borracha/degradê/filtro.
 - Laço e polígono delimitado usam a seleção poligonal do adaptador.
 - Varinha e balde usam seleção contígua/por cor semelhante do Krita
   no modo comum. Referência ativa, específica e mesclada continuam sendo
-  escolhidas pela interface. Modos especiais de opacidade, transparência
-  e reconhecimento de lacunas preservam o cálculo anterior da região.
+  escolhidas pela interface. A camada C++ calcula a cobertura de opacidade
+  e transparência e usa o preenchimento nativo para limitar a região.
 - Os quatro modos do balde e a caneta especial delimitada compõem os
   pixels usando seleção nativa (incluindo apagar e preencher por trás).
   Interseção com a máscara anterior e expansão continuam preservadas.
@@ -1168,3 +1168,25 @@ intervalos divididos e rejeição de dados inválidos. O --native-smoke cobre
 o diálogo, seleção mista, histórico, cancelamento, fluxo horizontal e vertical,
 reabertura do .paintproj e exportação PNG. Capturas em span-details.png e
 span-details-canvas.png.
+
+### Reconhecimento de lacunas na Varinha e no Balde (S01, B01)
+
+Nos ajustes de cada ferramenta, ative **Reconhecimento de lacunas** e
+escolha um raio de 1 a 32 px. O valor inicial é 2 px. A configuração é
+independente por ferramenta e acompanha as preferências de salvar ajustes.
+A Varinha só usa esse controle com **Seleção contínua**. O Balde usa o
+raio ao preencher ou apagar uma região por toque, inclusive com arraste
+contínuo. Os dois modos por contorno desenhado mantêm o polígono original.
+
+O adaptador usa o fechamento nativo na busca da região, sem desenhar
+sobre a abertura. Nos modos de opacidade e áreas não pintadas, recupera a
+cobertura suave após a busca. A expansão continua sendo aplicada à máscara
+resultante. O raio é convertido para a resolução da máscara do Paint
+(até 2048 px no maior lado, mínimo de um pixel para o raio ativado).
+Em obras grandes, valores próximos podem ter o mesmo efeito. O fechamento
+depende da geometria da linha. No editor independente, 0 desliga o recurso.
+
+O teste native_gaps cobre a seleção e o preenchimento nativos, referência
+mesclada, transparência e histórico. O --native-smoke aciona os dois
+painéis e toca na tela. Capturas em gap-wand.png, gap-bucket.png e
+gap-canvas.png.

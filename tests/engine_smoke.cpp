@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
 #include <rebuild/LayerPixels.h>
+#include <rebuild/SelectionMasks.h>
 #include <rebuild/ScreenTone.h>
 #include <rebuild/PanelMask.h>
 #include <rebuild/TextFlow.h>
@@ -522,6 +523,48 @@ static int test_selection() {
     CHECK(imported.redo()&&imported.hasSelection()&&imported.selectionBounds().isEmpty());
     CHECK(imported.setSelectionMask({})&&!imported.hasSelection()&&imported.selectionMask().isNull());
     CHECK(imported.stroke({{56,32}},solid)&&imported.sampleColor({56,32}).alpha()<10);
+    return EXIT_SUCCESS;
+}
+
+static int test_native_gaps(){
+    const QPoint seed(32,64),other(96,64);
+    QImage ink(128,128,QImage::Format_ARGB32);
+    ink.fill(Qt::transparent);
+    for(int y=0;y<128;++y)if(y<50||y>=54)
+        for(int x=58;x<61;++x)ink.setPixelColor(x,y,Qt::black);
+    rebuild::Document doc(128,128);
+    CHECK(doc.pastePixels(ink,{},QStringLiteral("Ink")));
+    doc.clearSelection();
+    CHECK(doc.selectContiguous(seed,0,false));
+    CHECK(doc.selectionCoverage(other)==255);
+    CHECK(doc.selectContiguous(seed,0,false,{},8));
+    CHECK(doc.selectionCoverage(seed)==255&&doc.selectionCoverage(other)==0);
+    CHECK(!doc.selectContiguous(seed,0,false,{},33));
+    CHECK(doc.undo()&&doc.selectionCoverage(other)==255);
+    CHECK(doc.redo()&&doc.selectionCoverage(other)==0);
+    doc.clearSelection();
+    CHECK(doc.addLayer("Color"));
+    CHECK(!doc.floodFill(seed,Qt::red,0,true,100,-1));
+    CHECK(doc.floodFill(seed,Qt::red,0,true,100,8));
+    CHECK(doc.sampleColor(seed,false)==QColor(Qt::red));
+    CHECK(!doc.sampleColor(other,false).alpha()&&!doc.sampleColor({59,64},false).alpha());
+    CHECK(doc.undo()&&!doc.sampleColor(seed,false).alpha());
+    CHECK(doc.redo()&&doc.sampleColor(seed,false)==QColor(Qt::red));
+
+    using rebuild::SelectionMasks;
+    for(bool alpha:{true,false}){
+        const auto closed=SelectionMasks::referenceRegion(ink,seed,0,true,8,alpha,!alpha);
+        const auto open=SelectionMasks::referenceRegion(ink,seed,0,true,1,alpha,!alpha);
+        const auto all=SelectionMasks::referenceRegion(ink,seed,0,false,8,alpha,!alpha);
+        CHECK(!closed.isNull()&&!open.isNull()&&!all.isNull());
+        CHECK(closed.constScanLine(64)[32]==255&&closed.constScanLine(64)[96]==0);
+        CHECK(open.constScanLine(64)[96]==255&&all.constScanLine(64)[96]==255);
+        CHECK(!all.constScanLine(64)[59]);
+    }
+    ink.setPixelColor(33,64,QColor(0,0,0,24));
+    const auto soft=SelectionMasks::referenceRegion(ink,seed,10,true,0,true,false);
+    CHECK(!soft.isNull()&&soft.constScanLine(64)[33]>0&&soft.constScanLine(64)[33]<255);
+    CHECK(SelectionMasks::referenceRegion(ink,{-1,0},0,true,8,true,false).isNull());
     return EXIT_SUCCESS;
 }
 
@@ -1997,6 +2040,7 @@ static const TestCase cases[] = {
     {"extended_spans",test_extended_spans},
     {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
+    {"native_gaps",test_native_gaps},
     {"selection",test_selection},
     {"fill",test_fill},
     {"gradient_clipboard",test_gradient_clipboard},

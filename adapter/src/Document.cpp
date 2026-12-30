@@ -1597,15 +1597,16 @@ bool Document::selectPolygon(const QVector<QPointF> &points, const SelectionOpti
     return selectPath(path,"Select lasso",options);
 }
 bool Document::selectContiguous(const QPoint &seed, int tolerance, bool sampleMerged,
-                                const SelectionOptions &options) {
-    return selectColorInternal(seed,tolerance,sampleMerged,options,true);
+                                const SelectionOptions &options, int closeGapPixels) {
+    return selectColorInternal(seed,tolerance,sampleMerged,options,true,closeGapPixels);
 }
 bool Document::selectSimilarColor(const QPoint &seed, int tolerance, bool sampleMerged,
                                   const SelectionOptions &options) {
-    return selectColorInternal(seed,tolerance,sampleMerged,options,false);
+    return selectColorInternal(seed,tolerance,sampleMerged,options,false,0);
 }
 bool Document::selectColorInternal(const QPoint &seed, int tolerance, bool sampleMerged,
-                                   const SelectionOptions &options, bool contiguous) {
+                                   const SelectionOptions &options, bool contiguous, int closeGapPixels) {
+    if (closeGapPixels<0 || closeGapPixels>32) return false;
     if (!d->image->bounds().contains(seed) || tolerance<0 || tolerance>255 ||
         !d->valid(d->active) || !d->acceptsSelectionOptions(options)) return false;
     d->image->waitForDone();
@@ -1615,6 +1616,7 @@ bool Document::selectColorInternal(const QPoint &seed, int tolerance, bool sampl
     auto mask=candidate->pixelSelection();
     KisFillPainter painter;
     painter.setFillThreshold(tolerance);
+    painter.setCloseGap(closeGapPixels);
     painter.setOpacitySpread(100);
     painter.setWidth(size().width());
     painter.setHeight(size().height());
@@ -1725,7 +1727,8 @@ bool Document::paintRegion(const QColor &color,int opacity,RegionPaintMode mode)
     return true;
 }
 bool Document::floodFill(const QPoint &seed, const QColor &color, int threshold,
-                         bool sampleMerged, int opacity) {
+                         bool sampleMerged, int opacity, int closeGapPixels) {
+    if (closeGapPixels<0 || closeGapPixels>32) return false;
     if (!d->paintable(d->active) || !d->image->bounds().contains(seed) || !color.isValid()
         || threshold < 0 || threshold > 255 || opacity < 0 || opacity > 100) return false;
     auto node = d->layers[d->active];
@@ -1743,6 +1746,7 @@ bool Document::floodFill(const QPoint &seed, const QColor &color, int threshold,
     painter.setWidth(size().width());
     painter.setHeight(size().height());
     painter.setFillThreshold(threshold);
+    painter.setCloseGap(closeGapPixels);
     painter.setOpacitySpread(100);
     painter.setUseCompositing(true);
     painter.setUseSelectionAsBoundary(hasSelection());

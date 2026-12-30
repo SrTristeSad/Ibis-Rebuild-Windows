@@ -546,6 +546,14 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     ui->bucketOptions=new QWidget;auto *bucketLayout=new QHBoxLayout(ui->bucketOptions);bucketLayout->setContentsMargins(0,0,0,0);optionsLayout->addWidget(ui->bucketOptions);
     auto *threshold=spin(0,255,0);auto *merged=new QCheckBox("Todas as camadas");merged->setChecked(true);
     bucketLayout->addWidget(new QLabel("Tolerância"));bucketLayout->addWidget(threshold);bucketLayout->addWidget(merged);
+    auto gapControl=[&](const QString &name){
+        auto *box=spin(0,32,0," px");box->setObjectName(name);
+        box->setPrefix("Lacunas ");
+        box->setToolTip("Raio para fechar lacunas na linha. Use 0 para desativar.");
+        return box;
+    };
+    auto *bucketGap=gapControl("bucketGap");bucketLayout->addWidget(bucketGap);
+    connect(bucketGap,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->bucketGap=v;});
     connect(threshold,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->threshold=v;});
     connect(merged,&QCheckBox::toggled,this,[this](bool v){ui->canvas->sampleMerged=v;});
     auto *fill=button("Preencher");bucketLayout->addWidget(fill);
@@ -574,8 +582,11 @@ QDialog QLabel, QDialog QCheckBox { color:#26313c; }
     auto *colorTolerance=spin(0,255,0);colorTolerance->setObjectName("selectionTolerance");
     auto *colorMerged=new QCheckBox("Todas as camadas");colorMerged->setObjectName("selectionSampleMerged");colorMerged->setChecked(true);
     colorLayout->addWidget(new QLabel("Tolerância de cor"));colorLayout->addWidget(colorTolerance);
+    auto *wandGap=gapControl("wandGap");colorLayout->addWidget(wandGap);
+    connect(wandGap,qOverload<int>(&QSpinBox::valueChanged),this,[this](int v){ui->canvas->wandGap=v;});
     colorLayout->addWidget(colorMerged);colorLayout->addStretch();colorConfig->hide();
-    connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,colorConfig](int i){
+    connect(shape,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,colorConfig,wandGap](int i){
+        wandGap->setVisible(i==int(CanvasView::SelectionShape::MagicWand));
         ui->canvas->setSelectionShape(static_cast<CanvasView::SelectionShape>(i));
         if(i==int(CanvasView::SelectionShape::Polygon)) statusBar()->showMessage("Clique nos vértices; Enter, duplo clique ou o primeiro ponto fecha. Esc cancela.",7000);
         colorConfig->setVisible(ui->tool==Tool::Select&&(i==int(CanvasView::SelectionShape::MagicWand)||i==int(CanvasView::SelectionShape::SimilarColor)));
