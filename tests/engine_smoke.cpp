@@ -2,6 +2,7 @@
 #include <rebuild/Document.h>
 #include <rebuild/LayerPixels.h>
 #include <rebuild/ScreenTone.h>
+#include <rebuild/PanelMask.h>
 #include <QApplication>
 #include <QLineF>
 #include <QTemporaryDir>
@@ -21,6 +22,32 @@
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::fflush(stderr); return EXIT_FAILURE; } } while (0)
 
 using rebuild::GuideType;
+static int test_panel_mask(){
+    rebuild::PanelMask mask;
+    CHECK(mask.empty()&&!mask.add(QPolygonF{}));
+    QPolygonF a,b;
+    a<<QPointF(-32,-18)<<QPointF(4,-18)<<QPointF(4,18)<<QPointF(-32,18);
+    b<<QPointF(-4,18)<<QPointF(32,18)<<QPointF(14,-18)<<QPointF(-4,-18);
+    CHECK(mask.add(a)&&mask.add(b));
+    const QSize size(80,50);
+    const auto alpha=mask.coverage(size,size);
+    CHECK(!alpha.isNull()&&alpha.format()==QImage::Format_Alpha8);
+    rebuild::Document doc(80,50);
+    CHECK(doc.setSelectionMask(alpha));
+    CHECK(doc.selectionCoverage(QPoint(40,25))==255);
+    CHECK(doc.selectionCoverage(QPoint(16,25))==255);
+    CHECK(doc.selectionCoverage(QPoint(66,10))==0);
+    CHECK(doc.selectionCoverage(QPoint(66,40))==255);
+    QImage clipped(40,25,QImage::Format_ARGB32_Premultiplied);
+    clipped.fill(Qt::transparent);
+    {QPainter p(&clipped);p.translate(20,12.5);p.scale(.5,.5);
+        p.setClipRect(QRectF(-40,-25,44,50));mask.intersect(p);
+        p.fillRect(QRectF(-40,-25,80,50),Qt::red);}
+    CHECK(clipped.pixelColor(16,12)==QColor(Qt::red));
+    CHECK(!qAlpha(clipped.pixel(30,12))&&!qAlpha(clipped.pixel(0,0)));
+    return EXIT_SUCCESS;
+}
+
 static int test_screen_tone(){
     using Tone=rebuild::ScreenTone;
     QImage source(160,160,QImage::Format_ARGB32_Premultiplied);source.fill(Qt::red);
@@ -1846,6 +1873,7 @@ static int test_typography(){
 
 static const TestCase cases[] = {
     {"layers",test_layers},
+    {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
     {"selection",test_selection},
     {"fill",test_fill},

@@ -254,7 +254,7 @@ aprovação dos fluxos de uso pelo criador.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam máscaras permanentes por quadro, inserção/exclusão de nós em curvas existentes, tempo de produção/estatísticas na biblioteca, exclusão definitiva opcional com confirmação (a lixeira atual é não destrutiva), recuperação de sessões nunca salvas, alças de tangente e malha de densidade configurável, prévia econômica em telas
+Ainda faltam inserção/exclusão de nós em curvas existentes, tempo de produção/estatísticas na biblioteca, exclusão definitiva opcional com confirmação (a lixeira atual é não destrutiva), recuperação de sessões nunca salvas, alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 
@@ -941,7 +941,7 @@ Em uma camada raster criam uma camada vetorial acima. Para editar, escolha
 a camada correspondente. Ocultar, mudar a opacidade, ordenar, duplicar,
 limpar, excluir, exportar PNG e rasterizar respeitam esse vínculo. Projetos
 antigos com objetos sem camada recebem uma camada vetorial no topo ao abrir.
-Ainda não há máscaras permanentes por quadro.
+No Paint, o recorte por quadro é opcional e acompanha os vértices.
 
 O teste --native-smoke usa uma pasta temporária para testar migração,
 concorrência, falha de gravação, corrupção de uma obra e recuperação. Testa
@@ -1054,3 +1054,36 @@ Os testes screen_tone e --native-smoke cobrem o processamento e o painel,
 o histórico, o conta-gotas, a exportação, a reabertura e a edição da origem.
 As capturas screentone-editor.png e screentone-layers-*.png ficam nos
 artefatos de validação do Windows.
+
+### Recorte vinculado aos quadros no Paint
+
+Em Quadros → Selecionar, toque em um quadro da camada vetorial ativa ou
+arraste sobre vários. Escolha uma camada raster visível e desbloqueada ou
+Nova camada sob os quadros. Recortar e pintar volta ao pincel. A nova camada
+fica na mesma pasta, logo abaixo das bordas. Se o preenchimento do quadro
+for opaco, diminua sua opacidade para ver a pintura sob ele.
+
+A camada mostra a união dos interiores. Mover um vértice atualiza o recorte.
+Dividir um quadro mantém o vínculo nas duas partes e oculta a pintura no
+intervalo. A máscara permanece mesmo ao ocultar a borda. O efeito limita a
+exibição e a exportação. Os traços completos permanecem no raster, inclusive
+fora dos limites. Para restringir também os pixels pintados, use Selecionar
+interior antes de pintar. Esse comando substitui a seleção e não acompanha
+mudanças futuras no quadro.
+
+Em Camadas → Mais opções, Editar quadros vinculados volta à camada de
+origem. Remover recorte dos quadros revela os pixels originais. Excluir
+o último quadro vinculado, limpar a camada das bordas ou rasterizá-la
+também libera o recorte. Para tornar o recorte definitivo, use Rasterizar
+na camada de pintura. Desfazer recupera o vínculo.
+
+Cada camada de pintura pode usar vários quadros de uma mesma camada
+vetorial. Trocar recorte substitui o conjunto anterior. Camadas de material
+precisam ser rasterizadas antes. A duplicação de uma pasta remapeia os
+vínculos internos. O arquivo .paintproj registra os IDs no campo opcional
+clippedLayers. Projetos anteriores continuam sem recorte.
+
+Os testes panel_mask e --native-smoke verificam contornos sobrepostos,
+seleção nativa, pintura, divisão, edição de vértices, conta-gotas, PNG,
+reabertura, histórico, cópia e rasterização. As capturas de validação são
+panel-mask-controls.png e panel-mask-canvas.png.
