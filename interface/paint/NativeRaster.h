@@ -120,6 +120,26 @@ public:
         }catch(const std::exception &e){qWarning("Native color selection: %s",e.what());}
         return {};
     }
+    // Leave the caller's mask intact on failure. Erasing the last selected
+    // pixel exits selection, while a zero-coverage gesture is a no-op.
+    bool paintSelection(QImage &target,const QImage &coverage,int opacity,bool erase){
+        if(!opacity||(erase&&target.isNull())||!rebuild::SelectionMasks::hasCoverage(coverage))return true;
+        try{
+            const auto alpha=rebuild::SelectionMasks::paintStroke(target,coverage,opacity,erase);
+            if(alpha.isNull())return false;
+            if(!rebuild::SelectionMasks::hasCoverage(alpha)){
+                if(erase&&rebuild::SelectionMasks::hasCoverage(target.convertToFormat(QImage::Format_Alpha8)))
+                    target={};
+            }else{
+                const auto converted=uiMask(alpha);
+                if(converted.isNull())return false;
+                target=converted;
+            }
+            ++selections;
+            return true;
+        }catch(const std::exception &e){qWarning("Native selection brush: %s",e.what());}
+        return false;
+    }
     QImage region(const QImage &base,const QImage &coverage,const QImage &selection,
                   QColor color,int opacity,rebuild::RegionPaintMode mode,bool alphaLocked=false) {
         const auto mask=combinedCoverage(coverage,selection,base.size());

@@ -1190,3 +1190,26 @@ O teste native_gaps cobre a seleção e o preenchimento nativos, referência
 mesclada, transparência e histórico. O --native-smoke aciona os dois
 painéis e toca na tela. Capturas em gap-wand.png, gap-bucket.png e
 gap-canvas.png.
+
+### Pincel e borracha na camada de seleção (S02)
+
+Em **Camadas**, toque em **Camada de seleção**. Use o pincel para acrescentar
+áreas à máscara azul e a borracha para retirar cobertura. Volte a uma camada
+da obra para pintar dentro da seleção. Ao apagar a última área selecionada,
+a seleção é desativada.
+
+O Paint usa a ponta e o perfil da ferramenta, incluindo tamanho, opacidade,
+textura, curva de pressão, estabilização e afinamento. Somente a cobertura
+da ponta modifica a máscara. A cor da tinta e a mistura de pigmentos não
+entram no cálculo. A máscara mantém o limite de 2048 px no maior lado.
+
+O arraste atualiza a prévia localmente. Ao soltar, a camada C++ compõe
+o traço em um documento auxiliar com paintRegion e devolve a cobertura
+alfa. O histórico e o salvamento recebem a máscara confirmada. Esc, perda
+de foco e troca de ferramenta descartam a prévia. Pincel com opacidade
+zero e borracha sem seleção não criam uma máscara.
+
+O teste selection_brush verifica cobertura parcial, sobreposição, remoção
+e o uso da máscara na pintura. O --native-smoke aciona o botão da camada e
+simula eventos de caneta, compara a prévia com a pintura, testa cancelamento,
+histórico e leitura do projeto e registra selection-brush.png.

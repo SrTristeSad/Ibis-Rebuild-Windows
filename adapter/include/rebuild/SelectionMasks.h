@@ -68,6 +68,32 @@ class SelectionMasks {
         }
     }
 public:
+    // Composite a complete tip footprint once, independently of the artwork.
+    // The old selection is the destination, never a clip on the new stroke.
+    // A valid empty result is distinct from a failed native edit.
+    static QImage paintStroke(const QImage &base,const QImage &coverage,int opacity,bool erase){
+        if(coverage.isNull()||coverage.format()!=QImage::Format_Alpha8||
+           coverage.width()>8192||coverage.height()>8192||opacity<0||opacity>100||
+           (!base.isNull()&&(!base.hasAlphaChannel()||base.size()!=coverage.size())))return {};
+        Document mask(coverage.width(),coverage.height());
+        if(!base.isNull()){
+            const auto pixels=base.convertToFormat(QImage::Format_ARGB32);
+            if(pixels.isNull()||!mask.pastePixels(pixels,{},QStringLiteral("Selection")))return {};
+        }
+        if(!mask.setSelectionMask(coverage)||
+           !mask.paintRegion(Qt::white,opacity,erase?RegionPaintMode::Erase:RegionPaintMode::Fill))return {};
+        return mask.projection().convertToFormat(QImage::Format_Alpha8);
+    }
+
+    static bool hasCoverage(const QImage &alpha){
+        if(alpha.format()!=QImage::Format_Alpha8)return false;
+        for(int y=0;y<alpha.height();++y){
+            const auto *row=alpha.constScanLine(y);
+            if(std::any_of(row,row+alpha.width(),[](uchar v){return v!=0;}))return true;
+        }
+        return false;
+    }
+
     static QImage offset(const QImage &base,double radius,double softness){
         if(base.isNull()||base.width()>8192||base.height()>8192||
            !std::isfinite(radius)||!std::isfinite(softness)||softness<0)return {};

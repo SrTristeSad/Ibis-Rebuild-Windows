@@ -526,6 +526,35 @@ static int test_selection() {
     return EXIT_SUCCESS;
 }
 
+static int test_selection_brush(){
+    using rebuild::SelectionMasks;
+    QImage footprint(67,65,QImage::Format_Alpha8);
+    footprint.fill(0);
+    footprint.scanLine(16)[6]=255;
+    footprint.scanLine(16)[7]=128;
+    const auto first=SelectionMasks::paintStroke({},footprint,50,false);
+    CHECK(!first.isNull()&&first.format()==QImage::Format_Alpha8);
+    CHECK(qAbs(first.constScanLine(16)[6]-128)<2&&qAbs(first.constScanLine(16)[7]-64)<2);
+    CHECK(!first.constScanLine(16)[8]);
+    footprint.scanLine(16)[8]=255;
+    const auto second=SelectionMasks::paintStroke(first,footprint,50,false);
+    CHECK(!second.isNull()&&qAbs(second.constScanLine(16)[6]-191)<3);
+    CHECK(qAbs(second.constScanLine(16)[8]-128)<2&&!first.constScanLine(16)[8]);
+    const auto reduced=SelectionMasks::paintStroke(second,footprint,50,true);
+    CHECK(!reduced.isNull()&&qAbs(reduced.constScanLine(16)[6]-96)<3);
+    CHECK(SelectionMasks::paintStroke(reduced,footprint,0,true)==reduced);
+    CHECK(SelectionMasks::hasCoverage(reduced));
+    CHECK(SelectionMasks::paintStroke(first,footprint,101,true).isNull());
+    CHECK(SelectionMasks::paintStroke(first,footprint.copy(0,0,20,20),50,true).isNull());
+    footprint.fill(255);
+    const auto cleared=SelectionMasks::paintStroke(reduced,footprint,100,true);
+    CHECK(!cleared.isNull()&&!SelectionMasks::hasCoverage(cleared));
+    rebuild::Document target(67,65);
+    CHECK(target.setSelectionMask(first)&&target.fill(Qt::blue));
+    CHECK(qAbs(target.sampleColor({6,16}).alpha()-128)<2&&!target.sampleColor({8,16}).alpha());
+    return EXIT_SUCCESS;
+}
+
 static int test_native_gaps(){
     const QPoint seed(32,64),other(96,64);
     QImage ink(128,128,QImage::Format_ARGB32);
@@ -2040,6 +2069,7 @@ static const TestCase cases[] = {
     {"extended_spans",test_extended_spans},
     {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
+    {"selection_brush",test_selection_brush},
     {"native_gaps",test_native_gaps},
     {"selection",test_selection},
     {"fill",test_fill},
