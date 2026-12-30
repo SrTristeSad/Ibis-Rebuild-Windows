@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <rebuild/ProjectArchive.h>
 #include <QMap>
 #include <QCryptographicHash>
 #include <QDir>
@@ -11,6 +12,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QUuid>
+#include <utility>
 #include <memory>
 
 namespace rebuild {
@@ -45,16 +47,41 @@ class GalleryStore {
         for(auto entry:QJsonDocument::fromJson(index).object().value("items").toArray()){
             const auto key=entry.toObject().value("object").toString();
             if(validKey(key))result.insert(key);
+            const auto prior=entry.toObject().value("previous").toString();
+            if(validKey(prior))result.insert(prior);
         }
         return result;
     }
-    template<class Restore>
-    bool decode(const QByteArray &bytes,Restore &restore)const{
+    QMap<int,QJsonObject> records;
+    QSet<int> missing,recovered;
+    bool preserveObjects=false;
+    static QByteArray encode(const QJsonArray &items){
+        const auto checksum=digest(QJsonDocument(items).toJson(QJsonDocument::Compact));
+        return QJsonDocument(QJsonObject{{"format","PaintInterface-gallery-2"},
+            {"items",items},{"checksum",checksum}}).toJson(QJsonDocument::Compact);
+    }
+    static QString fileKey(QFile &file){
+        if(file.size()<=0||file.size()>ProjectArchive::MaxBytes||!file.seek(0))return {};
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if(!hash.addData(&file)||file.pos()!=file.size())return {};
+        return QString::fromLatin1(hash.result().toHex());
+    }
+    template<class Visit>
+    bool visitObject(const QString &key,Visit &visit)const{
+        if(!validKey(key))return false;
+        QFile file(objectPath(key));
+        if(!file.open(QIODevice::ReadOnly)||fileKey(file)!=key)return false;
+        ProjectArchive archive(file);
+        const auto data=archive.read();
+        return !data.isEmpty()&&visit(data,archive.packed()?&archive:nullptr);
+    }
+    static bool parse(const QByteArray &bytes,QJsonArray &items,bool &legacy){
         const auto index=QJsonDocument::fromJson(bytes).object();
         const auto format=index.value("format").toString();
         if(!index.value("items").isArray()||
            (format!="PaintInterface-gallery-1"&&format!="PaintInterface-gallery-2"))return false;
-        auto items=index.value("items").toArray();
+        legacy=format=="PaintInterface-gallery-1";
+        items=index.value("items").toArray();
         if(items.size()>10000)return false;
         if(format=="PaintInterface-gallery-2"&&
            index.value("checksum").toString()!=digest(QJsonDocument(items).toJson(QJsonDocument::Compact)))return false;
@@ -74,21 +101,26 @@ class GalleryStore {
                 chain.insert(p);
             }
         }
-        // Restore stages decoded projects and publishes them only after the
-        // entire snapshot succeeds, including its last animation.
-        return restore(items,[&](const QJsonObject &item)->QJsonObject{
-            if(format=="PaintInterface-gallery-1")return item.value("project").toObject();
-            const auto key=item.value("object").toString();
-            if(!validKey(key))return {};
-            const auto data=read(objectPath(key));
-            if(data.isEmpty()||digest(data)!=key)return {};
-            return QJsonDocument::fromJson(data).object();
-        });
+        return true;
     }
 public:
     enum Result { Opened,Recovered,Blocked };
-    template<class Restore>
-    Result open(const QString &file,Restore restore){
+    const QSet<int> &unavailable()const{return missing;}
+    const QSet<int> &restored()const{return recovered;}
+    bool contains(int id)const{return records.contains(id);}
+    template<class Visit>
+    bool load(int id,Visit visit)const{
+        if(missing.contains(id)||!records.contains(id))return false;
+        const auto item=records.value(id);
+        if(item.contains("project"))return visit(item.value("project").toObject(),nullptr);
+        return visitObject(item.value("object").toString(),visit);
+    }
+    // Resolve each artwork independently. Never replace a newer, healthy
+    // sibling or change folder order just because one object failed.
+    template<class Restore,class Validate>
+    Result open(const QString &file,Restore restore,Validate validate){
+        ready=false;records.clear();missing.clear();recovered.clear();
+        current.clear();preserveObjects=false;
         path=file;
         if(!QDir().mkpath(path+".works"))return Blocked;
         lock=std::make_unique<QLockFile>(path+".lock");
@@ -98,55 +130,137 @@ public:
             ready=true;return Opened;
         }
         current=read(path);
-        if(decode(current,restore)){
-            if(QJsonDocument::fromJson(current).object().value("format")=="PaintInterface-gallery-1"&&
-               !QFile::exists(path+".legacy")&&!write(path+".legacy",current))return Blocked;
-            ready=true;return Opened;
+        const auto previous=read(path+".bak");
+        bool legacy=false,oldLegacy=false;
+        QJsonArray entries,older;
+        const bool fallback=!parse(current,entries,legacy);
+        if(fallback){
+            if(!parse(previous,entries,legacy))return Blocked;
+            current=previous;
         }
-        current=read(path+".bak");
-        if(!decode(current,restore))return Blocked;
-        if(QFile::exists(path)&&!QFile::copy(path,path+".damaged-"+QUuid::createUuid().toString()))return Blocked;
-        ready=true;return Recovered;
-    }
-    template<class Project>
-    bool save(QJsonArray items,Project project,const QSet<int> *dirty=nullptr){
-        if(!ready||items.size()>10000)return false;
-        QMap<int,QJsonObject> saved;
-        if(dirty){
-            const auto index=QJsonDocument::fromJson(current).object();
-            for(auto v:index.value("items").toArray()){
-                auto item=v.toObject();saved.insert(item.value("id").toInt(),item);
+        QMap<int,QJsonObject> alternate;
+        if(!fallback&&parse(previous,older,oldLegacy)&&!oldLegacy)
+            for(auto v:older){
+                const auto row=v.toObject();
+                if(!row.value("folder").toBool())alternate.insert(row.value("id").toInt(),row);
             }
-        }
-        for(int i=0;i<items.size();++i){
-            auto item=items[i].toObject();
+        if(legacy&&!QFile::exists(path+".legacy")&&!write(path+".legacy",current))return Blocked;
+        for(int i=0;i<entries.size();++i){
+            auto item=entries.at(i).toObject();
             if(item.value("folder").toBool())continue;
             const int id=item.value("id").toInt();
-            const auto old=saved.value(id);
-            const auto known=old.value("object").toString();
-            if(dirty&&!dirty->contains(id)&&validKey(known)&&item.value("name")==old.value("name")&&
-               QFile::exists(objectPath(known))){
-                item["object"]=known;items[i]=item;continue;
+            if(legacy){
+                if(!validate(id,item.value("project").toObject(),nullptr))return Blocked;
+            }else{
+                item.remove("project");
+                const auto old=alternate.value(id);
+                const auto original=item.value("object").toString();
+                QStringList keys{original,item.value("previous").toString(),
+                                 old.value("object").toString(),old.value("previous").toString()};
+                keys.removeDuplicates();
+                auto accept=[&](const QJsonObject &data,ProjectArchive *archive){return validate(id,data,archive);};
+                bool found=false;
+                for(const auto &key:keys){
+                    if(!visitObject(key,accept))continue;
+                    found=true;
+                    if(key!=original){
+                        item["object"]=key;item.remove("previous");
+                        recovered.insert(id);
+                    }
+                    break;
+                }
+                if(!found)missing.insert(id);
+                entries[i]=item;
             }
-            const auto object=project(id);
-            if(object.isEmpty())return false;
-            const auto bytes=QJsonDocument(object).toJson(QJsonDocument::Compact);
-            if(bytes.size()>limit)return false;
-            const auto key=digest(bytes),file=objectPath(key);
-            if(read(file)!=bytes&&!write(file,bytes))return false;
-            item["object"]=key;items[i]=item;
+            records.insert(id,item);
         }
-        const auto checksum=digest(QJsonDocument(items).toJson(QJsonDocument::Compact));
-        const QJsonObject index{{"format","PaintInterface-gallery-2"},{"items",items},{"checksum",checksum}};
-        const auto next=QJsonDocument(index).toJson(QJsonDocument::Compact);
+        if(!restore(entries,[this](const QJsonObject &item){
+            QJsonObject data;
+            load(item.value("id").toInt(),[&](const QJsonObject &value,ProjectArchive *){data=value;return true;});
+            return data;
+        }))return Blocked;
+        const bool damaged=fallback||!missing.isEmpty()||!recovered.isEmpty();
+        if(damaged){
+            // Keep evidence once per damaged index, including unresolved IDs.
+            const auto raw=read(path);
+            const auto copy=path+".damaged-"+digest(raw);
+            if(QFile::exists(path)&&!QFile::exists(copy)&&!QFile::copy(path,copy))return Blocked;
+            preserveObjects=true;
+            if(!legacy)current=encode(entries);
+        }
+        ready=true;return damaged?Recovered:Opened;
+    }
+    template<class Restore>
+    Result open(const QString &file,Restore restore){
+        return open(file,restore,[](int,const QJsonObject &data,ProjectArchive *){return !data.isEmpty();});
+    }
+    template<class Writer>
+    bool saveFiles(QJsonArray items,Writer writer,const QSet<int> *dirty=nullptr){
+        if(!ready||items.size()>10000)return false;
+        QMap<int,QJsonObject> saved;
+        for(int i=0;i<items.size();++i){
+            auto item=items.at(i).toObject();
+            if(item.value("folder").toBool())continue;
+            const int id=item.value("id").toInt();
+            const auto old=records.value(id);
+            const auto known=old.value("object").toString();
+            auto prior=old.value("previous").toString();
+            auto key=known;
+            if(missing.contains(id)){
+                if(dirty&&dirty->contains(id))return false;
+            }else if(!dirty||dirty->contains(id)||!validKey(known)){
+                QTemporaryFile staged(path+".works/.saving-XXXXXX");
+                if(!staged.open())return false;
+                if(dirty&&!dirty->contains(id)&&old.contains("project")){
+                    // The legacy object was validated on open. Migrate it
+                    // without keeping all decoded artworks in memory.
+                    const auto bytes=QJsonDocument(old.value("project").toObject()).toJson(QJsonDocument::Compact);
+                    if(staged.write(bytes)!=bytes.size())return false;
+                }else if(!writer(id,staged))return false;
+                if(!staged.flush())return false;
+                key=fileKey(staged);
+                if(!validKey(key))return false;
+                const auto dest=objectPath(key);
+                if(QFile::exists(dest)){
+                    QFile existing(dest);
+                    if(!existing.open(QIODevice::ReadOnly))return false;
+                    if(fileKey(existing)!=key){
+                        existing.close();
+                        if(!QFile::rename(dest,dest+".damaged-"+QUuid::createUuid().toString()))return false;
+                    }
+                }
+                if(!QFile::exists(dest)){
+                    staged.close();
+                    if(!staged.rename(dest))return false;
+                    staged.setAutoRemove(false);
+                }
+                if(validKey(known)&&known!=key)prior=known;
+            }
+            item["object"]=key;
+            if(validKey(prior)&&prior!=key)item["previous"]=prior;
+            items[i]=item;saved.insert(id,item);
+        }
+        const auto next=encode(items);
         if(next==current&&read(path)==current)return true;
         const auto previous=read(path+".bak");
         const auto backup=current.isEmpty()?next:current;
         if(!write(path+".bak",backup)||!write(path,next))return false;
-        current=next;
-        const auto expired=references(previous)-references(backup)-references(next);
-        for(const auto &key:expired)QFile::remove(objectPath(key));
+        current=next;records=std::move(saved);
+        if(!preserveObjects){
+            const auto expired=references(previous)-references(backup)-references(next);
+            for(const auto &key:expired)QFile::remove(objectPath(key));
+        }
+        preserveObjects=false;
         return true;
+    }
+    template<class Project>
+    bool save(QJsonArray items,Project project,const QSet<int> *dirty=nullptr){
+        return saveFiles(items,[&](int id,QFile &file){
+            const auto data=project(id);
+            if(data.isEmpty())return false;
+            const auto bytes=QJsonDocument(data).toJson(QJsonDocument::Compact);
+            return bytes.size()<=limit&&file.write(bytes)==bytes.size();
+        },dirty);
     }
 };
 }

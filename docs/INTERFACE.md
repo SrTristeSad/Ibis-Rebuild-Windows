@@ -918,21 +918,37 @@ camadas e a seleção, relê o projeto e o PNG e testa desfazer e refazer.
 
 ### Galeria local, recuperação e camadas de texto e quadros
 
-A galeria v2 grava um índice gallery.json e obras individuais em
-gallery.json.works. Cada projeto continua limitado a 256 MiB de JSON.
-A galeria v1 é lida e preservada em gallery.json.legacy na migração.
-O salvamento verifica a leitura das obras modificadas, grava seus arquivos
-por conteúdo e substitui o índice com QSaveFile. Uma segunda instância não
-pode gravar a mesma galeria simultaneamente. O índice anterior fica em
-gallery.json.bak. Para copiar a galeria, inclua a pasta de obras e os índices.
+A galeria v2 grava o índice gallery.json, o índice anterior gallery.json.bak
+e as obras individuais em gallery.json.works. Para copiar a galeria,
+inclua os índices e a pasta de obras. A migração preserva o índice v1 em
+gallery.json.legacy. Uma segunda instância não pode gravar simultaneamente.
 
-Na inicialização, se o índice ou um dos projetos falhar na verificação,
-o aplicativo tenta carregar o conjunto anterior inteiro, avisa o usuário e
-preserva o índice danificado. A recuperação pode perder alterações desde a
-última cópia válida. Uma obra danificada comum às duas versões pode impedir
-a recuperação. Se ambas falharem, a gravação fica bloqueada. Se o salvamento
-falhar ao sair, o padrão é cancelar o fechamento. Descartar é explícito.
-O histórico de desfazer permanece na sessão.
+As gravações passam por um arquivo temporário e uma leitura de verificação.
+A galeria guarda a versão anterior distinta de cada obra no campo previous.
+O índice só é substituído após preparar todos os arquivos. A galeria procura
+primeiro o conteúdo atual, depois a versão anterior da própria obra e as
+referências válidas no índice de segurança. Assim, editar outras obras não
+descarta a última versão recuperável de um desenho.
+
+Se uma obra não tiver cópia válida, a galeria preserva o arquivo e a
+referência, sinaliza o item como indisponível e deixa as demais obras
+acessíveis. Um índice danificado é preservado em gallery.json.damaged-…
+e o programa tenta o índice anterior. Se os dois índices falharem, a
+gravação é bloqueada. A recuperação pode perder edições posteriores à
+última cópia íntegra. Descartar alterações ao sair exige decisão explícita.
+
+A inicialização valida uma obra por vez e mantém miniaturas de até 144 px
+e informações básicas. Abrir, duplicar ou exportar recarrega o conteúdo
+sob demanda. Após salvar, a galeria libera as camadas, máscaras e quadros
+das obras fechadas. Falhas de gravação preservam a edição em memória.
+O histórico de desfazer continua restrito à sessão de edição.
+
+Projetos com mais de 128 MiB de imagens decodificadas usam o contêiner
+PAINTA01 de até 1 GiB. Os PNGs ficam dentro do próprio .paintproj e são
+lidos individualmente. Versões anteriores do Paint não leem esse formato.
+Obras menores continuam em JSON. Permanecem os limites de 512 MiB para
+camadas raster e máscaras de ajuste e de 512 MiB para quadros de animação.
+A leitura de materiais sem imagem ou sem camada válida falha explicitamente.
 
 Texto e Divisor de quadros usam o ID da camada vetorial ou de texto ativa.
 Em uma camada raster criam uma camada vetorial acima. Para editar, escolha

@@ -102,3 +102,22 @@ An explicit zero width disables the outline. Font data is not embedded.
 The writer uses version 9 only for spans containing extended properties.
 The reader accepts previous versions and rejects a downgraded header on
 a document with extended span data.
+
+## Paint workspace (.paintproj)
+
+The Paint workspace reads the earlier JSON projects and animations.
+Small works continue to use that representation. When decoded images
+exceed 128 MiB, the writer uses a single file with the following layout.
+
+1. Eight ASCII bytes PAINTA01.
+2. PNG blocks. Image fields in the manifest use
+   `png:<absolute byte offset>:<length>:<SHA-256 hex>` or the empty string.
+3. Compact UTF-8 JSON with the same layer, frame and animation metadata.
+4. The JSON length as an unsigned 64-bit little-endian integer, then
+   32 raw bytes of the SHA-256 digest of the JSON.
+
+The reader bounds PNG ranges to the body and checks their digests before
+decoding. The container limit is 1 GiB, the PNG limit is 320 MiB per
+block and the JSON limit remains 256 MiB. Older releases can only open
+the original inline JSON format. The gallery uses a digest of the complete
+file as its object key and keeps the previous distinct key on each entry.
