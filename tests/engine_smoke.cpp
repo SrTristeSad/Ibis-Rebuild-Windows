@@ -3,6 +3,7 @@
 #include <rebuild/LayerPixels.h>
 #include <rebuild/ScreenTone.h>
 #include <rebuild/PanelMask.h>
+#include <rebuild/TextFlow.h>
 #include <QApplication>
 #include <QLineF>
 #include <QTemporaryDir>
@@ -22,6 +23,30 @@
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::fflush(stderr); return EXIT_FAILURE; } } while (0)
 
 using rebuild::GuideType;
+static int test_text_flow(){
+    using rebuild::TextFlow;
+    QFont font;
+    font.setPixelSize(24);
+    const QString word="Janela";
+    const int width=qCeil(QFontMetricsF(font).horizontalAdvance(word))+3;
+    const QString paragraph=word+" "+word;
+    const QString source=paragraph+"\n\n"+word+"\n";
+    const auto free=TextFlow::wrap(source,font,0,0);
+    CHECK(free.lines.join('\n')==source);
+    const auto flow=TextFlow::wrap(source,font,0,width);
+    CHECK(flow.lines.size()==5&&flow.lines.at(0)==word&&flow.lines.at(1)==word);
+    CHECK(flow.lines.at(2).isEmpty()&&flow.lines.at(3)==word&&flow.lines.at(4).isEmpty());
+    CHECK(flow.centerOffset(width,0)<0&&flow.centerOffset(width,1)==0&&flow.centerOffset(width,2)>0);
+    const QString accent=QStringLiteral("a\u0301");
+    const auto narrow=TextFlow::wrap(accent+accent,font,1,1);
+    CHECK(narrow.lines.size()==2&&narrow.lines.first()==accent&&narrow.lines.last()==accent);
+    const QString joined=word.repeated(6);
+    const auto longWord=TextFlow::wrap(joined,font,0,width);
+    CHECK(longWord.lines.size()>1&&longWord.lines.join(QString())==joined);
+    CHECK(TextFlow::wrap(paragraph,font,0,width*4).lines.size()==1);
+    return EXIT_SUCCESS;
+}
+
 static int test_panel_mask(){
     rebuild::PanelMask mask;
     CHECK(mask.empty()&&!mask.add(QPolygonF{}));
@@ -1873,6 +1898,7 @@ static int test_typography(){
 
 static const TestCase cases[] = {
     {"layers",test_layers},
+    {"text_flow",test_text_flow},
     {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
     {"selection",test_selection},

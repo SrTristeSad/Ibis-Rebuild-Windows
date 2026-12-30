@@ -1087,3 +1087,24 @@ Os testes panel_mask e --native-smoke verificam contornos sobrepostos,
 seleção nativa, pintura, divisão, edição de vértices, conta-gotas, PNG,
 reabertura, histórico, cópia e rasterização. As capturas de validação são
 panel-mask-controls.png e panel-mask-canvas.png.
+
+### Largura da caixa de texto no Paint (X02)
+
+Em **Texto → Tamanho**, digite a largura em pixels ou arraste a alça no
+meio de uma lateral. O lado oposto fica fixo e a altura acompanha as linhas.
+Esc durante o arraste cancela a mudança. A alça do canto continua alterando
+a escala. **Livre** retira a quebra automática e conserva os parágrafos.
+
+Cada texto guarda a largura local em `wrapWidth` no .paintproj. Zero ou
+campo ausente mantém a apresentação antiga. O adaptador usa QTextLayout
+para quebrar por palavra e separar palavras longas entre grafemas. Apenas a
+projeção recebe as quebras. A escrita vertical ignora a largura até voltar à
+horizontal. As métricas da fonte instalada podem variar entre máquinas.
+O fundo nativo segue a área do texto. Nos casos acima dos limites nativos
+(como mais de 256 linhas), o Paint mantém sua prévia alternativa.
+
+Os testes `text_flow` e `--native-smoke` cobrem a separação de grafemas,
+parágrafos, alças com rotação, cancelamento, histórico, PNG e compatibilidade
+com textos antigos. Capturas em `text-box-controls.png` e `text-box-canvas.png`.
+No Divisor de quadros, a escolha da camada ocupa uma linha própria acima
+das ações de recorte para acomodar o nome da opção inicial.

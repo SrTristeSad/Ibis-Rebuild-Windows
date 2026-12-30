@@ -56,6 +56,12 @@ class NativeVectors {
             const auto m=canvas.textTransform(draft);
             if(!m.isAffine()||!m.isInvertible())return false;
             t.position=origin+QPointF(m.dx(),m.dy());
+            if(draft.wrapWidth>0&&!draft.vertical){
+                const auto flow=TextFlow::wrap(draft.content,font,t.letterSpacing,draft.wrapWidth);
+                t.content=flow.lines.join('\n');
+                const qreal offset=flow.centerOffset(draft.wrapWidth,draft.alignment);
+                t.position+=QPointF(m.m11(),m.m12())*offset;
+            }
             t.scaleX=std::hypot(m.m11(),m.m12());
             t.scaleY=std::abs(m.determinant())/t.scaleX;
             t.mirrorY=m.determinant()<0;
@@ -91,7 +97,7 @@ public:
         for(int i=0;i<canvas.textDrafts.size();++i){
             const auto &t=canvas.textDrafts[i];
             if(t.layerId==layer)out<<i<<t.content<<t.family<<t.fontStyle<<t.size<<t.alignment<<t.letterSpacing
-               <<t.rowSpacing<<t.outlineWidth<<t.marginX<<t.marginY<<t.backgroundOpacity
+               <<t.wrapWidth<<t.rowSpacing<<t.outlineWidth<<t.marginX<<t.marginY<<t.backgroundOpacity
                <<t.vertical<<t.color<<t.outline<<t.background<<t.center<<t.scale<<t.rotation<<t.canvasAffine;
         }
         if(next==key)return pixels;
