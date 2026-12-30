@@ -6,7 +6,7 @@ A interface Paint fixada em `interface/paint/AttachPaint.cmake` mantém sua
 máscara de seleção e histórico de edição. A ponte `NativeRaster` converte a
 cobertura alfa para a resolução real da camada e a entrega ao adaptador
 antes de cada operação, inclusive quando a mesma imagem está em cache.
-Pincel básico, borracha, degradês linear/radial e os sete efeitos nativos
+Pincel básico, borracha, degradês linear/radial e os filtros raster
 conectados usam essa máscara no Krita. Uma máscara totalmente vazia impede
 edição; remover a seleção volta a liberar toda a camada. Prévia de filtro
 não modifica a obra até confirmar; cancelar preserva os pixels.
@@ -970,3 +970,29 @@ ficam inativos até a primeira configuração.
 O teste --native-smoke verifica o editor, aplicação, cancelamento, isolamento
 da pasta, atualização ao repintar a origem, histórico, reabertura, duplicação,
 bloqueio, recolhimento e desagrupamento.
+
+### Catálogo raster completo
+
+O painel Efeitos e filtros oferece 76 entradas além de Original. Sete
+usam os filtros registrados no Krita. As outras 69 e três variantes
+(inversão por canal, difusão de erro e nitidez de raio grande) usam
+algoritmos locais em adapter/src/CatalogFilter.cpp. A interface traduz os
+nomes para tipos em NativeEffects.h. A transferência do resultado usa COPY
+no dispositivo temporário do Krita, incluindo transparência, seleção e
+bloqueio alfa. Confirmar grava pixels na camada raster ativa. Cancelar
+descarta a prévia. As camadas de ajuste continuam com os sete tipos
+descritos acima.
+
+Os efeitos artísticos são aproximações locais. Aquarela simula manchas
+e granulação. Remover fundo compara cores dos cantos e percorre regiões
+conectadas à borda. Não faz segmentação semântica. Chuva desenha no
+quadro atual. Código QR usa texto UTF-8 em modo byte, versões 1 a 5,
+correção L, M ou H, margem de quatro módulos e tamanho limitado à camada.
+Use bom contraste e confira a leitura após exportar. A capacidade máxima
+é de 106 bytes ASCII em L, menor com ECI ou correção mais alta.
+
+O processamento síncrono usa a resolução raster até 8192 pixels por lado.
+Efeitos com muitas amostras podem demorar em obras grandes. O teste
+--native-smoke percorre o catálogo do painel, verifica alterações na
+prévia sem mudar a origem, cancela, aplica um ajuste de brilho com seleção,
+testa histórico e proteção alfa e gera filter-catalog.png.

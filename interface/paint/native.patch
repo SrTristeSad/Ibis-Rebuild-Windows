@@ -538,7 +538,7 @@
 -            QImage pixels(size,QImage::Format_ARGB32_Premultiplied);if(pixels.isNull())return {};
 +        bool failed=false;
 +        auto combined=paint::composeLayers(*doc,size,[&](const paint::Layer &layer)->QImage{
-+            const bool content=hasDrafts(layer.id)||shapes.contains(layer.id)||(showingEffect&&lassoPreview.contains(layer.id))||!rasterImage(layer.id).isNull()||(includeMaterials&&std::any_of(materialLayers.begin(),materialLayers.end(),[&](const auto& m){return m.layerId==layer.id;}));
++            const bool content=(showingEffect&&effectLayer==layer.id&&!effectPreview.isNull())||hasDrafts(layer.id)||shapes.contains(layer.id)||(showingEffect&&lassoPreview.contains(layer.id))||!rasterImage(layer.id).isNull()||(includeMaterials&&std::any_of(materialLayers.begin(),materialLayers.end(),[&](const auto& m){return m.layerId==layer.id;}));
 +            if(!content)return {};
 +            QImage pixels(size,QImage::Format_ARGB32_Premultiplied);
 +            if(pixels.isNull()){failed=true;return {};}
@@ -3841,7 +3841,155 @@
              }
          }else if(op==2){
              const int ow=document.width,oh=document.height;
-@@ -6112,6 +7941,42 @@
+@@ -5739,10 +7568,10 @@
+         auto* done=button("Concluir","check");l->addWidget(done,0,Qt::AlignRight);connectButton(done,[this]{closePanel();selectTool(lastQuickTool);});
+         showPanel("Conta-gotas",w,330);updateEyedropperSwatch();
+     }
+-    void buildEffectControls(QVBoxLayout* body,const QString& k,const QString& n){
++    void buildEffectControls(QVBoxLayout* body,const QString& k,const QString& n,std::function<void()> schedule){
+         auto slider=[&](QString id,QString title,int lo,int hi,int initial,QString unit){visualSlider(body,k+id,title,lo,hi,initial,unit);};
+         auto* form=new QFormLayout;body->addLayout(form);
+-        if(n=="Curvas de tom"){choice(form,k+"channel","Canal",{"RGB","Vermelho","Verde","Azul"});auto* graph=new CurveEditor;graph->setPoints(optionValues.value(k+"points",CurveEditor::linear()).toList());graph->changed=[this,k](QVariantList v){optionValues[k+"points"]=v;};body->addWidget(graph);return;}
++        if(n=="Curvas de tom"){choice(form,k+"channel","Canal",{"RGB","Vermelho","Verde","Azul"});auto* graph=new CurveEditor;graph->setPoints(optionValues.value(k+"points",CurveEditor::linear()).toList());graph->changed=[this,k,schedule](QVariantList v){optionValues[k+"points"]=v;schedule();};body->addWidget(graph);return;}
+         else if(n=="Equilíbrio de cores"){
+             slider("red","Ciano / vermelho",-100,100,0,"%");
+             slider("green","Magenta / verde",-100,100,0,"%");
+@@ -5788,7 +7617,7 @@
+         else if(n=="Mapa de degradê"){
+             slider("strength","Intensidade",0,100,50,"%");
+             colorField(form,k+"color0","Sombras");
+-            colorField(form,k+"color1","Luzes");
++            colorField(form,k+"color1","Luzes",Qt::white);
+         }
+         else if(n=="Níveis"){
+             slider("black","Entrada preta",0,254,0,"");
+@@ -5801,7 +7630,7 @@
+             slider("tolerance","Tolerância",0,100,50,"%");
+             slider("strength","Intensidade",0,100,50,"%");
+             colorField(form,k+"color0","Cor original");
+-            colorField(form,k+"color1","Nova cor");
++            colorField(form,k+"color1","Nova cor",Qt::white);
+         }
+         else if(n=="Zoom"){
+             slider("radius","Raio",1,200,8," px");
+@@ -5834,7 +7663,7 @@
+             slider("width","Espessura",1,100,3," px");
+             slider("outerWidth","Espessura externa",1,100,5," px");
+             colorField(form,k+"color0","Cor interna");
+-            colorField(form,k+"color1","Cor externa");
++            colorField(form,k+"color1","Cor externa",Qt::white);
+         }
+         else if(n=="Vitral"){
+             slider("size","Tamanho",1,200,20," px");
+@@ -5850,47 +7679,47 @@
+             slider("radius","Raio",1,200,8," px");
+             slider("strength","Intensidade",0,100,50,"%");
+             slider("alpha","Opacidade",0,100,100,"%");
+-            colorField(form,k+"color0","Cor");
++            colorField(form,k+"color0","Cor",Qt::white);
+         }
+         else if(n=="Brilho externo"){
+             slider("radius","Raio",1,200,8," px");
+             slider("strength","Intensidade",0,100,50,"%");
+             slider("alpha","Opacidade",0,100,100,"%");
+-            colorField(form,k+"color0","Cor");
++            colorField(form,k+"color0","Cor",Qt::white);
+         }
+         else if(n=="Chanfro interno"){
+             slider("width","Espessura",1,100,3," px");
+             slider("angle","Ângulo",-180,180,0,"°");
+             slider("strength","Intensidade",0,100,50,"%");
+-            colorField(form,k+"color0","Luz");
++            colorField(form,k+"color0","Luz",Qt::white);
+             colorField(form,k+"color1","Sombra");
+         }
+         else if(n=="Chanfro externo"){
+             slider("width","Espessura",1,100,3," px");
+             slider("angle","Ângulo",-180,180,0,"°");
+             slider("strength","Intensidade",0,100,50,"%");
+-            colorField(form,k+"color0","Luz");
++            colorField(form,k+"color0","Luz",Qt::white);
+             colorField(form,k+"color1","Sombra");
+         }
+         else if(n=="Relevo"){
+             slider("width","Espessura",1,100,3," px");
+             slider("angle","Ângulo",-180,180,0,"°");
+             slider("strength","Intensidade",0,100,50,"%");
+-            colorField(form,k+"color0","Luz");
++            colorField(form,k+"color0","Luz",Qt::white);
+             colorField(form,k+"color1","Sombra");
+         }
+         else if(n=="Alto-relevo"){
+             slider("width","Espessura",1,100,3," px");
+             slider("angle","Ângulo",-180,180,0,"°");
+             slider("strength","Intensidade",0,100,50,"%");
+-            colorField(form,k+"color0","Luz");
++            colorField(form,k+"color0","Luz",Qt::white);
+             colorField(form,k+"color1","Sombra");
+         }
+         else if(n=="Alto-relevo HQ"){
+             slider("width","Espessura",1,100,3," px");
+             slider("angle","Ângulo",-180,180,0,"°");
+             slider("strength","Intensidade",0,100,50,"%");
+-            colorField(form,k+"color0","Luz");
++            colorField(form,k+"color0","Luz",Qt::white);
+             colorField(form,k+"color1","Sombra");
+         }
+         else if(n=="Gota"){
+@@ -5923,13 +7752,13 @@
+             slider("density","Densidade",0,100,50,"%");
+             slider("centerX","Centro horizontal",0,100,50,"%");
+             slider("centerY","Centro vertical",0,100,50,"%");
+-            colorField(form,k+"color0","Cor");
++            colorField(form,k+"color0","Cor",Qt::white);
+         }
+         else if(n=="Degradê linear"){
+             slider("angle","Ângulo",-180,180,0,"°");
+             slider("alpha","Opacidade",0,100,100,"%");
+             colorField(form,k+"color0","Início");
+-            colorField(form,k+"color1","Fim");
++            colorField(form,k+"color1","Fim",Qt::white);
+         }
+         else if(n=="Degradê circular"){
+             slider("scale","Escala",1,200,100,"%");
+@@ -5937,7 +7766,7 @@
+             slider("centerX","Centro horizontal",0,100,50,"%");
+             slider("centerY","Centro vertical",0,100,50,"%");
+             colorField(form,k+"color0","Início");
+-            colorField(form,k+"color1","Fim");
++            colorField(form,k+"color1","Fim",Qt::white);
+         }
+         else if(n=="Degradê radial"){
+             slider("scale","Escala",1,200,100,"%");
+@@ -5945,7 +7774,7 @@
+             slider("centerX","Centro horizontal",0,100,50,"%");
+             slider("centerY","Centro vertical",0,100,50,"%");
+             colorField(form,k+"color0","Início");
+-            colorField(form,k+"color1","Fim");
++            colorField(form,k+"color1","Fim",Qt::white);
+         }
+         else if(n=="Linhas radiais"){
+             slider("density","Densidade",0,100,50,"%");
+@@ -5964,15 +7793,15 @@
+             slider("scale","Escala",1,200,100,"%");
+             slider("density","Densidade",0,100,50,"%");
+             slider("alpha","Opacidade",0,100,100,"%");
+-            colorField(form,k+"color0","Cor clara");
++            colorField(form,k+"color0","Cor clara",Qt::white);
+             colorField(form,k+"color1","Cor escura");
+         }
+         else if(n=="Código QR"){
+             slider("size","Tamanho",1,200,20," px");
+             colorField(form,k+"color0","Cor");
+-            colorField(form,k+"color1","Fundo");
++            colorField(form,k+"color1","Fundo",Qt::white);
+             choice(form,k+"correction","Correção",{"Baixa","Média","Alta"});
+-            auto* text=new QLineEdit(optionValues.value(k+"text").toString());form->addRow("Conteúdo",text);connect(text,&QLineEdit::textChanged,this,[this,k](const QString& v){optionValues[k+"text"]=v;});
++            auto* text=new QLineEdit(optionValues.value(k+"text").toString());form->addRow("Conteúdo",text);connect(text,&QLineEdit::textChanged,text,[this,k,schedule](const QString& v){optionValues[k+"text"]=v;schedule();});
+         }
+         else if(n=="Aquarela"){
+             slider("strength","Intensidade",0,100,50,"%");
+@@ -6112,6 +7941,58 @@
          }
          else {body->addWidget(label("Sem parâmetros adicionais.","muted"));}
      }
@@ -3853,22 +4001,38 @@
 +            if(commit)closePanel(true);
 +            return;
 +        }
++        auto warn=[&](const QString &reason){
++            if(filterControls)if(auto* label=filterControls->findChild<QLabel*>("effectFeedback")){
++                label->setText(reason);label->setVisible(!reason.isEmpty());
++                placeEditorOverlays();
++            }
++        };
++        warn({});
 +        const auto request=paintEffect(name,key,optionValues);
-+        if(!request){
-+            if(commit)notice("Este efeito ou modo ainda não está conectado ao Krita.");
-+            return;
-+        }
-+        if(!selectionRasterAvailable()||canvas->selectionLayerActive||activeRaster().isNull()||
++        const auto custom=catalogKind(name);
++        if(!request&&!custom){warn("Efeito desconhecido.");return;}
++        if(!selectionRasterAvailable()||canvas->selectionLayerActive||
 +            document.blocked(document.active)||!document.shown(document.active)){
-+            if(commit)notice("Use uma camada raster visível com pixels, sem bloqueios.");
++            warn("Escolha uma camada raster visível e desbloqueada.");
 +            return;
 +        }
-+        const auto base=activeRaster();
-+        const auto result=nativeRaster.filter(base,*request,canvas->selectionMask,document.get(document.active).alpha);
-+        if(result.isNull()){
-+            if(commit)notice("O Krita não conseguiu processar este filtro.");
-+            return;
++        const auto base=canvas->rasterForEdit(document.active);
++        const bool locked=document.get(document.active).alpha;
++        if(base.isNull()||base.width()>8192||base.height()>8192){
++            warn("A camada excede a memória disponível ou 8192 px por lado.");return;
 +        }
++        QImage result;
++        if(request)result=nativeRaster.filter(base,*request,canvas->selectionMask,locked);
++        else{
++            QVariantMap options;
++            for(auto it=optionValues.cbegin();it!=optionValues.cend();++it)
++                if(it.key().startsWith(key))options.insert(it.key().mid(key.size()),it.value());
++            QString reason;
++            const auto pixels=rebuild::effects::render(base,*custom,options,&reason);
++            if(pixels.isNull()){warn(reason.isEmpty()?"Não foi possível gerar o efeito.":reason);return;}
++            result=nativeRaster.filteredPixels(base,pixels,canvas->selectionMask,locked);
++        }
++        if(result.isNull()){warn("O motor não conseguiu aplicar o efeito.");return;}
 +        if(!commit){
 +            canvas->effectLayer=document.active;
 +            canvas->effectPreview=result;
@@ -3884,7 +4048,7 @@
      void filterPanel(){
          if(filterMode){closePanel();return;}
          if(!prefOn("saveFilter"))clearOptionPrefix("filter.");
-@@ -6135,7 +8000,7 @@
+@@ -6135,7 +8016,7 @@
          cancel->setObjectName("filterCancel");
          for(auto* b:{apply,reset,cancel}){b->setFixedSize(32,30);b->setMinimumSize(32,30);actions->addWidget(b);}
          actions->addStretch();
@@ -3893,7 +4057,7 @@
          connectButton(cancel,[this]{closePanel();});
          const QVector<QPair<QString,QStringList>> catalog={
              {"Ajustar cor",{"Brilho e contraste","Curvas de tom","Matiz, saturação e luminosidade","Equilíbrio de cores","Extrair linhas","Detectar contorno manuscrito","Detectar bordas","Alterar cor do desenho","Monocromático","Escala de cinza","Preto e branco","Posterizar","Inverter cores","Mapa de degradê","Níveis","Substituir cor"}},
-@@ -6180,7 +8045,17 @@
+@@ -6180,17 +8061,42 @@
              int c=item->data(Qt::UserRole).toInt();QString category=c==0?"Cor":c==8?"Molduras":catalog[c].first;
              return "filter."+category+"."+item->text()+".";
          };
@@ -3911,11 +4075,24 @@
              replaceVisualBody(params);if(index<0)return;
              const QString n=list->item(index)->text();const QString k=keyFor(list->item(index));
              auto* child=block("panel");auto* body=col(child,0,6);pl->addWidget(child);body->addWidget(label(n,"section"));
-@@ -6191,6 +8066,12 @@
++            if(n=="Remover fundo"||n=="Aquarela"){
++                auto* info=label(n=="Remover fundo"?"Remove cores de fundo conectadas às bordas. Processamento local, sem IA.":"Efeito local de aquarela, sem IA.","muted");
++                info->setWordWrap(true);body->addWidget(info);
++            }
++            if(n=="Chuva")body->addWidget(label("Aplica a chuva ao quadro atual.","muted"));
+             if(n=="Original"){adjustment->layout()->activate();placeEditorOverlays();return;}
+             if(n=="Brilho e contraste"){visualSlider(body,k+"brightness","Brilho",-100,100,0);visualSlider(body,k+"contrast","Contraste",-100,100,0);}
+             else if(n=="Matiz, saturação e luminosidade"){visualSlider(body,k+"hue","Matiz",-180,180,0,"°");visualSlider(body,k+"sat","Saturação",-100,100,0);visualSlider(body,k+"light","Luminosidade",-100,100,0);}
+             else if(n=="Tabela"){visualSlider(body,k+"cols","Colunas",1,50,2);visualSlider(body,k+"rows","Linhas",1,50,2);visualSlider(body,k+"line","Borda",0,100,3," px");visualSlider(body,k+"gap","Espaço",0,500,10," px");visualSlider(body,k+"margin","Margem",0,500,10," px");}
              else if(n=="Gaussiano"||n=="Mosaico"){visualSlider(body,k+"radius",n=="Mosaico"?"Tamanho":"Raio",1,100,8," px");}
              else if(n=="Sombra projetada"){visualSlider(body,k+"radius","Raio",0,100,8," px");visualSlider(body,k+"distance","Distância",0,100,8," px");visualSlider(body,k+"angle","Ângulo",-180,180,45,"°");auto* f=new QFormLayout;body->addLayout(f);colorField(f,k+"color","Cor");visualSlider(body,k+"alpha","Opacidade",0,100,75,"%");}
-             else buildEffectControls(body,k,n);
+-            else buildEffectControls(body,k,n);
++            else buildEffectControls(body,k,n,[delay]{delay->start(150);});
++            auto* feedback=label("","muted");feedback->setObjectName("effectFeedback");
++            feedback->setWordWrap(true);feedback->hide();body->addWidget(feedback);
 +            auto schedule=[delay]{delay->start(150);};
++            for(auto* color:child->findChildren<QPushButton*>())
++                connect(color,&QPushButton::clicked,delay,schedule);
 +            for(auto* spin:child->findChildren<QSpinBox*>())
 +                connect(spin,&QSpinBox::valueChanged,delay,schedule);
 +            for(auto* combo:child->findChildren<QComboBox*>())
@@ -3924,7 +4101,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6245,6 +8126,2318 @@
+@@ -6245,6 +8151,2398 @@
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
          restoreBrushCollections(prefs.value("brushCollections").toList());loadColorLibrary();applyPreferences();updateShapeQuick(std::clamp(optionValues.value("shape.type",0).toInt(),0,int(shapeNames().size())-1));galleryAutosave.setSingleShot(true);galleryAutosave.setInterval(400);connect(&galleryAutosave,&QTimer::timeout,this,[this]{saveGallery();});loadGallery();loadMaterialLibrary();galleryReady=true;editorAutosave.setInterval(60000);connect(&editorAutosave,&QTimer::timeout,this,[this]{if(pages->currentWidget()==editor)saveGallery();});if(persistentSession())editorAutosave.start();refreshGallery();qApp->installEventFilter(this);
      }
@@ -6238,12 +6415,92 @@
 +            closePanel();
 +            fprintf(stderr,"PASS nested folders and live adjustments: native pixels, dialog, cancel, history, reopen, isolation, locks, duplicate and ungroup\n");
 +        }
++        {
++            const auto savedOptions=optionValues;
++            openDocument(gallery.add(L"Catálogo de filtros",false,96,96));
++            QApplication::processEvents();
++            auto fixture=emptySelectionMask({96,96});
++            {QPainter p(&fixture);
++                QLinearGradient g(0,0,96,64);g.setColorAt(0,Qt::white);g.setColorAt(.5,QColor("#bc4828"));g.setColorAt(1,QColor("#164997"));
++                p.fillRect(fixture.rect(),g);p.fillRect(8,9,24,52,Qt::black);
++                p.fillRect(64,38,26,36,Qt::white);p.setCompositionMode(QPainter::CompositionMode_Clear);
++                p.fillRect(32,62,31,28,Qt::transparent);}
++            saveSelectionRaster(fixture);resetHistory();
++            filterPanel();
++            auto* grid=filterCatalog->findChild<QListWidget*>("effectGrid");
++            if(!grid)return nativeFailure(__LINE__);
++            for(auto *tab:filterCatalog->findChildren<QPushButton*>("effectTab"))
++                if(tab->text()=="Todos"){tab->click();break;}
++            if(grid->count()!=77)return nativeFailure(__LINE__);
++            QImage sheet(10*96,8*96,QImage::Format_RGB32);sheet.fill(QColor("#737d89"));
++            QPainter montage(&sheet);
++            int customCount=0;
++            for(int i=1;i<grid->count();++i){
++                grid->setCurrentRow(i);
++                const QString name=grid->item(i)->text();
++                const QString prefix="filter.audit.";
++                clearOptionPrefix(prefix);
++                if(name=="Brilho e contraste")optionValues[prefix+"brightness"]=25;
++                if(name=="Curvas de tom")optionValues[prefix+"points"]=QVariantList{QVariant(QVariantList{0.,1.}),QVariant(QVariantList{1.,0.})};
++                if(name=="Matiz, saturação e luminosidade")optionValues[prefix+"hue"]=60;
++                if(name=="Equilíbrio de cores")optionValues[prefix+"blue"]=55;
++                if(name=="Níveis")optionValues[prefix+"gamma"]=180;
++                if(name=="Rotação"||name=="Redemoinho")optionValues[prefix+"angle"]=100;
++                if(name=="Código QR")optionValues[prefix+"text"]="SrTriste";
++                if(name=="Translúcido")optionValues[prefix+"alpha"]=55;
++                if(!paintEffect(name,prefix,optionValues))++customCount;
++                processEffect(name,prefix,false);
++                auto preview=canvas->effectPreview;
++                if(preview.size()!=fixture.size()||preview==fixture||activeRaster()!=fixture){
++                    fprintf(stderr,"Catalog failure %d: %s, preview %d x %d\n",i,qPrintable(name),preview.width(),preview.height());
++                    return nativeFailure(__LINE__);
++                }
++                montage.drawImage(QPoint((i-1)%10*96,(i-1)/10*96),preview);
++            }
++            montage.end();
++            if(customCount!=69)return nativeFailure(__LINE__);
++            const auto dir=qEnvironmentVariable("PAINT_CAPTURE_DIR");
++            if(!dir.isEmpty())sheet.save(dir+"/filter-catalog.png");
++            auto* cancel=filterControls->findChild<QToolButton*>("filterCancel");
++            if(!cancel)return nativeFailure(__LINE__);
++            cancel->click();
++            if(filterMode||!canvas->effectPreview.isNull()||activeRaster()!=fixture||!undoHistory.empty())
++                return nativeFailure(__LINE__);
++            auto mask=emptySelectionMask({96,96});
++            {QPainter p(&mask);p.fillRect(0,0,48,96,Qt::white);}
++            canvas->setSelection(mask);resetHistory();
++            filterPanel();
++            grid=filterCatalog->findChild<QListWidget*>("effectGrid");
++            for(auto *tab:filterCatalog->findChildren<QPushButton*>("effectTab"))
++                if(tab->text()=="Todos"){tab->click();break;}
++            auto items=grid->findItems("Brilho e contraste",Qt::MatchExactly);
++            if(items.isEmpty())return nativeFailure(__LINE__);
++            grid->setCurrentItem(items.first());
++            auto* bright=filterControls->findChild<QSpinBox*>("visualValue");
++            auto* apply=filterControls->findChild<QToolButton*>("filterApply");
++            if(!bright||!apply)return nativeFailure(__LINE__);
++            bright->setValue(40);
++            processEffect("Brilho e contraste","filter.Cor.Brilho e contraste.",false);
++            const auto brighter=canvas->effectPreview;
++            if(brighter.isNull()||brighter.pixelColor(20,30).red()<90||
++               brighter.pixel(77,30)!=fixture.pixel(77,30))return nativeFailure(__LINE__);
++            apply->click();
++            if(filterMode||activeRaster()!=brighter||canvas->selectionMask!=mask)return nativeFailure(__LINE__);
++            stepHistory(false);if(activeRaster()!=fixture)return nativeFailure(__LINE__);
++            stepHistory(true);if(activeRaster()!=brighter)return nativeFailure(__LINE__);
++            canvas->setSelection({});document.get(document.active).alpha=true;
++            filterPanel();processEffect("Degradê linear","filter.audit.",false);
++            if(canvas->effectPreview.isNull()||canvas->effectPreview.pixelColor(42,70).alpha()!=0)
++                return nativeFailure(__LINE__);
++            closePanel();optionValues=savedOptions;
++            fprintf(stderr,"PASS filter catalog: 76 distinct entries, 69 new adapter routes, preview, cancel, selection, apply, alpha lock and history\n");
++        }
 +        return true;
 +    }
      bool capture(const QString& path){
          colorTestMode=true;
          resize(1280,820);toolPosition=0;updateRail();
-@@ -7068,6 +11261,7 @@
+@@ -7068,6 +11366,7 @@
  };
  
  int main(int argc,char** argv){
@@ -6251,7 +6508,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +11476,15 @@
+@@ -7282,6 +11581,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();

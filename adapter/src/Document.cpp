@@ -3089,6 +3089,13 @@ bool Document::pastePixels(const QImage &pixels,QPoint placement,const QString &
     return true;
 }
 bool Document::compositePixels(const QImage &pixels,QPoint placement,int opacity) {
+    return transferPixels(pixels,placement,opacity,false);
+}
+bool Document::replaceFilteredPixels(const QImage &pixels) {
+    if (pixels.size()!=d->image->bounds().size()) return false;
+    return transferPixels(pixels,{},100,true);
+}
+bool Document::transferPixels(const QImage &pixels,QPoint placement,int opacity,bool replace) {
     if (pixels.isNull() || pixels.width()>8192 || pixels.height()>8192 ||
         opacity<0 || opacity>100 || !d->paintable(d->active) ||
         qAbs(qint64(placement.x()))>65536 || qAbs(qint64(placement.y()))>65536) return false;
@@ -3102,13 +3109,21 @@ bool Document::compositePixels(const QImage &pixels,QPoint placement,int opacity
     KisPaintDeviceSP source=new KisPaintDevice(destination->colorSpace());
     source->convertFromQImage(pixels.copy(area.translated(-placement)),nullptr,area.x(),area.y());
     KisTransaction transaction(destination);
-    KisPainter painter(destination,d->selection);
-    painter.setCompositeOpId(COMPOSITE_OVER);
+    KisSelectionSP mask=d->selection;
+    const auto flags=node->channelLockFlags();
+    // Native fast COPY without a mask skips locked channels.
+    if (replace && !mask && !flags.isEmpty() && flags.count(true)!=flags.size()) {
+        mask=new KisSelection();
+        mask->pixelSelection()->select(area);
+        mask->updateProjection();
+    }
+    KisPainter painter(destination,mask);
+    painter.setCompositeOpId(replace?COMPOSITE_COPY:COMPOSITE_OVER);
     painter.setOpacityF(opacity/100.0);
     painter.setChannelFlags(node->channelLockFlags());
     painter.bitBlt(area.topLeft(),source,area);
     painter.end();
-    d->record("Composite pixels",{},{},transaction.endAndTake());
+    d->record(replace?"Filter pixels":"Composite pixels",{},{},transaction.endAndTake());
     node->setDirty(area);
     d->image->waitForDone();
     return true;

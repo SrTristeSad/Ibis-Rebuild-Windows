@@ -402,6 +402,8 @@ public:
     bool pastePixels(const QImage &pixels,QPoint placement,const QString &name);
     // Composite a raster into the existing active layer, without creating a
     // new layer or changing its metadata. Honors selection and alpha lock.
+    // Replace, including transparent pixels, through the native selection and channel locks.
+    bool replaceFilteredPixels(const QImage &pixels);
     bool compositePixels(const QImage &pixels,QPoint placement={},int opacity=100);
     // Synchronous native filter execution. Preview returns the merged image
     // without mutating the document. Null image/false means invalid request.
@@ -429,6 +431,7 @@ public:
     static bool hasRecovery(const QString &projectPath);
     static bool discardRecovery(const QString &projectPath, QString *error = nullptr);
 private:
+    bool transferPixels(const QImage &pixels,QPoint placement,int opacity,bool replace);
     bool selectPath(const QPainterPath &path, const QString &label, const SelectionOptions &options);
     bool selectColorInternal(const QPoint &seed, int tolerance, bool sampleMerged,
                              const SelectionOptions &options, bool contiguous);

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-add_library(rebuild_adapter STATIC src/Document.cpp src/ProjectFormat.cpp src/ImageFormat.cpp)
+add_library(rebuild_adapter STATIC src/CatalogFilter.cpp src/Document.cpp src/ProjectFormat.cpp src/ImageFormat.cpp)
 target_compile_features(rebuild_adapter PUBLIC cxx_std_17)
 # Reuse the unmodified native brush-mask compositor as a private rendering
 # component. It lives under libs/ui, but has no window/tool dependencies.

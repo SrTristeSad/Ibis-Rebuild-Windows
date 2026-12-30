@@ -195,6 +195,10 @@ public:
             return doc.transformActivePixels(delta,horizontal?-1:1,horizontal?1:-1);
         });
     }
+    QImage filteredPixels(const QImage &base,const QImage &pixels,const QImage &mask,bool locked){
+        if(pixels.isNull()||pixels.size()!=base.size())return {};
+        return apply(base,mask,[&](auto &doc){return doc.replaceFilteredPixels(pixels);},locked);
+    }
     QImage filter(const QImage &base,const rebuild::FilterRequest &request,const QImage &mask={},bool alphaLocked=false){
         return apply(base,mask,[&](auto &doc){return doc.applyFilter(request);},alphaLocked);
     }
