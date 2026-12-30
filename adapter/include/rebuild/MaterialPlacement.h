@@ -5,6 +5,8 @@
 #include <QPolygonF>
 #include <QVector>
 #include <algorithm>
+#include <cmath>
+#include <QtMath>
 
 namespace rebuild {
 // Shared by the editable preview, the saved project and layer rasterization.
@@ -14,7 +16,24 @@ struct MaterialPlacement {
     bool repeat=false,smooth=true,allowScale=true,allowRotate=true,visible=true;
     QVector<QPointF> points;
     QSizeF physicalSize; // optional preview-only extent in document coordinates
-    QTransform affine()const{QTransform t;t.translate(center.x(),center.y());t.rotate(angle);t.scale(scale,scale);return t;}
+    // Stretch/shear of the tile in local coordinates. Keep it separate
+    // from the user's rotation and scale so both handles remain usable.
+    QTransform basis;
+    QTransform affine()const{
+        QTransform t;t.translate(center.x(),center.y());t.rotate(angle);t.scale(scale,scale);
+        return basis*t;
+    }
+    void mapCanvas(const QTransform &mapping){
+        const QTransform linear(mapping.m11(),mapping.m12(),mapping.m21(),mapping.m22(),0,0);
+        const auto m=affine()*linear;
+        center=mapping.map(center);
+        for(auto &p:points)p=mapping.map(p);
+        if(linear.isIdentity())return;
+        angle=qRadiansToDegrees(std::atan2(m.m12(),m.m11()));
+        scale=std::clamp(std::sqrt(std::abs(m.determinant())),.01,100.);
+        QTransform controls;controls.rotate(angle);controls.scale(scale,scale);
+        basis=QTransform(m.m11(),m.m12(),m.m21(),m.m22(),0,0)*controls.inverted();
+    }
     QRectF sourceRect()const{const QSizeF size=physicalSize.isValid()&&!physicalSize.isEmpty()?physicalSize:QSizeF(image.size());return QRectF(-size.width()/2,-size.height()/2,size.width(),size.height());}
     void resetPoints(){
         points.clear();const int nx=mode==1?1:meshX,ny=mode==1?1:meshY;const auto r=sourceRect();const auto t=affine();

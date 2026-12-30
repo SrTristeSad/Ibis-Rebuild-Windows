@@ -254,7 +254,7 @@ aprovação dos fluxos de uso pelo criador.
 ## Próximos passos
 
 A meta é paridade de fluxo, não reprodução visual de outra aplicação.
-Ainda faltam máscaras permanentes por quadro, inserção/exclusão de nós em curvas existentes, tempo de produção/estatísticas na biblioteca, exclusão definitiva opcional com confirmação (a lixeira atual é não destrutiva), DPI persistente e recuperação de sessões nunca salvas, alças de tangente e malha de densidade configurável, prévia econômica em telas
+Ainda faltam máscaras permanentes por quadro, inserção/exclusão de nós em curvas existentes, tempo de produção/estatísticas na biblioteca, exclusão definitiva opcional com confirmação (a lixeira atual é não destrutiva), recuperação de sessões nunca salvas, alças de tangente e malha de densidade configurável, prévia econômica em telas
 grandes para transformação, presets que exigem recursos de tela e preenchimento de forma por padrão, editor de curvas de sensor completo, atalhos configuráveis, ajustes de ergonomia e teste físico com
 mesa digitalizadora no Windows. A CI pode montar um ZIP portátil e um instalador de desenvolvimento, com teste de execução fora do prefixo MSYS2.
 
@@ -897,3 +897,23 @@ em camadas raster, materiais ou formas vetoriais, conforme indicado.
 O teste --native-smoke verifica a inserção em perspectiva, o arquivo PNG
 reaberto, seleção, bloqueios, conversão de materiais e formas, os dois
 modos de remoção do branco e a recuperação dos objetos pelo histórico.
+
+### Tela, materiais repetidos e resolução de impressão
+
+Tamanho da tela, Recortar, Redimensionar, Girar e Espelhar compartilham
+o mapeamento de camadas e seleção do adaptador CanvasGeometry. As imagens
+e a máscara são preparadas antes da troca de dimensões. Vizinho mais
+próximo mantém blocos de pixels, Média de cores suaviza os eixos reduzidos
+e Bilinear interpola a imagem. A máscara conserva o limite de 2048 pixels
+no maior eixo.
+
+Desmarcar Manter proporção permite esticar uma textura repetida, mesmo
+girada. O material mantém sua imagem original, a repetição e as alças.
+A base de transformação adicional fica no projeto. Projetos anteriores
+usam a base identidade. A resolução em DPI também é salva e recuperada
+pelo histórico, com padrão de 300 quando ausente. O PNG da camada recebe
+a mesma resolução da obra. A restrição de dimensões fixas das animações
+continua em vigor.
+
+O --native-smoke aciona o painel, verifica as posições da textura, as
+camadas e a seleção, relê o projeto e o PNG e testa desfazer e refazer.
