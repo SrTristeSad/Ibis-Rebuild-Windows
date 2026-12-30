@@ -19,4 +19,8 @@ enum class Kind {
     Ripple, Swirl, Polar, Table, Frame, Rain,
 };
 QImage render(const QImage &source,Kind kind,const QVariantMap &settings,QString *error=nullptr);
+// Empty on success. Layout constraints use document pixels even for thumbnails.
+QString adjustmentError(Kind kind,const QVariantMap &settings,QSize documentSize);
+QImage renderAdjustment(const QImage &projection,Kind kind,QVariantMap settings,
+                        int opacity,QSize documentSize);
 }

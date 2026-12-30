@@ -118,20 +118,36 @@ std::array<double,256> toneCurve(const QVariantList &points){
     }
     return table;
 }
-QImage pattern(const QImage &source,K kind,const Settings &s,QString *error){
+QString checkLayout(K kind,const Settings &s,QSize size,Qr &qr){
+    if(kind==K::QrCode){
+        const auto text=s.map.value("text").toString().toUtf8();
+        if(!qr.encode(text.toStdString(),s.get("correction",0,0,2)))
+            return "Digite um conteúdo curto para o QR ou reduza a correção.";
+        if(std::min(size.width(),size.height())<qr.size+8)
+            return "A camada é pequena para o código QR.";
+    }else if(kind==K::Table){
+        const int margin=s.get("margin",10,0,500),gap=s.get("gap",10,0,500);
+        if(size.width()<=2*margin+gap*(s.get("cols",2,1,50)-1)||
+           size.height()<=2*margin+gap*(s.get("rows",2,1,50)-1))
+            return "Reduza as margens ou o espaçamento da tabela.";
+    }
+    return {};
+}
+QImage pattern(const QImage &source,K kind,const Settings &s,QString *error,QSize layoutSize={}){
+    if(layoutSize.isEmpty())layoutSize=source.size();
+    Qr qr;
+    const auto reason=checkLayout(kind,s,layoutSize,qr);
+    if(!reason.isEmpty()){
+        if(error)*error=reason;
+        return {};
+    }
     QImage out=source.copy();if(out.isNull())return {};
     QPainter painter(&out);
-    const int w=out.width(),h=out.height();
+    const int w=layoutSize.width(),h=layoutSize.height();
+    painter.scale(double(out.width())/w,double(out.height())/h);
     const auto first=s.color("color0",Qt::black),second=s.color("color1",Qt::white);
     if(kind==K::QrCode){
-        Qr qr;
-        const auto text=s.map.value("text").toString().toUtf8();
-        if(!qr.encode(text.toStdString(),s.get("correction",0,0,2))){
-            if(error)*error="Digite um conteúdo curto para o QR ou reduza a correção.";
-            return {};
-        }
         const int step=std::min(s.get("size",20,1,200),std::min(w,h)/(qr.size+8));
-        if(!step){if(error)*error="A camada é pequena para o código QR.";return {};}
         const int side=step*(qr.size+8),x0=(w-side)/2,y0=(h-side)/2;
         painter.fillRect(x0,y0,side,side,QColor::fromRgba(second.rgba()));
         for(int y=0;y<qr.size;y++)for(int x=0;x<qr.size;x++)if(qr.cells[y*qr.size+x])
@@ -140,7 +156,6 @@ QImage pattern(const QImage &source,K kind,const Settings &s,QString *error){
         int cols=s.get("cols",2,1,50),rows=s.get("rows",2,1,50);
         int margin=s.get("margin",10,0,500),gap=s.get("gap",10,0,500),line=s.get("line",3);
         double cw=(w-2.*margin-gap*(cols-1))/cols,ch=(h-2.*margin-gap*(rows-1))/rows;
-        if(cw<=0||ch<=0){if(error)*error="Reduza as margens ou o espaçamento da tabela.";return {};}
         painter.setPen(QPen(Qt::black,line));
         if(line)for(int j=0;j<rows;j++)for(int i=0;i<cols;i++)
             painter.drawRect(QRectF(margin+i*(cw+gap),margin+j*(ch+gap),cw,ch));
@@ -226,9 +241,8 @@ static std::vector<float> distances(const QImage &image){
     }
     return field;
 }
-QImage render(const QImage &source,Kind kind,const QVariantMap &settings,QString *error){
+static QImage renderProjection(const QImage &source,Kind kind,const QVariantMap &settings,QString *error){
     if(error)error->clear();
-    if(source.isNull()||source.width()>8192||source.height()>8192)return {};
     const Settings s{settings};
     const auto src=source.convertToFormat(QImage::Format_ARGB32);
     if(src.isNull())return {};
@@ -541,5 +555,56 @@ QImage render(const QImage &source,Kind kind,const QVariantMap &settings,QString
         if(kind==K::Dither){row.swap(next);std::fill(next.begin(),next.end(),0.);}
     }
     return result;
+}
+
+QImage render(const QImage &source,Kind kind,const QVariantMap &settings,QString *error){
+    if(source.isNull()||source.width()>8192||source.height()>8192)return {};
+    return renderProjection(source,kind,settings,error);
+}
+
+QString adjustmentError(Kind kind,const QVariantMap &settings,QSize documentSize){
+    Qr qr;
+    return checkLayout(kind,Settings{settings},documentSize,qr);
+}
+
+QImage renderAdjustment(const QImage &projection,Kind kind,QVariantMap settings,
+                        int opacity,QSize documentSize){
+    if(projection.isNull()||documentSize.isEmpty()||opacity<=0)return projection;
+    if(projection.width()>16384||projection.height()>16384||
+       qint64(projection.width())*projection.height()>64000000)return {};
+    QImage filtered;
+    if(kind==K::Table||kind==K::QrCode){
+        QString error;
+        filtered=pattern(projection,kind,Settings{settings},&error,documentSize);
+        // A crop can make an existing layout too large. Keep its editable
+        // settings and the rest of the stack visible until it fits again.
+        if(!error.isEmpty())return projection;
+    }else{
+        const double scale=std::min({1.,double(projection.width())/documentSize.width(),
+                                        double(projection.height())/documentSize.height()});
+        if(scale<1.){
+            auto resize=[&](const QString &key,int fallback){
+                const int n=settings.value(key,fallback).toInt();
+                if(n>0)settings[key]=std::max(1,qRound(n*scale));
+            };
+            resize("radius",8);resize("distance",kind==K::Shadow?8:12);
+            resize("width",3);resize("outerWidth",5);resize("size",20);
+        }
+        filtered=renderProjection(projection,kind,settings,nullptr);
+    }
+    if(filtered.isNull())return {};
+    filtered.convertTo(QImage::Format_ARGB32_Premultiplied);
+    if(opacity>=100||filtered.isNull())return filtered;
+    // Interpolate all four premultiplied channels. Source-over would keep
+    // opaque input opaque for effects such as background removal.
+    const auto base=projection.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if(base.isNull())return {};
+    for(int y=0;y<base.height();++y){
+        const auto *src=base.constScanLine(y);
+        auto *dst=filtered.scanLine(y);
+        for(int i=0;i<4*base.width();++i)
+            dst[i]=(src[i]*(100-opacity)+dst[i]*opacity+50)/100;
+    }
+    return filtered;
 }
 } // namespace rebuild::effects

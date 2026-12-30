@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "model.hpp"
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QColor>
 
 namespace paint {
 // Stable IDs, in bottom-to-top postorder. A folder immediately follows
@@ -9,11 +12,43 @@ struct LayerDocument : Document {
     struct Adjustment {
         enum Kind { None,Invert,Gray,Threshold,Posterize,Blur,Pixelize,Sharpen };
         int kind=None,value=0;
-        static int initial(int k){return k==Threshold?128:k==Posterize?5:k>=Blur?8:0;}
-        static int minimum(int k){return k==Posterize?2:k>=Blur?1:0;}
-        static int maximum(int k){return k==Threshold?255:k==Posterize?32:k==Sharpen?50:k>=Blur?100:0;}
-        bool valid()const{return kind>=None&&kind<=Sharpen&&value>=minimum(kind)&&value<=maximum(kind);}
-        bool operator==(const Adjustment &b)const{return kind==b.kind&&value==b.value;}
+        static constexpr int LastEffect=76;
+        QJsonObject parameters;
+        static int initial(int k){return k==Threshold?128:k==Posterize?5:k>=Blur&&k<=Sharpen?8:0;}
+        static int minimum(int k){return k==Posterize?2:k>=Blur&&k<=Sharpen?1:0;}
+        static int maximum(int k){return k==Threshold?255:k==Posterize?32:k==Sharpen?50:k>=Blur&&k<=Pixelize?100:0;}
+        bool valid()const{
+            if(kind<None||kind>LastEffect||value<minimum(kind)||value>maximum(kind))return false;
+            if(kind<=Sharpen)return parameters.isEmpty();
+            if(parameters.size()>24)return false;
+            for(auto it=parameters.begin();it!=parameters.end();++it){
+                const auto key=it.key();
+                const QJsonValue v=it.value();
+                if(key=="points"){
+                    const auto points=v.toArray();
+                    if(points.size()<2||points.size()>21)return false;
+                    double last=-1;
+                    for(const auto &point:points){
+                        const auto xy=point.toArray();
+                        if(xy.size()!=2)return false;
+                        double x=xy[0].toDouble(-1),y=xy[1].toDouble(-1);
+                        if((last<0?x!=0:x<=last)||x>1||y<0||y>1)return false;
+                        last=x;
+                    }
+                    if(last!=1)return false;
+                }else if(key=="color"||key=="color0"||key=="color1"){
+                    const auto color=v.toString();
+                    if(color.size()!=9||!color.startsWith('#')||!QColor(color).isValid())return false;
+                }else if(key=="text"){
+                    if(!v.isString()||v.toString().toUtf8().size()>106)return false;
+                }else if(key.size()>32||key.isEmpty()||key.contains('.')||
+                         v.toInt(501)>500||v.toInt()<-180)return false;
+            }
+            return true;
+        }
+        bool operator==(const Adjustment &b)const{
+            return kind==b.kind&&value==b.value&&parameters==b.parameters;
+        }
     };
     std::map<int,int> parents;
     std::map<int,Adjustment> adjustments;

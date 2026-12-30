@@ -963,13 +963,27 @@ Use o botão de ajuste para criar ou reabrir o editor. A prévia usa uma
 cópia temporária da obra. Cancelar não grava mudanças. A intensidade
 corresponde à opacidade. Inverter cores, Escala de cinza, Preto e branco,
 Posterizar, Gaussiano, Mosaico e Nitidez usam o adaptador nativo.
-A camada de ajuste não usa a seleção como máscara permanente.
+O seletor Todos inclui ainda os outros 69 efeitos do catálogo raster,
+agrupados nas mesmas dez categorias. Use Redefinir para voltar aos
+valores iniciais do filtro e à intensidade de 100%. Os sete primeiros
+mantêm os controles originais. As variantes por canal, difusão de erro
+e nitidez acima de 50 px continuam no painel raster.
+
+Cada camada guarda o ID estável do efeito e os parâmetros em effectOptions,
+incluindo cores ARGB, pontos de curva e conteúdo de QR. A composição usa
+apenas a projeção temporária e interpola também o alfa pela intensidade.
+A seleção não vira máscara permanente. Miniaturas são aproximações em
+escala reduzida. Se um recorte impedir o encaixe de um QR ou de uma tabela,
+o ajuste fica sem efeito até que caiba novamente. Reabra o ajuste para
+ver o aviso e editar as configurações.
 Projetos antigos carregam camadas sem pai na raiz e ajustes sem parâmetros
 ficam inativos até a primeira configuração.
 
 O teste --native-smoke verifica o editor, aplicação, cancelamento, isolamento
 da pasta, atualização ao repintar a origem, histórico, reabertura, duplicação,
-bloqueio, recolhimento e desagrupamento.
+bloqueio, recolhimento e desagrupamento. Também percorre os 69 efeitos
+adicionais, serializa e reabre cada projeto, compara a imagem composta
+e confere se ocultar a camada recupera os pixels de origem.
 
 ### Catálogo raster completo
 
@@ -980,8 +994,8 @@ algoritmos locais em adapter/src/CatalogFilter.cpp. A interface traduz os
 nomes para tipos em NativeEffects.h. A transferência do resultado usa COPY
 no dispositivo temporário do Krita, incluindo transparência, seleção e
 bloqueio alfa. Confirmar grava pixels na camada raster ativa. Cancelar
-descarta a prévia. As camadas de ajuste continuam com os sete tipos
-descritos acima.
+descarta a prévia. Para manter a edição reversível após salvar, crie
+uma camada de ajuste no painel Camadas.
 
 Os efeitos artísticos são aproximações locais. Aquarela simula manchas
 e granulação. Remover fundo compara cores dos cantos e percorre regiões

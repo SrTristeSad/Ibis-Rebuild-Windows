@@ -2,6 +2,7 @@
 #pragma once
 #include "LayerDocument.h"
 #include "NativeRaster.h"
+#include "NativeEffects.h"
 #include "layer_blend_qt.hpp"
 #include <functional>
 
@@ -10,13 +11,34 @@ using Adjustment=LayerDocument::Adjustment;
 inline QString adjustmentName(int kind){
     static const QStringList names={"Sem ajuste","Inverter cores","Escala de cinza",
         "Preto e branco","Posterizar","Gaussiano","Mosaico","Nitidez"};
-    return names.value(kind);
+    if(kind<=Adjustment::Sharpen)return names.value(kind);
+    for(const auto &item:catalogEntries())if(item.adjustmentId==kind)return item.name;
+    return {};
+}
+inline QJsonObject packOptions(QVariantMap options){
+    for(auto it=options.begin();it!=options.end();++it)
+        if(it.value().metaType().id()==QMetaType::QColor)
+            it.value()=it.value().value<QColor>().name(QColor::HexArgb);
+    return QJsonObject::fromVariantMap(options);
+}
+inline QVariantMap unpackOptions(const QJsonObject &parameters){
+    auto options=parameters.toVariantMap();
+    for(auto it=options.begin();it!=options.end();++it)
+        if(it.key()=="color"||it.key()=="color0"||it.key()=="color1")
+            it.value()=QColor(it.value().toString());
+    return options;
 }
 
 // Evaluate only a temporary projection. Reuse the native adapter and its
 // parameter bounds, never the working document or the artist's selection.
-inline QImage adjusted(const QImage &input,Adjustment a,int opacity,double scale){
+inline QImage adjusted(const QImage &input,const Adjustment &a,int opacity,double scale,QSize documentSize={}){
     if(input.isNull()||!a.kind||!opacity)return input;
+    if(a.kind>Adjustment::Sharpen){
+        for(const auto &item:catalogEntries())if(item.adjustmentId==a.kind)
+            return rebuild::effects::renderAdjustment(input,item.kind,unpackOptions(a.parameters),
+                                                      opacity,documentSize.isEmpty()?input.size():documentSize);
+        return {};
+    }
     rebuild::FilterRequest request;
     request.intensity=opacity;
     const int radius=std::max(1,qRound(a.value*scale));
@@ -66,8 +88,16 @@ QImage composeLayers(const LayerDocument &doc,QSize size,Draw draw){
         for(const auto *item:children[parent]){
             const auto &l=*item;
             if(l.kind==AdjustmentLayer){
-                if(l.visible&&l.opacity&&!combined.isNull()){
-                    auto changed=adjusted(combined,doc.adjustment(l.id),l.opacity,scale);
+                if(l.visible&&l.opacity){
+                    const auto effect=doc.adjustment(l.id);
+                    if(combined.isNull()){
+                        if(effect.kind<=Adjustment::Sharpen)continue;
+                        // Generators such as gradients can paint on transparent input.
+                        combined=QImage(size,QImage::Format_ARGB32_Premultiplied);
+                        if(combined.isNull()){ok=false;return QImage();}
+                        combined.fill(Qt::transparent);
+                    }
+                    auto changed=adjusted(combined,effect,l.opacity,scale,{doc.width,doc.height});
                     if(changed.isNull()){ok=false;return QImage();}
                     combined=std::move(changed);
                 }
