@@ -1025,3 +1025,32 @@ Efeitos com muitas amostras podem demorar em obras grandes. O teste
 --native-smoke percorre o catálogo do painel, verifica alterações na
 prévia sem mudar a origem, cancela, aplica um ajuste de brilho com seleção,
 testa histórico e proteção alfa e gera filter-catalog.png.
+
+### Retícula por camada
+
+Em Camadas, selecione uma camada raster, vetorial, de texto ou uma pasta e
+clique em Retícula abaixo da prévia. Escolha pontos, quadrados, linhas ou
+linhas cruzadas. A faixa sob a imagem mostra o padrão em tamanho real
+sobre uma escala de cinza, mesmo quando a camada está vazia.
+
+- Ajuste densidade, espaçamento de 3 a 160 px e ângulo de −180° a 180°.
+- Escolha tinta fixa ou a cor da camada. Variar densidade pela luminosidade
+  concentra a tinta nas áreas escuras. Os espaços ficam transparentes ou
+  brancos, respeitando o alfa da origem.
+- Aplicar mantém a origem editável. Editar retícula permite alterar ou
+  remover o efeito. Cancelar descarta a prévia. As configurações acompanham
+  a duplicação e ficam no campo opcional screenTone de cada camada.
+- A retícula afeta a camada inteira. Para limitar o desenho, pinte com
+  seleção ou use recorte. Em pastas, o efeito atua sobre a composição
+  dos filhos. A grade fica ancorada na origem da tela em pixels, sem
+  conversão para linhas por polegada.
+- Rasterizar incorpora o padrão aos pixels. Remova ou rasterize a retícula
+  antes de mesclar duas camadas raster. Exportar PNG inclui o efeito.
+
+O adaptador calcula a cobertura em ScreenTone.h. Ao reduzir a visualização,
+a prévia aproxima pontos menores que dois pixels pela cobertura média
+para reduzir interferências. Verifique a arte a 100% para conferir os traços.
+Os testes screen_tone e --native-smoke cobrem o processamento e o painel,
+o histórico, o conta-gotas, a exportação, a reabertura e a edição da origem.
+As capturas screentone-editor.png e screentone-layers-*.png ficam nos
+artefatos de validação do Windows.

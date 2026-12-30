@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
 #include <rebuild/LayerPixels.h>
+#include <rebuild/ScreenTone.h>
 #include <QApplication>
 #include <QLineF>
 #include <QTemporaryDir>
@@ -13,12 +14,47 @@
 #include <cstdio>
 #include <exception>
 #include <cstring>
+#include <vector>
 #include <algorithm>
 #include <QDir>
 #include <QByteArray>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::fflush(stderr); return EXIT_FAILURE; } } while (0)
 
 using rebuild::GuideType;
+static int test_screen_tone(){
+    using Tone=rebuild::ScreenTone;
+    QImage source(160,160,QImage::Format_ARGB32_Premultiplied);source.fill(Qt::red);
+    Tone tone;tone.spacing=16;tone.angle=0;tone.density=40;
+    std::vector<QImage> shapes;
+    for(int pattern=Tone::Dots;pattern<=Tone::Cross;++pattern){
+        tone.pattern=pattern;
+        const auto full=tone.render(source,source.size());
+        CHECK(!full.isNull()&&std::find(shapes.begin(),shapes.end(),full)==shapes.end());
+        shapes.push_back(full);
+        qint64 total=0;
+        for(int y=0;y<160;++y)for(int x=0;x<160;++x)total+=qAlpha(full.pixel(x,y));
+        CHECK(std::abs(total/(160.*160*255)-.4)<.03);
+        const QRect region(37,29,21,15);
+        CHECK(full.copy(region)==tone.render(source.copy(region),region.size(),region.topLeft()));
+    }
+    tone.density=100;tone.originalColor=true;
+    CHECK(tone.render(source,source.size())==source);
+    source.setPixelColor(23,42,QColor(40,70,130,91));source.setPixelColor(12,1,Qt::transparent);
+    tone.density=0;tone.whitePaper=true;
+    const auto paper=tone.render(source,source.size());
+    CHECK(paper.pixelColor(23,42)==QColor(255,255,255,91)&&!qAlpha(paper.pixel(12,1)));
+    tone.whitePaper=false;tone.originalColor=false;tone.luminance=true;tone.density=100;
+    source.setPixelColor(0,0,Qt::black);source.setPixelColor(1,0,Qt::white);
+    const auto shaded=tone.render(source,source.size());
+    CHECK(shaded.pixelColor(0,0)==QColor(Qt::black)&&shaded.pixel(1,0)==0);
+    tone.luminance=false;tone.density=40;
+    const auto small=tone.render(source.scaled(10,10),source.size());
+    CHECK(std::abs(qAlpha(small.pixel(6,6))-102)<=1);
+    tone.spacing=0;
+    CHECK(tone.render(source,source.size()).isNull());
+    return EXIT_SUCCESS;
+}
+
 static int test_layers() {
     rebuild::Document doc(64,64);
     CHECK(doc.layers().size()==1);
@@ -1810,6 +1846,7 @@ static int test_typography(){
 
 static const TestCase cases[] = {
     {"layers",test_layers},
+    {"screen_tone",test_screen_tone},
     {"selection",test_selection},
     {"fill",test_fill},
     {"gradient_clipboard",test_gradient_clipboard},

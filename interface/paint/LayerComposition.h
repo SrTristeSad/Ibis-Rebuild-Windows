@@ -9,6 +9,20 @@
 
 namespace paint {
 using Adjustment=LayerDocument::Adjustment;
+inline QJsonObject encodeTone(const rebuild::ScreenTone &t){
+    return {{"pattern",t.pattern},{"spacing",t.spacing},{"density",t.density},{"angle",t.angle},
+            {"luminance",t.luminance},{"originalColor",t.originalColor},{"whitePaper",t.whitePaper},
+            {"ink",t.ink.name()}};
+}
+inline bool decodeTone(const QJsonObject &o,rebuild::ScreenTone &t){
+    if(!o.value("luminance").isBool()||!o.value("originalColor").isBool()||
+       !o.value("whitePaper").isBool())return false;
+    t.pattern=o.value("pattern").toInt(-1);t.spacing=o.value("spacing").toInt(-1);
+    t.density=o.value("density").toInt(-1);t.angle=o.value("angle").toInt(181);
+    t.luminance=o.value("luminance").toBool();t.originalColor=o.value("originalColor").toBool();
+    t.whitePaper=o.value("whitePaper").toBool();t.ink=QColor(o.value("ink").toString());
+    return t.valid();
+}
 inline QString adjustmentName(int kind){
     static const QStringList names={"Sem ajuste","Inverter cores","Escala de cinza",
         "Preto e branco","Posterizar","Gaussiano","Mosaico","Nitidez"};
@@ -128,6 +142,11 @@ QImage composeLayers(const LayerDocument &doc,QSize size,Draw draw){
                 }
             }else pixels=draw(l);
             if(pixels.isNull()){if(!l.clip)base={};continue;}
+            const auto tone=doc.tones.find(l.id);
+            if(tone!=doc.tones.end()){
+                pixels=tone->second.render(std::move(pixels),{doc.width,doc.height});
+                if(pixels.isNull()){ok=false;return QImage();}
+            }
             if(l.clip){
                 if(base.isNull())continue;
                 QPainter clip(&pixels);clip.setCompositionMode(QPainter::CompositionMode_DestinationIn);

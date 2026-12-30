@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "model.hpp"
+#include <rebuild/ScreenTone.h>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QColor>
@@ -59,6 +60,10 @@ struct LayerDocument : Document {
             return kind==b.kind&&value==b.value&&parameters==b.parameters&&mask==b.mask;
         }
     };
+    static bool canTone(int kind){
+        return kind==RasterLayer||kind==VectorLayer||kind==TextLayer||kind==FolderLayer;
+    }
+    std::map<int,rebuild::ScreenTone> tones;
     std::map<int,int> parents;
     std::map<int,Adjustment> adjustments;
     qint64 maskBytes()const{
@@ -103,6 +108,8 @@ struct LayerDocument : Document {
             if(path.empty()||path.size()>33)return false;
             if(it->kind==FolderLayer)path.push_back(it->id);
             if(collapsed.count(it->id)&&it->kind!=FolderLayer)return false;
+            const auto tone=tones.find(it->id);
+            if(tone!=tones.end()&&(!canTone(it->kind)||!tone->second.valid()))return false;
             if(adjustments.count(it->id)&&(it->kind!=AdjustmentLayer||!adjustment(it->id).valid()))return false;
         }
         return true;
@@ -167,7 +174,7 @@ struct LayerDocument : Document {
         if(layers.size()<=1)return;
         const int old=active,folder=parentOf(old);
         for(const auto &l:layers)if(parentOf(l.id)==old)setParent(l.id,folder);
-        parents.erase(old);collapsed.erase(old);adjustments.erase(old);
+        parents.erase(old);collapsed.erase(old);adjustments.erase(old);tones.erase(old);
         Document::erase();
     }
     std::map<int,int> copyBranch(){
@@ -181,6 +188,7 @@ struct LayerDocument : Document {
             l.id=ids.at(old);
             if(old==active)l.name=l.name.substr(0,72)+L" cópia";
             setParent(l.id,ids.count(p)?ids.at(p):p);
+            if(tones.count(old))tones[l.id]=tones.at(old);
             if(adjustments.count(old))adjustments[l.id]=adjustments.at(old);
             if(collapsed.count(old))collapsed.insert(l.id);
             copies.push_back(std::move(l));
