@@ -874,3 +874,26 @@ A busca respeita o alfa da base de recorte. Textos e quadros desenhados
 como sobreposição participam da cor da tela e não geram uma camada
 raster própria. O teste --native-smoke inclui a lupa, os dois modos,
 cancelamento, opacidade, multiplicação, recorte, bordas e captura rápida.
+
+### Materiais e opções de camada (A02)
+
+O adaptador compartilha a geometria de materiais entre a prévia, a
+exportação e a rasterização. A inserção mantém a imagem original e as
+alças de transformação. Em Camadas → Mais opções, use os comandos abaixo
+em camadas raster, materiais ou formas vetoriais, conforme indicado.
+
+- Rasterizar converte o material ou as formas da camada inteira em pixels
+  no tamanho da obra. Preserva a opacidade, a mesclagem e a seleção. A
+  conversão exige camada desbloqueada, sem bloqueio alfa, até 8192 por
+  eixo e dentro do orçamento raster. Desfazer restaura os objetos.
+- Selecionar pixels opacos usa a cobertura do conteúdo antes da opacidade
+  global. A seleção mantém o alfa parcial das bordas.
+- Exportar camada em PNG salva apenas a camada ativa, com sua opacidade
+  e fundo transparente, sem incorporar camadas inferiores ou a seleção.
+- Branco para transparência exige pixels raster e respeita a seleção e os
+  bloqueios. Cor retira o componente branco preservando a aparência sobre
+  papel branco. Cinza gera tinta preta com alfa conforme a luminosidade.
+
+O teste --native-smoke verifica a inserção em perspectiva, o arquivo PNG
+reaberto, seleção, bloqueios, conversão de materiais e formas, os dois
+modos de remoção do branco e a recuperação dos objetos pelo histórico.
