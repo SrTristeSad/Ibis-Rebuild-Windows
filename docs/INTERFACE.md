@@ -794,6 +794,24 @@ pura, a fase só gira as guias, mantendo o ângulo relativo das cópias.
 
 Pincel à mão livre, Borracha, Borrar e Desfoque compartilham a seleção e
 um passo de histórico por gesto. Podem usar uma régua normal junto com
-a simetria. Formas explícitas, Matriz e Matriz perspectiva ficam fora
-desta integração. O teste --native-smoke verifica o painel, as cópias,
+a simetria. Formas explícitas ficam fora desta integração. O teste --native-smoke verifica o painel, as cópias,
 a prévia, o cancelamento, a seleção, o histórico e a desativação.
+
+### Matriz e Matriz perspectiva (A01)
+
+Em Régua → Régua de simetria, escolha Matriz e ajuste X e Y entre 1 e 10.
+Arraste a guia, gire-a ou deforme os cantos. Comece em qualquer célula
+para repetir o gesto nas demais. Com **Bloquear guia de matriz**, as
+alças ficam ocultas e o gesto deve começar na célula laranja. A célula
+de origem permanece fixa até soltar a caneta, mesmo ao cruzar uma linha.
+
+Na Matriz perspectiva escolha a posição inicial de 1, 2 ou 3 pontos.
+A frente usa X e Z, o lado usa Y e Z e o topo usa X e Y. Fase desloca
+o plano ativo em direção à face oposta ou para fora do volume. Só o
+plano ativo recebe cópias. A projeção usa a mesma grade do canvas.
+
+Pincel livre, Borracha, Borrar e Desfoque usam uma única ação de histórico.
+A direção da ponta e sua escala local acompanham a projeção. A escala do
+raio é limitada entre 0,125 e 4 para evitar extremos junto à fuga.
+O --native-smoke compara prévia e pixels, testa seleção, bloqueio, rotação,
+cantos, faces, fase, cancelamento e histórico. Capturas em grid-*.png.

@@ -140,11 +140,24 @@ class NativeDynamics {
             auto draw=[&](QPointF p,double r,double opacity,double a){
                 if(r<=0||opacity<=0)return QRect{};
                 const auto center=symmetry.map(arm,p);
-                const auto axis=arm.vector({std::cos(a),std::sin(a)});
+                auto axis=arm.vector({std::cos(a),std::sin(a)});
+                auto shadow=arm.vector(dual.offset);
+                if(arm.projected){
+                    // Local change of area scales the round footprint. Rotate
+                    // directional tips and project the double brush offset too.
+                    const auto dx=symmetry.map(arm,p+QPointF(.25,0))-center;
+                    const auto dy=symmetry.map(arm,p+QPointF(0,.25))-center;
+                    const auto v=dx*axis.x()+dy*axis.y();
+                    const double length=std::hypot(v.x(),v.y());
+                    if(length<1e-8)return QRect{};
+                    axis=v/length;
+                    r*=std::clamp(4*std::sqrt(std::abs(dx.x()*dy.y()-dx.y()*dy.x())),.125,4.);
+                    if(dual.active())shadow=symmetry.map(arm,p+dual.offset)-center;
+                }
                 const auto start=symmetry.map(arm,origin);
                 auto area=deposit(center,r,opacity,axis,arm.reflected,start,softness,false);
                 if(dual.active()&&dual.size>0)
-                    area|=deposit(center+arm.vector(dual.offset),dual.radius(r),opacity,axis,arm.reflected,start,softness,true);
+                    area|=deposit(center+shadow,dual.radius(r),opacity,axis,arm.reflected,start,softness,true);
                 return area;
             };
             dirty|=variation.enabled()?variation.apply(index,pos,radius,alpha,rotation,draw)
@@ -251,7 +264,8 @@ public:
         if(points.isEmpty())return {};
         // Include displaced dabs, antialiasing and filter source pixels.
         const double radius=blur?std::clamp(brush.size*(.05+.45*strength/100.),.5,100.):0.;
-        const int pad=qCeil(brush.size*(variation.enabled()?2.:.5)+4*radius)+4;
+        const bool array=symmetry.arms.size()>1&&symmetry.arms[1].projected;
+        const int pad=qCeil(brush.size*(variation.enabled()?2.:.5)*(array?4:1)+4*radius)+4;
         QRect bounds;
         for(const auto &arm:symmetry.arms)
             for(const auto &point:points)bounds|=QRect(symmetry.map(arm,point).toPoint(),QSize(1,1));

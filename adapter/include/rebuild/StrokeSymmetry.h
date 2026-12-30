@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "StrokeGrid.h"
 #include <QPointF>
 #include <QVector>
 #include <QtMath>
@@ -13,6 +14,8 @@ struct StrokeSymmetry {
     struct Arm {
         double c=1,s=0;
         bool reflected=false;
+        QTransform projection;
+        bool projected=false;
         QPointF vector(QPointF p)const{
             const double y=reflected?-p.y():p.y();
             return {c*p.x()-s*y,s*p.x()+c*y};
@@ -38,7 +41,27 @@ struct StrokeSymmetry {
             if(kaleidoscope)add(angle+2*axis,true);
         }
     }
+    bool array(const StrokeGrid &grid,QPointF start,bool locked){
+        const auto source=grid.locate(start);
+        if(source.x()<0||(locked&&source!=grid.workCell()))return false;
+        for(int y=0;y<grid.rows;++y)for(int x=0;x<grid.columns;++x){
+            if(source==QPoint(x,y))continue;
+            Arm arm;
+            arm.projected=true;
+            arm.projection=grid.copy(source,x,y);
+            arms.append(arm);
+        }
+        return true;
+    }
     QPointF map(const Arm &arm,QPointF p)const{
+        if(arm.projected){
+            // center also accounts for the cropped soft-tool preview.
+            const auto q=arm.projection.map(p-center);
+            // The horizon can be crossed if a gesture leaves a warped cell.
+            if(!std::isfinite(q.x())||!std::isfinite(q.y())||
+               std::abs(q.x())>1e6||std::abs(q.y())>1e6)return {-1e6,-1e6};
+            return center+q;
+        }
         return center+arm.vector(p-center);
     }
 };
