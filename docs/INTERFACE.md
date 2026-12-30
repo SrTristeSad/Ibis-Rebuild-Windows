@@ -36,9 +36,8 @@ prévia e histórico de pincel/borracha/degradê/filtro.
 
 A máscara de interação continua limitada a 2048 no maior lado, mapeada
 à resolução da camada no momento da edição. Gestos e imagens fora dos
-limites ou modos nativos podem recorrer ao caminho anterior. Seleção por
-intervalo multiponto, expansão/contração, vetores/texto do Paint, materiais, presets
-avançados e demais efeitos ainda precisam de integração dedicada. A
+limites ou modos nativos podem recorrer ao caminho anterior. As seções a seguir detalham as integrações de seleção, vetores, materiais,
+presets e efeitos. A
 apresentação visual e o núcleo fixado do Krita permanecem intactos.
 
 A interface é um aplicativo Qt Widgets em C++17. Ela consome exclusivamente a
@@ -834,3 +833,24 @@ de formas permanece desligada durante um traço livre com simetria.
 O teste --native-smoke compara preenchimentos e contornos, borracha com
 seleção, histórico, nós e alças de Bézier, gravação e leitura dos objetos
 e contagem de cópias nas cinco réguas. Capturas em shape-copies-*.png.
+
+### Intervalo de cores e Expandir / contrair
+
+Em Seleção → Intervalo de cores, escolha até cinco pontos e arraste para
+reposicionar. Tolerância controla a diferença de cor e alfa. Alcance
+limita o raio de cada ponto em pixels da obra, com zero para alcance
+ilimitado. Definir substitui a máscara, Adicionar usa a maior cobertura e
+Subtrair reduz a cobertura proporcionalmente. Mostrar seleção altera só
+a visualização. A amostragem usa a composição visível capturada ao abrir.
+
+Expandir / contrair mede a distância euclidiana até a borda da máscara
+(limiar de 50%). Valores negativos contraem. O exterior da obra conta como
+área não selecionada. Antisserrilhamento suaviza a faixa de transição.
+Restaurar zera os ajustes e recupera a máscara sem alterar sua cobertura.
+A resolução de interação continua limitada a 2048 no lado maior.
+
+O adaptador SelectionMasks calcula as coberturas Alpha8 usadas pela ponte
+nativa. Aplicar recalcula com os controles atuais e cria uma etapa no
+histórico se houver mudança. Cancelar descarta a prévia. O --native-smoke
+verifica amostras, operadores, distância, bordas, prévia, histórico e
+preenchimento nativo recortado pela seleção.

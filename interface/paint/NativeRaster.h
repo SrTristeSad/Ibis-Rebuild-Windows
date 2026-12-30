@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <rebuild/Document.h>
+#include <rebuild/SelectionMasks.h>
 #include <QPainter>
 
 // The UI owns the gallery, animation cels and undo snapshots. Keep one native
@@ -78,6 +79,20 @@ class NativeRaster {
     }
 public:
     int commits=0,reads=0,selections=0;
+    static QImage composeMask(const QImage &base,const QImage &next,int mode){
+        if(next.isNull())return base;
+        using Combine=rebuild::SelectionCombine;
+        const auto op=mode==1?Combine::Add:mode==2?Combine::Subtract:Combine::Replace;
+        return uiMask(rebuild::SelectionMasks::combine(base,next,op));
+    }
+    static QImage offsetMask(const QImage &base,double radius,double softness){
+        if(!radius&&!softness)return base;
+        return uiMask(rebuild::SelectionMasks::offset(base,radius,softness));
+    }
+    static QImage sampleMask(const QImage &reference,const QVector<QPoint> &seeds,
+                             int tolerance,double reach,bool alphaOnly,bool unpainted){
+        return uiMask(rebuild::SelectionMasks::colorRange(reference,seeds,tolerance,reach,alphaOnly,unpainted));
+    }
     static QImage polygonMask(QSize size,const QVector<QPointF> &points) {
         if(!size.isValid())return {};
         try {
