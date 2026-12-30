@@ -12,6 +12,10 @@ inline QJsonArray encode(const QVector<rebuild::TextSpan> &spans){
     for(const auto &s:spans){
         QJsonObject o{{"start",s.start},{"length",s.length},{"weight",s.weight},{"italic",s.italic}};
         if(s.color.isValid())o["color"]=s.color.name(QColor::HexArgb);
+        if(!s.fontFamily.isEmpty())o["fontFamily"]=s.fontFamily;
+        if(s.fontSize)o["fontSize"]=s.fontSize;
+        if(s.outlineWidth>=0)o["outlineWidth"]=s.outlineWidth;
+        if(s.outlineColor.isValid())o["outlineColor"]=s.outlineColor.name(QColor::HexArgb);
         result.append(o);
     }
     return result;
@@ -33,9 +37,24 @@ inline bool decode(const QJsonValue &value,const QString &text,QVector<rebuild::
             s.color=QColor(o.value("color").toString());
             if(!s.color.isValid())return false;
         }
+        if(o.contains("fontFamily")){
+            s.fontFamily=o.value("fontFamily").toString();
+            if(s.fontFamily.isEmpty())return false;
+        }
+        if(o.contains("fontSize")){
+            s.fontSize=o.value("fontSize").toInt(-1);
+            if(s.fontSize<1)return false;
+        }
+        if(o.contains("outlineWidth")){
+            s.outlineWidth=o.value("outlineWidth").toInt(-1);
+            if(s.outlineWidth<0)return false;
+        }
+        if(o.contains("outlineColor")){
+            s.outlineColor=QColor(o.value("outlineColor").toString());
+            if(!s.outlineColor.isValid())return false;
+        }
         if(s.start<previous||s.length<=0||s.length>text.size()-s.start||
-           split(s.start)||split(s.start+s.length)||(s.weight&&(s.weight<100||s.weight>900))||
-           s.italic< -1||s.italic>1||(!s.weight&&s.italic<0&&!s.color.isValid()))return false;
+           split(s.start)||split(s.start+s.length)||!s.validStyle())return false;
         previous=s.start+s.length;
         result.append(s);
     }
@@ -45,7 +64,7 @@ inline bool decode(const QJsonValue &value,const QString &text,QVector<rebuild::
 
 // Keep the edit handles and the existing large-document fallback styled.
 // One layout per line keeps bidi and shaping across adjacent styles.
-struct Ink {QPainterPath path;QColor color;};
+struct Ink {QPainterPath path;QColor color;int outlineWidth=-1;QColor outlineColor;};
 inline qreal linePaths(const QString &text,const QFont &font,const QVector<rebuild::TextSpan> &spans,
                        qreal y,qreal width,int alignment,QVector<Ink> &ink){
     if(text.isEmpty())return 0;
@@ -58,7 +77,7 @@ inline qreal linePaths(const QString &text,const QFont &font,const QVector<rebui
     if(!line.isValid())return 0;
     const qreal advance=line.horizontalAdvance();
     const qreal x=(width-advance)*alignment/2.;
-    auto draw=[&](int start,int end,QColor color){
+    auto draw=[&](int start,int end,const rebuild::TextSpan &style){
         if(start>=end)return;
         QPainterPath path;
         for(const auto &run:line.glyphRuns(start,end-start)){
@@ -68,12 +87,12 @@ inline qreal linePaths(const QString &text,const QFont &font,const QVector<rebui
             for(int i=0;i<glyphs.size();++i)
                 path.addPath(raw.pathForGlyph(glyphs[i]).translated(positions[i]+QPointF(x,y)));
         }
-        ink.append(Ink{path,color});
+        ink.append(Ink{path,style.color,style.outlineWidth,style.outlineColor});
     };
     int pos=0;
     for(const auto &s:spans){
         draw(pos,s.start,{});
-        draw(s.start,s.start+s.length,s.color);
+        draw(s.start,s.start+s.length,s);
         pos=s.start+s.length;
     }
     draw(pos,int(text.size()),{});

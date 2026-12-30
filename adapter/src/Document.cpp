@@ -105,8 +105,7 @@ bool TextSettings::validTypography() const {
     int end=0;
     for(const auto &span:spans){
         if(span.start<end||span.start>content.size()||span.length<=0||span.length>content.size()-span.start||
-           (span.weight!=0&&(span.weight<100||span.weight>900))||span.italic< -1||span.italic>1||
-           (span.weight==0&&span.italic==-1&&!span.color.isValid())||
+           !span.validStyle()||
            splitsSurrogate(span.start)||splitsSurrogate(span.start+span.length))return false;
         end=span.start+span.length;
     }
@@ -203,6 +202,11 @@ QTransform canvasMatrix(QPointF pivot,QPointF translation,qreal sx,qreal sy,qrea
     t.translate(-pivot.x(),-pivot.y());
     return t;
 }
+qreal maximumOutline(const TextSettings &t){
+    qreal width=t.outlineWidth;
+    for(const auto &s:t.spans)width=qMax(width,qreal(s.outlineWidth));
+    return width;
+}
 std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canvas) {
     if (!validText(t)) return std::nullopt;
     QString svg;
@@ -234,12 +238,19 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
     const auto lines=normalized.split('\n');
     if (lines.size()>256) return std::nullopt;
     int offset=0;
+    qreal advance=0,previous=t.fontSize;
     for (int i=0;i<lines.size();++i) {
         const int begin=offset,end=offset+int(lines[i].size());
         offset=end+1;
+        qreal largest=t.fontSize;
+        for(const auto &s:t.spans){
+            if(s.start>=end)break;
+            if(s.start+s.length>begin)largest=qMax(largest,qreal(s.fontSize));
+        }
+        if(i)advance+=qMax(previous,largest)*t.lineSpacing;
+        previous=largest;
         if (begin==end) continue;
         xml.writeStartElement("tspan");
-        const qreal advance=i*t.fontSize*t.lineSpacing;
         xml.writeAttribute("x",vertical?number(t.writingMode==TextWritingMode::VerticalRightToLeft?-advance:advance):QStringLiteral("0"));
         xml.writeAttribute("y",vertical?QStringLiteral("0"):number(advance));
         int pos=begin;
@@ -248,6 +259,16 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
             if(start>=stop)continue;
             if(pos<start)xml.writeCharacters(normalized.mid(pos,start-pos));
             xml.writeStartElement("tspan");
+            if(!span.fontFamily.isEmpty())xml.writeAttribute("font-family",span.fontFamily);
+            if(span.fontSize)xml.writeAttribute("font-size",number(span.fontSize));
+            if(span.outlineWidth>=0||span.outlineColor.isValid()){
+                const qreal width=span.outlineWidth<0?t.outlineWidth:span.outlineWidth;
+                const QColor color=span.outlineColor.isValid()?span.outlineColor:t.outlineColor;
+                xml.writeAttribute("stroke",width>0?color.name(QColor::HexRgb):QStringLiteral("none"));
+                xml.writeAttribute("stroke-width",number(width));
+                xml.writeAttribute("stroke-opacity",number(color.alphaF()));
+                xml.writeAttribute("stroke-linejoin","round");
+            }
             if(span.weight)xml.writeAttribute("font-weight",QString::number(span.weight));
             if(span.italic>=0)xml.writeAttribute("font-style",span.italic?"italic":"normal");
             if(span.color.isValid()){
@@ -280,7 +301,7 @@ std::optional<PreparedText> prepareText(const TextSettings &t, const QRect &canv
         // must undergo precisely the same affine transformation as the text.
         const auto local=shape->outlineRect();
         if(!local.isEmpty()){
-            const qreal mx=t.marginX+t.outlineWidth/2,my=t.marginY+t.outlineWidth/2;
+            const qreal pad=maximumOutline(t)/2,mx=t.marginX+pad,my=t.marginY+pad;
             const auto rectangle=local.adjusted(-mx,-my,mx,my);
             QPainterPath path;path.addRect(rectangle);
             QSharedPointer<KoPathShape> background(KoPathShape::createShapeFromPainterPath(path));
@@ -339,7 +360,7 @@ std::optional<PreparedText> prepareVector(const VectorEntry &vector,const QRect 
         if (object.bounds.isEmpty()) continue;
         qreal margin=2;
         if(const auto *t=std::get_if<TextSettings>(&object.settings))
-            margin+=t->outlineWidth*qMax(t->scaleX*(1+qAbs(t->shearX)),t->scaleY);
+            margin+=maximumOutline(*t)*qMax(t->scaleX*(1+qAbs(t->shearX)),t->scaleY);
         const QRect area=object.bounds.adjusted(-margin,-margin,margin,margin)
             .intersected(QRectF(canvas)).toAlignedRect().intersected(canvas);
         prepared.area=prepared.area.united(area);

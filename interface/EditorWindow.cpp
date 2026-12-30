@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "EditorWindow.h"
 #include "TextSpanEditor.h"
+#include "SpanDialog.h"
 #include "CanvasView.h"
 #include "EditorDialogs.h"
 #include "GalleryPage.h"
@@ -1398,8 +1399,10 @@ QTextEdit {background:white;color:#172b38;border:1px solid #bbcbd6;border-radius
         spanRow->addWidget(control);
     }
     bodyLayout->addLayout(spanRow);
+    auto *details=button("Fonte, tamanho e contorno do trecho…","textSpanDetails");
+    details->setFocusPolicy(Qt::NoFocus);bodyLayout->addWidget(details);
     const auto selectionControls=[=]{
-        for(auto *control:{spanBold,spanItalic,spanColor,spanClear})control->setEnabled(input->textCursor().hasSelection());
+        for(auto *control:{spanBold,spanItalic,spanColor,spanClear,details})control->setEnabled(input->textCursor().hasSelection());
     };
     connect(input,&QTextEdit::selectionChanged,panel,selectionControls);selectionControls();
     auto *tabs=new QTabWidget;tabs->setObjectName("textStyleTabs");bodyLayout->addWidget(tabs);
@@ -1498,6 +1501,9 @@ QTextEdit {background:white;color:#172b38;border:1px solid #bbcbd6;border-radius
         ui->canvas->reload(image);
     });
     const auto schedule=[=]{previewTimer->start();};
+    connect(details,&QPushButton::clicked,panel,[=]{
+        if(textEditor::editDetails(input,settings()))schedule();
+    });
     connect(spanBold,&QPushButton::clicked,panel,[=]{
         auto cursor=input->textCursor();if(!cursor.hasSelection())return;
         auto format=cursor.charFormat();rebuild::TextSpan span;

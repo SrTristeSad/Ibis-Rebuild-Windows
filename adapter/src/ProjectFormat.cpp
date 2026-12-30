@@ -14,6 +14,7 @@ const QByteArray Magic("RBLDPRJ\0",8);
 constexpr quint32 LegacyVersion=1;
 constexpr quint32 AffineTextVersion=2;
 constexpr quint32 TypographyVersion=8;
+constexpr quint32 ExtendedSpanVersion=9;
 constexpr qint64 MaxManifest=4LL*1024*1024;
 constexpr qint64 MaxBlock=270LL*1024*1024;
 
@@ -89,6 +90,10 @@ bool color(const QJsonValue &v,QColor &c) {
 bool hasTextBackground(const TextSettings &t) {
     return t.backgroundColor!=QColor(Qt::transparent)||t.marginX!=0||t.marginY!=0;
 }
+bool hasExtendedSpans(const TextSettings &t){
+    for(const auto &s:t.spans)if(s.extended())return true;
+    return false;
+}
 bool hasTypography(const TextSettings &t) {
     return t.writingMode!=TextWritingMode::Horizontal||!t.spans.isEmpty();
 }
@@ -111,6 +116,10 @@ QJsonObject encodeText(const TextSettings &t) {
         for(const auto &span:t.spans){
             QJsonObject entry{{"start",span.start},{"length",span.length},{"weight",span.weight},{"italic",span.italic}};
             if(span.color.isValid())entry["color"]=span.color.name(QColor::HexArgb);
+            if(!span.fontFamily.isEmpty())entry["fontFamily"]=span.fontFamily;
+            if(span.fontSize)entry["fontSize"]=span.fontSize;
+            if(span.outlineWidth>=0)entry["outlineWidth"]=span.outlineWidth;
+            if(span.outlineColor.isValid())entry["outlineColor"]=span.outlineColor.name(QColor::HexArgb);
             spans.append(entry);
         }
         object["spans"]=spans;
@@ -151,6 +160,10 @@ bool decodeText(const QJsonValue &value,TextSettings &t) {
                !integer(entry["length"],1,int(t.content.size()),span.length)||
                !integer(entry["weight"],0,900,span.weight)||!integer(entry["italic"],-1,1,span.italic)||
                (entry.contains("color")&&!color(entry["color"],span.color)))return false;
+            if((entry.contains("fontFamily")&&!string(entry["fontFamily"],256,span.fontFamily))||
+               (entry.contains("fontSize")&&!integer(entry["fontSize"],1,512,span.fontSize))||
+               (entry.contains("outlineWidth")&&!integer(entry["outlineWidth"],0,64,span.outlineWidth))||
+               (entry.contains("outlineColor")&&!color(entry["outlineColor"],span.outlineColor)))return false;
             t.spans.append(span);
         }
     }
@@ -353,6 +366,7 @@ bool writeManifest(QIODevice &file,const Manifest &m,QString *error) {
         if(layer.layer.text&&layer.vectorObjects.size()!=1)version=qMax(version,quint32(3));
         for(const auto &object:layer.vectorObjects)
             if(const auto *t=std::get_if<TextSettings>(&object)){
+                if(hasExtendedSpans(*t))version=qMax(version,ExtendedSpanVersion);
                 if(hasTypography(*t))version=qMax(version,TypographyVersion);
                 if(hasTextBackground(*t))version=qMax(version,quint32(7));
                 if(t->shearX!=0||t->mirrorX||t->mirrorY)version=qMax(version,AffineTextVersion);
@@ -366,10 +380,15 @@ bool readManifest(QIODevice &file,Manifest &m,QString *error) {
     quint32 version=0; QByteArray data;
     if (file.read(Magic.size())!=Magic || !readU32(file,version))
         return fail(error,"Invalid Rebuild project header.");
-    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4 && version!=5 && version!=6 && version!=7 && version!=TypographyVersion)
+    if (version!=LegacyVersion && version!=AffineTextVersion && version!=3 && version!=4 && version!=5 && version!=6 && version!=7 && version!=TypographyVersion && version!=ExtendedSpanVersion)
         return fail(error,"Unsupported Rebuild project version.");
     if (!readChunk(file,MaxManifest,data) || !decodeManifest(data,m))
         return fail(error,"Damaged or invalid project manifest.");
+    if(version<ExtendedSpanVersion)
+        for(const auto &layer:m.layers)
+            for(const auto &object:layer.vectorObjects)
+                if(const auto *t=std::get_if<TextSettings>(&object);t&&hasExtendedSpans(*t))
+                    return fail(error,"Text span fonts, sizes and outlines require project version 9.");
     if(version<TypographyVersion)
         for(const auto &layer:m.layers)
             for(const auto &object:layer.vectorObjects)

@@ -24,7 +24,10 @@ struct TextFlow {
         for(;it!=spans.cend()&&it->start<start+length;++it){
             const int left=std::max(start,it->start);
             const int right=std::min(start+length,it->start+it->length);
-            if(right>left)result.append(TextSpan{left-start,right-left,it->weight,it->italic,it->color});
+            if(right>left){
+                auto copy=*it;copy.start=left-start;copy.length=right-left;
+                result.append(copy);
+            }
         }
         return result;
     }
@@ -44,6 +47,8 @@ struct TextFlow {
         QList<QTextLayout::FormatRange> result;
         for(const auto &span:spans){
             QTextCharFormat f;
+            if(!span.fontFamily.isEmpty())f.setFontFamilies(QStringList{span.fontFamily});
+            if(span.fontSize)f.setProperty(QTextFormat::FontPixelSize,span.fontSize);
             if(span.weight)f.setFontWeight(span.weight);
             if(span.italic>=0)f.setFontItalic(span.italic!=0);
             if(span.color.isValid())f.setForeground(span.color);
@@ -99,11 +104,18 @@ struct TextFlow {
     static qreal verticalStep(qreal cell,qreal spacing){
         return std::max(1.,cell+spacing);
     }
-    static TextFlow vertical(const QString &source,qreal cell,qreal spacing,int height){
+    static qreal cellFor(const QVector<TextSpan> &spans,int position,qreal cell,qreal baseSize){
+        if(spans.isEmpty()||baseSize<=0)return cell;
+        const auto it=std::partition_point(spans.cbegin(),spans.cend(),
+            [position](const TextSpan &s){return s.start+s.length<=position;});
+        return it!=spans.cend()&&it->start<=position&&it->fontSize?
+            std::max(1.,cell*it->fontSize/baseSize):cell;
+    }
+    static TextFlow vertical(const QString &source,qreal cell,qreal spacing,int height,
+                             const QVector<TextSpan> &spans={},qreal baseSize=0){
         TextFlow result;
         cell=std::max(1.,cell);
-        const auto step=verticalStep(cell,spacing);
-        const int capacity=height>0?1+int(std::max(0.,std::min(height,maxWidth)-cell)/step):0;
+        const int limit=std::clamp(height,0,maxWidth);
         const auto paragraphs=QString(source).replace("\r\n","\n").replace('\r','\n').split('\n');
         int offset=0;
         for(const auto &paragraph:paragraphs){
@@ -119,8 +131,18 @@ struct TextFlow {
                 offsets.append(end);
             }
             const int count=int(offsets.size())-1;
+            QVector<qreal> advances{0};
+            for(int k=0;k<count;++k){
+                const qreal h=cellFor(spans,base+offsets[k],cell,baseSize);
+                advances.append(advances.last()+verticalStep(h,spacing));
+            }
+            auto extent=[&](int start,int end){
+                if(end<=start)return 0.;
+                return advances[end-1]-advances[start]+cellFor(spans,base+offsets[end-1],cell,baseSize);
+            };
             for(int start=0;start<count;){
-                int end=capacity?start+std::min(capacity,count-start):count;
+                int end=limit?start+1:count;
+                while(end<count&&extent(start,end+1)<=limit)++end;
                 if(end<count&&lastBreak[end]>start&&paragraph.at(offsets[end])!=' ')
                     end=lastBreak[end];
                 // Hide spaces at a soft break only. Keep hard breaks and the
@@ -133,7 +155,7 @@ struct TextFlow {
                 if(visible>start||end==count){
                     result.starts.append(base+offsets[start]);
                     result.lines.append(paragraph.mid(offsets[start],offsets[visible]-offsets[start]));
-                    result.advance=std::max(result.advance,cell+std::max(0,visible-start-1)*step);
+                    result.advance=std::max(result.advance,extent(start,visible));
                 }
                 start=end;
             }

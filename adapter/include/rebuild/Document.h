@@ -34,9 +34,27 @@ struct TextSpan {
     int start=0, length=0;
     int weight=0, italic=-1;
     QColor color;
+    QString fontFamily;
+    int fontSize=0; // pixels, 0 inherits
+    int outlineWidth=-1; // -1 inherits, 0 explicitly disables
+    QColor outlineColor;
+    bool extended()const{
+        return !fontFamily.isEmpty()||fontSize||outlineWidth>=0||outlineColor.isValid();
+    }
+    bool hasStyle()const{return weight||italic>=0||color.isValid()||extended();}
+    bool validStyle()const{
+        return hasStyle()&&(!weight||(weight>=100&&weight<=900))&&italic>=-1&&italic<=1&&
+            fontSize>=0&&fontSize<=512&&outlineWidth>=-1&&outlineWidth<=64&&
+            fontFamily.size()<=256&&(fontFamily.isEmpty()||!fontFamily.trimmed().isEmpty())&&
+            !fontFamily.contains(QChar::Null)&&!fontFamily.contains('\n')&&!fontFamily.contains('\r');
+    }
+    bool sameStyle(const TextSpan &other)const{
+        return weight==other.weight&&italic==other.italic&&color==other.color&&
+            fontFamily==other.fontFamily&&fontSize==other.fontSize&&
+            outlineWidth==other.outlineWidth&&outlineColor==other.outlineColor;
+    }
     bool operator==(const TextSpan &other)const{
-        return start==other.start&&length==other.length&&weight==other.weight&&
-               italic==other.italic&&color==other.color;
+        return start==other.start&&length==other.length&&sameStyle(other);
     }
 };
 // Selection options belong to each operation, not global document state.

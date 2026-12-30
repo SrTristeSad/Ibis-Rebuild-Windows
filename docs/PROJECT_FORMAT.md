@@ -5,7 +5,7 @@ PSD or ibisPaint's project format. All multibyte envelope integers are
 unsigned 32-bit big-endian.
 
 1. Eight magic bytes: ASCII `RBLDPRJ` followed by NUL.
-2. Version integer: 1–8; the writer selects the minimum version needed.
+2. Version integer: 1–9; the writer selects the minimum version needed.
 3. Manifest chunk: length, 32-byte SHA-256 of payload, UTF-8 JSON payload.
 4. One pixel chunk per manifest layer in bottom-to-top order: length,
    32-byte SHA-256 of payload, zlib-compressed payload. Empty rectangles
@@ -91,3 +91,13 @@ right-to-left columns, 2 vertical left-to-right columns) and `spans`
 pair. Styled source must use LF rather than CR/CRLF. Missing typography
 defaults to horizontal and no overrides. Older versions remain readable;
 projects with new typography require v8. A version downgrade is rejected.
+
+## Version 9 — font and outline overrides
+
+Text spans can override `fontFamily` (up to 256 UTF-16 units), `fontSize`
+(1–512 integer pixels), `outlineWidth` (0–64 integer pixels) and
+`outlineColor` (#AARRGGBB). Omitted fields inherit from the text object.
+An explicit zero width disables the outline. Font data is not embedded.
+The writer uses version 9 only for spans containing extended properties.
+The reader accepts previous versions and rejects a downgraded header on
+a document with extended span data.

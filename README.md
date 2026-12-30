@@ -103,7 +103,8 @@ Version 6 adds editable cubic Bézier paths with independent tangent handles.
 Version 7 adds optional text backgrounds and margins with native vector
 rendering. Text and shapes can be reordered within a vector layer, with
 undo/redo. Version 8 adds native upright vertical writing and selected
-text-range weight, italic and color overrides. Projects using only older
+text-range weight, italic and color overrides. Version 9 adds font family,
+size and outline overrides on individual text ranges. Projects using only older
 features retain their earlier format.
 The Paint workspace supports editable panel masks for raster layers in
 .paintproj files. Arbitrary SVG import and editing remain open.

@@ -92,6 +92,54 @@ static int test_span_flow(){
     return EXIT_SUCCESS;
 }
 
+static int test_extended_spans(){
+    using namespace rebuild;
+    TextSettings base;base.content="A WIDE B";base.fontSize=24;base.fontFamily="Arial";
+    base.position={30,90};base.color=Qt::black;
+    Document doc(460,180);CHECK(doc.addTextLayer("Title",base));
+    const auto plain=doc.projection();
+    TextSpan s;s.start=2;s.length=4;s.fontFamily="Times New Roman";
+    auto styled=base;styled.spans.append(s);
+    const auto serif=doc.previewTextObject(1,0,styled);
+    CHECK(!serif.isNull()&&serif!=plain);
+    styled.spans[0].fontSize=54;
+    const auto large=doc.previewTextObject(1,0,styled);
+    CHECK(!large.isNull()&&large!=serif);
+    styled.spans[0].outlineWidth=3;styled.spans[0].outlineColor=QColor(Qt::red);
+    CHECK(doc.setTextLayer(1,styled));
+    const auto edged=doc.projection();CHECK(edged!=large);
+    int red=0;
+    for(int y=0;y<edged.height();++y)for(int x=0;x<edged.width();++x){
+        const auto c=edged.pixelColor(x,y);
+        if(c.alpha()>128&&c.red()>150&&c.green()<70&&c.blue()<70)++red;
+    }
+    CHECK(red>20);
+    auto off=styled;off.spans[0].outlineWidth=0;
+    CHECK(doc.previewTextObject(1,0,off)==large);
+    CHECK(doc.undo()&&doc.projection()==plain&&doc.redo()&&doc.projection()==edged);
+    auto bad=styled;bad.spans[0].fontSize=513;CHECK(!doc.setTextLayer(1,bad));
+    bad=styled;bad.spans[0].outlineWidth=65;CHECK(!doc.setTextLayer(1,bad));
+    bad=styled;bad.spans[0].fontFamily="   ";CHECK(!doc.setTextLayer(1,bad));
+    QTemporaryDir dir;CHECK(dir.isValid());
+    const auto name=dir.filePath("selection.rebuild");CHECK(doc.saveProject(name));
+    auto loaded=Document::openProject(name);
+    CHECK(loaded&&loaded->textLayer(1)&&loaded->textLayer(1)->spans==styled.spans&&loaded->projection()==edged);
+    QFile file(name);CHECK(file.open(QIODevice::ReadOnly));auto bytes=file.readAll();file.close();
+    CHECK(bytes.size()>12&&bytes[11]==9);
+    bytes[11]=8;QFile wrong(dir.filePath("old.rebuild"));CHECK(wrong.open(QIODevice::WriteOnly));
+    CHECK(wrong.write(bytes)==bytes.size());wrong.close();CHECK(!Document::openProject(wrong.fileName()));
+    const auto flow=TextFlow::vertical(styled.content,24,0,72,styled.spans,24);
+    const auto runs=flow.projected(styled.spans);
+    CHECK(runs.size()==4);
+    QString joined;
+    for(const auto &run:runs){
+        CHECK(run.sameStyle(styled.spans.first()));
+        joined+=flow.lines.join('\n').mid(run.start,run.length);
+    }
+    CHECK(joined=="WIDE");
+    return EXIT_SUCCESS;
+}
+
 static int test_panel_mask(){
     rebuild::PanelMask mask;
     CHECK(mask.empty()&&!mask.add(QPolygonF{}));
@@ -1946,6 +1994,7 @@ static const TestCase cases[] = {
     {"text_flow",test_text_flow},
     {"vertical_flow",test_vertical_flow},
     {"span_flow",test_span_flow},
+    {"extended_spans",test_extended_spans},
     {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
     {"selection",test_selection},

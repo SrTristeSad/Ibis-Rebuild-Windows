@@ -1140,9 +1140,31 @@ Alterar a cor de base na aba **Estilo** preserva as cores explícitas.
 O .paintproj guarda os intervalos UTF-16 em `spans` por objeto. Projetos
 anteriores sem o campo continuam legíveis. A camada C++ remapeia os
 intervalos nas quebras horizontais e verticais antes de criar a projeção
-vetorial. A fonte, o tamanho e o contorno ainda são definidos por objeto.
+vetorial. Os campos sem alteração individual acompanham o estilo do objeto.
 
 O teste `span_flow` cobre espaços, linhas vazias e caracteres suplementares.
 O `--native-smoke` verifica o editor, cancelamento da cor, inserção de texto,
 histórico, reabertura, rejeição de intervalos inválidos e exportação de PNG.
 Capturas em `span-controls.png` e `span-canvas.png`.
+
+### Fonte, tamanho e contorno por trecho (X02)
+
+Selecione o texto no campo de edição e abra **Fonte, tamanho e contorno do
+trecho**. A prévia usa a primeira letra da seleção como referência de estilo.
+Ao aplicar, apenas os campos alterados mudam, inclusive quando a seleção
+contém mais de um estilo. **Cancelar** descarta a edição. **Do texto**
+restaura a propriedade do objeto. A espessura de 0 px desativa o contorno
+da seleção e **Limpar estilo** remove todas as substituições do trecho.
+
+Os tamanhos aceitam de 1 a 512 px e os contornos de 0 a 64 px. O campo
+de digitação mantém tamanho legível. A prévia do diálogo adapta a escala
+ao espaço disponível e a tela mostra o resultado aplicado. O nome da
+fonte é salvo no .paintproj e no .rebuild. A fonte precisa estar disponível
+no computador para manter as mesmas métricas. Versões antigas do Paint
+podem ignorar as novas propriedades ao abrir e salvar uma obra.
+
+O teste extended_spans verifica os pixels nativos, arquivo .rebuild v9,
+intervalos divididos e rejeição de dados inválidos. O --native-smoke cobre
+o diálogo, seleção mista, histórico, cancelamento, fluxo horizontal e vertical,
+reabertura do .paintproj e exportação PNG. Capturas em span-details.png e
+span-details-canvas.png.
