@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include <rebuild/RasterResolution.h>
 #include <rebuild/Document.h>
 #include <rebuild/StrokeSymmetry.h>
 #include <rebuild/VectorTools.h>
@@ -192,7 +193,7 @@ QTransform textMatrix(const TextSettings &t) {
 bool validTransform(QPointF translation, qreal sx, qreal sy, qreal degrees, qreal minimum=0.05, qreal maximum=4) {
     return finitePoint(translation) && qIsFinite(sx) && qIsFinite(sy) && qIsFinite(degrees)
         && qAbs(sx)>=minimum && qAbs(sx)<=maximum && qAbs(sy)>=minimum && qAbs(sy)<=maximum
-        && qAbs(translation.x())<=8192 && qAbs(translation.y())<=8192;
+        && qAbs(translation.x())<=RasterResolution::MaxSide && qAbs(translation.y())<=RasterResolution::MaxSide;
 }
 QTransform canvasMatrix(QPointF pivot,QPointF translation,qreal sx,qreal sy,qreal degrees) {
     QTransform t;
@@ -998,7 +999,7 @@ struct Document::Impl {
         return true;
     }
     explicit Impl(int width, int height) {
-        if (width < 1 || height < 1 || width > 8192 || height > 8192)
+        if (!RasterResolution::native({width,height}))
             throw std::invalid_argument("Invalid canvas dimensions");
         const auto *cs = KoColorSpaceRegistry::instance()->rgb8();
         if (!cs) throw std::runtime_error("Krita RGB color space unavailable");
@@ -1872,8 +1873,8 @@ bool Document::deformSelectionInternal(SelectionDeformation mode, const QVector<
         return true;
     }
     for (int i=0;i<targets.size();++i)
-        if (!finitePoint(targets[i]) || qAbs(targets[i].x()-original[i].x())>8192 ||
-            qAbs(targets[i].y()-original[i].y())>8192) return false;
+        if (!finitePoint(targets[i]) || qAbs(targets[i].x()-original[i].x())>RasterResolution::MaxSide ||
+            qAbs(targets[i].y()-original[i].y())>RasterResolution::MaxSide) return false;
     // Reject crossed, collapsed and reversed cells. The mesh keeps the
     // native default tangent lengths: don't permit compressed neighboring
     // nodes to cross those tangent handles along their primary axis.
@@ -3093,7 +3094,7 @@ QImage Document::copyPixels(bool merged,QPoint *placement) const {
     return copy->convertToQImage(nullptr,area);
 }
 bool Document::pastePixels(const QImage &pixels,QPoint placement,const QString &name) {
-    if (pixels.isNull() || pixels.width()>8192 || pixels.height()>8192 || !validLayerName(name)
+    if (pixels.isNull() || !RasterResolution::native(pixels.size()) || !validLayerName(name)
         || qAbs(qint64(placement.x()))>65536 || qAbs(qint64(placement.y()))>65536) return false;
     const QRect target(placement,pixels.size());
     const QRect clipped=target.intersected(d->image->bounds());
@@ -3121,7 +3122,7 @@ bool Document::replaceFilteredPixels(const QImage &pixels) {
     return transferPixels(pixels,{},100,true);
 }
 bool Document::transferPixels(const QImage &pixels,QPoint placement,int opacity,bool replace) {
-    if (pixels.isNull() || pixels.width()>8192 || pixels.height()>8192 ||
+    if (pixels.isNull() || !RasterResolution::native(pixels.size()) ||
         opacity<0 || opacity>100 || !d->paintable(d->active) ||
         qAbs(qint64(placement.x()))>65536 || qAbs(qint64(placement.y()))>65536) return false;
     auto node=d->layers[d->active];

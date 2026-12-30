@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include <rebuild/RasterResolution.h>
 #include "ProjectFormat.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -269,7 +270,8 @@ bool decodeManifest(const QByteArray &data,Manifest &m) {
     const auto doc=QJsonDocument::fromJson(data,&parse);
     if (parse.error!=QJsonParseError::NoError || !doc.isObject()) return false;
     const auto o=doc.object(); int w,h;
-    if (!integer(o["width"],1,8192,w) || !integer(o["height"],1,8192,h) ||
+    if (!integer(o["width"],1,RasterResolution::MaxSide,w) || !integer(o["height"],1,RasterResolution::MaxSide,h) ||
+        !RasterResolution::native({w,h}) ||
         o["pixels"].toString()!="BGRA8" || !o["layers"].isArray() ||
         !boolean(o["selection"],m.selection) || !o["guide"].isObject() ||
         !o["symmetry"].isObject()) return false;

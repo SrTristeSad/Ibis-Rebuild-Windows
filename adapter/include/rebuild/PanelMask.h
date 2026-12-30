@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <rebuild/RasterResolution.h>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
@@ -32,7 +33,7 @@ public:
         p.setClipPath(path,Qt::IntersectClip);
     }
     QImage coverage(QSize document,QSize size)const{
-        if(empty()||document.isEmpty()||size.isEmpty()||size.width()>8192||size.height()>8192)return {};
+        if(empty()||document.isEmpty()||size.isEmpty()||!RasterResolution::native(size))return {};
         QImage result(size,QImage::Format_Alpha8);
         if(result.isNull())return {};
         result.fill(0);

@@ -34,8 +34,7 @@ prévia e histórico de pincel/borracha/degradê/filtro.
   `engine-smoke` verifica cobertura, preenchimento/erase/behind, composição
   e histórico em nível de adaptador.
 
-A máscara de interação continua limitada a 2048 no maior lado, mapeada
-à resolução da camada no momento da edição. Gestos e imagens fora dos
+A máscara de interação usa a grade de pixels da obra. Gestos e imagens fora dos
 limites ou modos nativos podem recorrer ao caminho anterior. As seções a seguir detalham as integrações de seleção, vetores, materiais,
 presets e efeitos. A
 apresentação visual e o núcleo fixado do Krita permanecem intactos.
@@ -349,7 +348,7 @@ A prévia de arraste usa Qt e pode diferir do resultado nativo, especialmente
 na malha. Suavizar pixels escolhe bilinear ou vizinho mais próximo na
 transformação livre. Os deformadores usam a interpolação do Krita.
 Uma grade inválida ou fora dos limites mantém o painel aberto e preserva
-a camada. A ponte aceita rasters até 8192 por eixo e escala de 1% a 500%.
+a camada. A ponte aceita até 64 milhões de pixels e 16384 por eixo e escala de 1% a 500%.
 O teste --native-smoke aciona Aplicar nos três modos e verifica cancelamento,
 histórico, máscara e pixels fora da seleção.
 
@@ -847,7 +846,7 @@ Expandir / contrair mede a distância euclidiana até a borda da máscara
 (limiar de 50%). Valores negativos contraem. O exterior da obra conta como
 área não selecionada. Antisserrilhamento suaviza a faixa de transição.
 Restaurar zera os ajustes e recupera a máscara sem alterar sua cobertura.
-A resolução de interação continua limitada a 2048 no lado maior.
+Cada pixel da máscara corresponde a um pixel da obra.
 
 O adaptador SelectionMasks calcula as coberturas Alpha8 usadas pela ponte
 nativa. Aplicar recalcula com os controles atuais e cria uma etapa no
@@ -884,8 +883,8 @@ em camadas raster, materiais ou formas vetoriais, conforme indicado.
 
 - Rasterizar converte o material ou as formas da camada inteira em pixels
   no tamanho da obra. Preserva a opacidade, a mesclagem e a seleção. A
-  conversão exige camada desbloqueada, sem bloqueio alfa, até 8192 por
-  eixo e dentro do orçamento raster. Desfazer restaura os objetos.
+  conversão exige camada desbloqueada, sem bloqueio alfa, até 16384 por
+  eixo e 64 milhões de pixels e dentro do orçamento raster. Desfazer restaura os objetos.
 - Selecionar pixels opacos usa a cobertura do conteúdo antes da opacidade
   global. A seleção mantém o alfa parcial das bordas.
 - Exportar camada em PNG salva apenas a camada ativa, com sua opacidade
@@ -904,8 +903,7 @@ Tamanho da tela, Recortar, Redimensionar, Girar e Espelhar compartilham
 o mapeamento de camadas e seleção do adaptador CanvasGeometry. As imagens
 e a máscara são preparadas antes da troca de dimensões. Vizinho mais
 próximo mantém blocos de pixels, Média de cores suaviza os eixos reduzidos
-e Bilinear interpola a imagem. A máscara conserva o limite de 2048 pixels
-no maior eixo.
+e Bilinear interpola a imagem. A máscara acompanha as dimensões finais da obra.
 
 Desmarcar Manter proporção permite esticar uma textura repetida, mesmo
 girada. O material mantém sua imagem original, a repetição e as alças.
@@ -985,8 +983,7 @@ Seleção atual para substituir a máscara. O histórico registra a troca.
 
 A miniatura da máscara mostra em branco as regiões afetadas, em preto as
 protegidas e em cinza as transições suaves. A cobertura é salva em PNG
-de 8 bits no campo opcional effectMask, com a resolução da seleção
-(até 2048 px no maior lado). Ela acompanha as transformações do canvas.
+de 8 bits no campo opcional effectMask, com a resolução da seleção. Ela acompanha as transformações do canvas.
 Projetos antigos sem o campo continuam com o efeito na área inteira.
 Miniaturas são aproximações em escala reduzida. Se um recorte impedir o encaixe de um QR ou de uma tabela,
 o ajuste fica sem efeito até que caiba novamente. Reabra o ajuste para
@@ -1020,7 +1017,7 @@ correção L, M ou H, margem de quatro módulos e tamanho limitado à camada.
 Use bom contraste e confira a leitura após exportar. A capacidade máxima
 é de 106 bytes ASCII em L, menor com ECI ou correção mais alta.
 
-O processamento síncrono usa a resolução raster até 8192 pixels por lado.
+O processamento síncrono usa a resolução raster até 64 milhões de pixels e 16384 por lado.
 Efeitos com muitas amostras podem demorar em obras grandes. O teste
 --native-smoke percorre o catálogo do painel, verifica alterações na
 prévia sem mudar a origem, cancela, aplica um ajuste de brilho com seleção,
@@ -1181,9 +1178,7 @@ contínuo. Os dois modos por contorno desenhado mantêm o polígono original.
 O adaptador usa o fechamento nativo na busca da região, sem desenhar
 sobre a abertura. Nos modos de opacidade e áreas não pintadas, recupera a
 cobertura suave após a busca. A expansão continua sendo aplicada à máscara
-resultante. O raio é convertido para a resolução da máscara do Paint
-(até 2048 px no maior lado, mínimo de um pixel para o raio ativado).
-Em obras grandes, valores próximos podem ter o mesmo efeito. O fechamento
+resultante. O raio é medido em pixels da obra, com mínimo de um quando ativo. O fechamento
 depende da geometria da linha. No editor independente, 0 desliga o recurso.
 
 O teste native_gaps cobre a seleção e o preenchimento nativos, referência
@@ -1201,7 +1196,7 @@ a seleção é desativada.
 O Paint usa a ponta e o perfil da ferramenta, incluindo tamanho, opacidade,
 textura, curva de pressão, estabilização e afinamento. Somente a cobertura
 da ponta modifica a máscara. A cor da tinta e a mistura de pigmentos não
-entram no cálculo. A máscara mantém o limite de 2048 px no maior lado.
+entram no cálculo. A máscara mantém a resolução da obra.
 
 O arraste atualiza a prévia localmente. Ao soltar, a camada C++ compõe
 o traço em um documento auxiliar com paintRegion e devolve a cobertura
@@ -1230,10 +1225,31 @@ O comando de inversão usa a seleção nativa limitada à obra.
 
 **Desvanecer** aceita de 0 a 64 px. O antisserrilhado é aplicado em
 contornos livres, polígonos e elipses quando o desvanecimento está zerado.
-As máscaras continuam limitadas a 2048 px no maior lado. O projeto guarda
+O projeto guarda
 a máscara confirmada. Os vértices temporários existem só durante o gesto.
 
 O teste selection_outlines verifica recorte, geometria, inversão e máscaras
 suaves. O --native-smoke usa os controles e o canvas, testa histórico,
 cancelamento, interseção com a Varinha e com a seleção por cor e leitura do
 projeto. Capturas em lasso-shapes.png, lasso-polygon.png e lasso-intersection.png.
+
+### Resolução da pintura e da seleção (P02, S01, S02)
+
+O Paint usa até 64 milhões de pixels e 16384 px por eixo nas ilustrações.
+Uma tela de 8000 × 8000 aceita pinceladas e seleções de um pixel.
+O zoom e o tamanho das miniaturas não alteram a resolução de edição.
+A criação e o redimensionamento recusam dimensões acima desse orçamento.
+Obras antigas maiores podem ser abertas para recorte ou redução.
+
+Camadas antigas com menos pixels são ampliadas ao preparar a edição.
+Cancelar preserva a camada anterior. A interpolação não recupera detalhes
+perdidos. A seleção antiga é ampliada ao ativar a obra. As máscaras de
+ajuste novas conservam a cobertura em Alpha8 na resolução da obra.
+Continuam os limites de 512 MiB para camadas raster e máscaras de ajuste
+e de 256 MiB para o JSON de cada obra. O histórico contabiliza até
+256 MiB adicionais em até 32 estados, deduplicando imagens compartilhadas.
+Operações grandes usam memória temporária adicional.
+
+O teste full_resolution cobre uma tela de 16384 × 16, recorte e migração.
+No Windows, --native-smoke verifica uma seleção de um pixel em 8000 × 8000,
+pintura nativa, desfazer/refazer, leitura de .paintproj e PNG exportado.

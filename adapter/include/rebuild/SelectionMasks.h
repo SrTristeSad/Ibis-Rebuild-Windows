@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <rebuild/RasterResolution.h>
 #include <rebuild/Document.h>
 #include <QVector>
 #include <algorithm>
@@ -73,7 +74,7 @@ public:
     // the shape so dragging past the canvas keeps the intended curvature.
     static QImage outline(QSize size,Outline shape,const QVector<QPointF> &points,
                           bool antialias=true,int feather=0){
-        if(size.isEmpty()||size.width()>8192||size.height()>8192||
+        if(size.isEmpty()||!RasterResolution::native(size)||
            feather<0||feather>64||points.size()<2||points.size()>8192)return {};
         SelectionOptions options;
         options.antialias=antialias;
@@ -95,7 +96,7 @@ public:
     }
 
     static QImage inverted(QSize size,const QImage &mask){
-        if(size.isEmpty()||size.width()>8192||size.height()>8192)return {};
+        if(size.isEmpty()||!RasterResolution::native(size))return {};
         Document doc(size.width(),size.height());
         if(mask.isNull())doc.selectAll();
         else if(mask.size()!=size||!mask.hasAlphaChannel()||
@@ -109,7 +110,7 @@ public:
     // A valid empty result is distinct from a failed native edit.
     static QImage paintStroke(const QImage &base,const QImage &coverage,int opacity,bool erase){
         if(coverage.isNull()||coverage.format()!=QImage::Format_Alpha8||
-           coverage.width()>8192||coverage.height()>8192||opacity<0||opacity>100||
+           !RasterResolution::native(coverage.size())||opacity<0||opacity>100||
            (!base.isNull()&&(!base.hasAlphaChannel()||base.size()!=coverage.size())))return {};
         Document mask(coverage.width(),coverage.height());
         if(!base.isNull()){
@@ -131,7 +132,7 @@ public:
     }
 
     static QImage offset(const QImage &base,double radius,double softness){
-        if(base.isNull()||base.width()>8192||base.height()>8192||
+        if(base.isNull()||!RasterResolution::native(base.size())||
            !std::isfinite(radius)||!std::isfinite(softness)||softness<0)return {};
         const auto mask=base.convertToFormat(QImage::Format_Alpha8);
         if(mask.isNull()||(!radius&&!softness))return mask;
@@ -204,7 +205,7 @@ public:
     // the flood painter, then restore the soft coverage on reachable pixels.
     static QImage referenceRegion(const QImage &reference,QPoint seed,int tolerance,
                                   bool contiguous,int gap,bool alphaOnly,bool unpainted){
-        if(!reference.valid(seed)||reference.width()>8192||reference.height()>8192||
+        if(!reference.valid(seed)||!RasterResolution::native(reference.size())||
            tolerance<0||tolerance>100||gap<0||gap>32)return {};
         QImage source=reference,coverage;
         SelectionOptions options;

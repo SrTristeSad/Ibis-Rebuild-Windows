@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
+#include <rebuild/CanvasGeometry.h>
 #include <rebuild/LayerPixels.h>
 #include <rebuild/SelectionMasks.h>
 #include <rebuild/ScreenTone.h>
@@ -523,6 +524,34 @@ static int test_selection() {
     CHECK(imported.redo()&&imported.hasSelection()&&imported.selectionBounds().isEmpty());
     CHECK(imported.setSelectionMask({})&&!imported.hasSelection()&&imported.selectionMask().isNull());
     CHECK(imported.stroke({{56,32}},solid)&&imported.sampleColor({56,32}).alpha()<10);
+    return EXIT_SUCCESS;
+}
+
+static int test_full_resolution(){
+    using rebuild::RasterResolution;
+    CHECK(RasterResolution::supported({8000,8000}));
+    CHECK(!RasterResolution::supported({8001,8000}));
+    CHECK(!RasterResolution::supported({16385,1}));
+    CHECK(!RasterResolution::supported({0,1}));
+    const QSize wide(16384,16);
+    const auto edge=rebuild::SelectionMasks::outline(wide,rebuild::SelectionMasks::Outline::Rectangle,
+                                                    {{16383,7},{16384,8}},false);
+    CHECK(edge.size()==wide&&edge.constScanLine(7)[16383]==255&&!edge.constScanLine(7)[16382]);
+    rebuild::Document doc(wide.width(),wide.height());
+    CHECK(doc.setSelectionMask(edge));
+    CHECK(doc.paintRegion(Qt::red,100,rebuild::RegionPaintMode::Fill));
+    const auto result=doc.projection();
+    CHECK(result.size()==wide&&qRed(result.pixel(16383,7))==255&&!qAlpha(result.pixel(16382,7)));
+    rebuild::CanvasGeometry crop(wide,{8192,16},QTransform::fromTranslate(-4096,0));
+    const auto moved=crop.selection(result);
+    CHECK(moved.size()==QSize(8192,16)&&qAlpha(moved.pixel(8191,7))&&!qAlpha(moved.pixel(8190,7)));
+    QImage old(2048,2,QImage::Format_ARGB32_Premultiplied);
+    old.fill(Qt::blue);
+    const qint64 bytes=qint64(wide.width())*wide.height()*4;
+    CHECK(RasterResolution::forEdit(old,wide,old.sizeInBytes(),bytes-1).isNull());
+    auto expanded=RasterResolution::forEdit(old,wide,old.sizeInBytes(),bytes);
+    CHECK(expanded.size()==wide&&expanded.pixelColor(16383,15)==QColor(Qt::blue));
+    CHECK(old.size()==QSize(2048,2));
     return EXIT_SUCCESS;
 }
 
@@ -2102,6 +2131,7 @@ static const TestCase cases[] = {
     {"extended_spans",test_extended_spans},
     {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
+    {"full_resolution",test_full_resolution},
     {"selection_outlines",test_selection_outlines},
     {"selection_brush",test_selection_brush},
     {"native_gaps",test_native_gaps},

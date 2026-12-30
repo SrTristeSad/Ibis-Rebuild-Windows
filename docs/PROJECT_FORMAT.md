@@ -35,7 +35,8 @@ history and external resources are not serialized by v1/v2. Blank layers can
 use rectangle [0,0,0,0]. Transparent pixels in allocated in-canvas tiles are
 retained. No external file references or archive extraction are used.
 
-Limits: canvas 1–8192 pixels on each axis, 1–256 layers, manifest 4 MiB,
+Limits: canvas up to 16384 pixels per axis and 64 million pixels, retaining
+support for all prior sizes up to 8192 × 8192. 1–256 layers, manifest 4 MiB,
 decoded pixel blocks combined 512 MiB, file 600 MiB. The decoder validates
 chunk lengths and hashes, metadata, geometry, supported native blend modes
 and exact decompressed byte counts. These hashes detect accidental damage;

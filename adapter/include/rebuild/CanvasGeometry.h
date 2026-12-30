@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <rebuild/RasterResolution.h>
 #include <QImage>
 #include <QPainter>
 #include <QTransform>
@@ -30,11 +31,11 @@ public:
     CanvasGeometry(QSize source,QSize target,QTransform transform)
         :before(source),after(target),mapping(transform){}
     bool valid()const{
-        return !before.isEmpty()&&!after.isEmpty()&&after.width()<=16384&&after.height()<=16384&&
+        return !before.isEmpty()&&RasterResolution::supported(after)&&
                mapping.isAffine()&&mapping.isInvertible();
     }
     QImage layer(const QImage &source,int filter)const{
-        if(!valid()||source.isNull()||qint64(after.width())*after.height()>64000000)return {};
+        if(!valid()||source.isNull())return {};
         if(filter==Geometry)return mapped(source,after,true);
         if(filter==Bilinear){
             QImage out(after,QImage::Format_ARGB32_Premultiplied);
@@ -58,8 +59,7 @@ public:
     }
     QImage selection(const QImage &mask)const{
         if(!valid()||mask.isNull())return {};
-        const double f=std::min(1.,2048./std::max(after.width(),after.height()));
-        return mapped(mask,{std::max(1,qRound(after.width()*f)),std::max(1,qRound(after.height()*f))},false);
+        return mapped(mask,after,false);
     }
     static void setResolution(QImage &image,int dpi){
         const int dots=qRound(std::clamp(dpi,1,1200)/.0254);

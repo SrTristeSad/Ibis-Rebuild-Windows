@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <rebuild/RasterResolution.h>
 #include <rebuild/Document.h>
 #include <rebuild/SelectionMasks.h>
 #include <rebuild/ColorProbe.h>
@@ -11,7 +12,7 @@ class NativeRaster {
     std::unique_ptr<rebuild::Document> work;
     qint64 key=0;
     bool prepare(const QImage &base) {
-        if(base.isNull()||base.width()>8192||base.height()>8192)return false;
+        if(base.isNull()||!rebuild::RasterResolution::native(base.size()))return false;
         if(work&&key==base.cacheKey())return true;
         work.reset();
         key=0;
@@ -25,7 +26,7 @@ class NativeRaster {
     bool syncSelection(const QImage &mask,const QSize &size) {
         if(mask.isNull())return work->setSelectionMask({});
         if(!mask.hasAlphaChannel())return false;
-        // UI masks are bounded resolution; map them to the actual raster size,
+        // Legacy projects can have smaller masks or layers. Map them once,
         // preserving feathering and the distinction between empty and absent.
         const auto scaled=mask.size()==size?mask:mask.scaled(size,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
         const auto coverage=scaled.convertToFormat(QImage::Format_Alpha8);
@@ -177,7 +178,7 @@ public:
     QImage transform(const QImage &base,const QImage &mask,int mode,QPointF delta,
                      double scale,double degrees,bool smooth,const QVector<QPointF> &points,
                      QSize nodes,QImage &movedMask) {
-        if(base.isNull()||base.width()>8192||base.height()>8192)return {};
+        if(base.isNull()||!rebuild::RasterResolution::native(base.size()))return {};
         try {
             rebuild::Document doc(base.width(),base.height());
             if(!doc.pastePixels(base,{},QStringLiteral("Transform")))return {};

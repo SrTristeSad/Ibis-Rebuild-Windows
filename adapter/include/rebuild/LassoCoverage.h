@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <rebuild/RasterResolution.h>
 #include <QImage>
 #include <QPolygonF>
 #include <algorithm>
@@ -11,7 +12,7 @@ enum class LassoFill { Overlap, Saturate, Exclude };
 // Resolve loops before applying the document selection. A half-selected
 // pixel must be clipped once even when the lasso winds around it twice.
 inline QImage lassoCoverage(QSize size,const QPolygonF &path,LassoFill mode,bool antialias,double opacity){
-    if(size.isEmpty()||size.width()>8192||size.height()>8192||path.size()<3||
+    if(size.isEmpty()||!RasterResolution::native(size)||path.size()<3||
        !std::isfinite(opacity)||opacity<0||opacity>1)return {};
     for(const auto p:path)if(!std::isfinite(p.x())||!std::isfinite(p.y()))return {};
     QImage mask(size,QImage::Format_Alpha8);

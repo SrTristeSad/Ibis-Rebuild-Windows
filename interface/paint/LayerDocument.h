@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <rebuild/RasterResolution.h>
 #include "model.hpp"
 #include <rebuild/ScreenTone.h>
 #include <QJsonObject>
@@ -23,7 +24,7 @@ struct LayerDocument : Document {
         bool valid()const{
             if(kind<None||kind>LastEffect||value<minimum(kind)||value>maximum(kind))return false;
             if(!mask.isNull()&&(!kind||mask.format()!=QImage::Format_Alpha8||
-                               mask.width()>2048||mask.height()>2048))return false;
+                               !rebuild::RasterResolution::supported(mask.size())))return false;
             if(kind<=Sharpen){
                 if(parameters.isEmpty())return true;
                 if(parameters.size()!=1||(kind!=Invert&&kind!=Threshold))return false;

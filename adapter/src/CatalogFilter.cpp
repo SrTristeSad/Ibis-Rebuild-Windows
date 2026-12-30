@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include <rebuild/RasterResolution.h>
 #include <rebuild/CatalogFilter.h>
 #include "FilterQr.h"
 #include <QPainter>
@@ -558,7 +559,7 @@ static QImage renderProjection(const QImage &source,Kind kind,const QVariantMap 
 }
 
 QImage render(const QImage &source,Kind kind,const QVariantMap &settings,QString *error){
-    if(source.isNull()||source.width()>8192||source.height()>8192)return {};
+    if(source.isNull()||!RasterResolution::native(source.size()))return {};
     return renderProjection(source,kind,settings,error);
 }
 
