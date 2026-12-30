@@ -3,6 +3,7 @@
 #include <QImage>
 #include <QColor>
 #include <QLineF>
+#include <QVector>
 #include <algorithm>
 #include <cmath>
 
@@ -29,9 +30,13 @@ class WaterBrush {
     QImage source,ink;
     QRgb paint=0,current=0;
     double mix=0,wet=0,drag=0;
-    Pigment carried;
-    QPointF previous;
-    bool loaded=false;
+    // Each arm samples its own path, sharing only the source and output.
+    struct Pickup {
+        Pigment carried;
+        QPointF previous;
+        bool loaded=false;
+    };
+    QVector<Pickup> pickups;
 public:
     bool begin(const QImage &base,QRgb color,double mixing,double moisture,double pull){
         source=base;
@@ -43,11 +48,13 @@ public:
     bool active()const{return !ink.isNull();}
     const QImage &pixels()const{return ink;}
     void reset(){
-        loaded=false;carried={};current=paint;
+        pickups.clear();current=paint;
         if(active())ink.fill(0);
     }
-    void advance(QPointF position,double radius,const QImage &selection){
+    void advance(QPointF position,double radius,const QImage &selection,int arm=0){
         if(!mix&&!drag)return;
+        if(arm>=pickups.size())pickups.resize(arm+1);
+        auto &[carried,previous,loaded]=pickups[arm];
         Pigment local;
         // A small weighted grid keeps pickup cost independent of brush size.
         for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){

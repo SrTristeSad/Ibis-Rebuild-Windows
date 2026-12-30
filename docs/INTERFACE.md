@@ -783,3 +783,17 @@ Desativada libera o próximo gesto. Réguas de simetria têm controles separados
 O teste --native-smoke seleciona as quatro réguas pelo painel, compara
 pixels da prévia e da confirmação, verifica cancelamento, histórico e
 borracha com seleção e testa Borrar e Desfoque com a guia reta.
+
+### Simetria de traço (A01)
+
+Em Régua → Régua de simetria, Espelho reflete pelo eixo azul, Rotação
+repete o gesto em N direções e Caleidoscópio acrescenta o reflexo em
+cada divisão. O centro e os eixos são capturados ao iniciar o traço.
+A fase desloca o eixo do espelho e os eixos do caleidoscópio. Na rotação
+pura, a fase só gira as guias, mantendo o ângulo relativo das cópias.
+
+Pincel à mão livre, Borracha, Borrar e Desfoque compartilham a seleção e
+um passo de histórico por gesto. Podem usar uma régua normal junto com
+a simetria. Formas explícitas, Matriz e Matriz perspectiva ficam fora
+desta integração. O teste --native-smoke verifica o painel, as cópias,
+a prévia, o cancelamento, a seleção, o histórico e a desativação.

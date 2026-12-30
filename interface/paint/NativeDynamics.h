@@ -4,6 +4,7 @@
 #include <rebuild/BrushVariation.h>
 #include <rebuild/StrokeProfile.h>
 #include <rebuild/StrokeRuler.h>
+#include <rebuild/StrokeSymmetry.h>
 #include <rebuild/WaterBrush.h>
 #include <rebuild/DoubleBrush.h>
 #include <rebuild/ColorTip.h>
@@ -19,6 +20,7 @@
 // darkening at event boundaries. Selection and layer locks apply at commit.
 class NativeDynamics {
     rebuild::StrokeRuler ruler;
+    rebuild::StrokeSymmetry symmetry;
     QPointF rasterCenter,rulerScale;
     QPointF constrained(QPointF pixel)const{
         if(!ruler.curved())return pixel;
@@ -124,29 +126,38 @@ class NativeDynamics {
         const double modulation=profile.constant?1.:gain(pressure,opacityGain)*gain(velocity,speedOpacity);
         const double alpha=patternOpacity*modulation*factors.opacity*
             gain(pressure,blurGain)*gain(velocity,speedBlur);
-        if(water.active()&&radius>0&&alpha>0)water.advance(pos,radius,selection);
         const double rotation=angle+(follow?heading:0.);
         const auto index=dabIndex++;
         const auto &edge=profile.edge;
         const double softness=edge.active()?edge.amount(distance,pathLength,
             edge.jitter?variation.sample(index,150):.5)*gain(pressure,edgePressure)*gain(velocity,edgeSpeed):0.;
-        if(!variation.enabled())return imprint(pos,radius,alpha,rotation,softness);
-        return variation.apply(index,pos,radius,alpha,rotation,
-            [this,softness](QPointF p,double r,double opacity,double a){return imprint(p,r,opacity,a,softness);});
-    }
-    QRect imprint(QPointF pos,double radius,double alpha,double a,double softness){
-        if(radius<=0||alpha<=0)return {};
-        auto dirty=deposit(pos,radius,alpha,a,softness,false);
-        if(dual.active()&&dual.size>0)
-            dirty|=deposit(pos+dual.offset,dual.radius(radius),alpha,a,softness,true);
+        QRect dirty;
+        for(int i=0;i<symmetry.arms.size();++i){
+            const auto &arm=symmetry.arms[i];
+            if(water.active()&&radius>0&&alpha>0)
+                water.advance(symmetry.map(arm,pos),radius,selection,i);
+            // Reuse the same random sample across all copies of this dab.
+            auto draw=[&](QPointF p,double r,double opacity,double a){
+                if(r<=0||opacity<=0)return QRect{};
+                const auto center=symmetry.map(arm,p);
+                const auto axis=arm.vector({std::cos(a),std::sin(a)});
+                const auto start=symmetry.map(arm,origin);
+                auto area=deposit(center,r,opacity,axis,arm.reflected,start,softness,false);
+                if(dual.active()&&dual.size>0)
+                    area|=deposit(center+arm.vector(dual.offset),dual.radius(r),opacity,axis,arm.reflected,start,softness,true);
+                return area;
+            };
+            dirty|=variation.enabled()?variation.apply(index,pos,radius,alpha,rotation,draw)
+                                      :draw(pos,radius,alpha,rotation);
+        }
         return dirty;
     }
-    QRect deposit(QPointF pos,double radius,double alpha,double a,double softness,bool shadow){
+    QRect deposit(QPointF pos,double radius,double alpha,QPointF axis,bool reflected,QPointF start,double softness,bool shadow){
         auto &target=shadow?dual.shadow:mask;
         auto &ranks=shadow?dual.priority:priority;
         const bool useTexture=!shadow||dual.textured;
-        const QPointF offset=(pos-origin)*movement;
-        const double c=std::cos(a),s=std::sin(a);
+        const QPointF offset=(pos-start)*movement;
+        const double c=axis.x(),s=axis.y();
         const double sx=1/std::max(.05,1-std::max(0.,aspect));
         const double sy=(pattern==1?2.:1.)/std::max(.05,1+std::min(0.,aspect));
         const QRect area=QRectF(pos.x()-radius-.5,pos.y()-radius-.5,2*radius+1,2*radius+1)
@@ -160,7 +171,7 @@ class NativeDynamics {
                 const double px=x+.5-pos.x(),py=y+.5-pos.y();
                 rebuild::ColorTip::Sample sample;
                 const auto sampleAt=[&](double u,double v){
-                    const double dx=(c*u+s*v)*sx,dy=(c*v-s*u)*sy;
+                    const double dx=(c*u+s*v)*sx,dy=(c*v-s*u)*sy*(reflected?-1:1);
                     double value=1.;
                     if(!tip.isNull()){
                         const int tx=qFloor((.5+dx/(2*radius))*tip.width());
@@ -214,6 +225,8 @@ public:
     // default round tip needs no additional dynamics mask.
     QImage applySoft(NativeRaster &raster,const QImage &base,const QVector<QPointF> &points,
                      const rebuild::Brush &brush,const QImage &clip,bool lock,bool blur,int strength)const{
+        if(active()&&symmetry.active()&&!blur)
+            return raster.symmetricSmudge(base,points,brush,mask,clip,lock,symmetry);
         if(active()&&ruler.active()&&!blur){
             // Keep sampling inside the layer. The original mask still clips
             // the visible result to the actual arc when it crosses an edge.
@@ -240,13 +253,15 @@ public:
         const double radius=blur?std::clamp(brush.size*(.05+.45*strength/100.),.5,100.):0.;
         const int pad=qCeil(brush.size*(variation.enabled()?2.:.5)+4*radius)+4;
         QRect bounds;
-        for(const auto &point:points)bounds|=QRect(point.toPoint(),QSize(1,1));
+        for(const auto &arm:symmetry.arms)
+            for(const auto &point:points)bounds|=QRect(symmetry.map(arm,point).toPoint(),QSize(1,1));
         const auto area=bounds.adjusted(-pad,-pad,pad,pad).intersected(base.rect());
         if(area.isEmpty())return {};
         offset=area.topLeft();
         QImage source=base,selected=clip;
         if(area!=base.rect()){
             source=base.copy(area);
+            draft.symmetry.center-=QPointF(offset);
             for(auto &point:points)point-=QPointF(offset);
             if(draft.active()){
                 draft.mask=draft.mask.copy(area);
@@ -461,6 +476,8 @@ public:
         }
         return true;
     }
+    void setSymmetry(const rebuild::StrokeSymmetry &guide){symmetry=guide;}
+    bool symmetric()const{return symmetry.active();}
     void setRuler(const rebuild::StrokeRuler &guide,QSize size,QSize document){
         ruler=guide;rasterCenter={size.width()*.5,size.height()*.5};
         rulerScale={double(size.width())/document.width(),double(size.height())/document.height()};

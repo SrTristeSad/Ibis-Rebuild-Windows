@@ -16,6 +16,7 @@
 #include <optional>
 
 namespace rebuild {
+struct StrokeSymmetry;
 struct Layer {
     QString name;
     bool visible;
@@ -389,6 +390,7 @@ public:
     // Apply the accumulated deformation to an unmodified source layer.
     bool liquify(const QVector<QPointF> &points,LiquifyMode mode,double diameter,
                  double amount,LiquifyState &state);
+    bool smudgeSymmetric(const QVector<QPointF> &points,const Brush &brush,const StrokeSymmetry &guide);
     bool smudge(const QVector<QPointF> &points,const Brush &brush);
     bool stroke(const QVector<QPointF> &points, const Brush &brush);
     bool drawShape(DrawingShape shape,QPointF start,QPointF end,const Brush &brush,bool filled=false);

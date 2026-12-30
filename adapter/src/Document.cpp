@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <rebuild/Document.h>
+#include <rebuild/StrokeSymmetry.h>
 #include <rebuild/VectorTools.h>
 #include "ProjectFormat.h"
 #include "ImageFormat.h"
@@ -2673,11 +2674,14 @@ bool Document::liquify(const QVector<QPointF> &points,LiquifyMode mode,double di
 }
 
 bool Document::smudge(const QVector<QPointF> &points,const Brush &brush) {
+    return smudgeSymmetric(points,brush,StrokeSymmetry{});
+}
+bool Document::smudgeSymmetric(const QVector<QPointF> &points,const Brush &brush,const StrokeSymmetry &guide) {
     if(!d->paintable(d->active)||points.isEmpty()||!validBrush(brush)||brush.eraser)return false;
     auto node=d->layers[d->active];
     if(!node->isEditable(true)||!node->visible())return false;
     const QRect canvas=d->image->bounds();
-    for(auto p:points)if(!finitePoint(p)||!QRectF(canvas).contains(p))return false;
+    for(auto p:points)if(!finitePoint(p)||(!guide.active()&&!QRectF(canvas).contains(p)))return false;
     if(!brush.opacity||points.size()<2||(d->selection&&selectionBounds().isEmpty()))return true;
     d->image->waitForDone();
     auto original=node->paintDevice();
@@ -2696,26 +2700,35 @@ bool Document::smudge(const QVector<QPointF> &points,const Brush &brush) {
     tip->pixelSelection()->invalidateOutlineCache();
     tip->updateProjection();
     QRect dirty;
-    QPoint previous=points.first().toPoint();
-    const double spacing=qMax(1.,brush.size*.16);
-    for(int i=1;i<points.size();++i){
-        const QLineF line(points[i-1],points[i]);
-        const int steps=qMax(1,qCeil(line.length()/spacing));
-        for(int j=1;j<=steps;++j){
-            const QPoint center=line.pointAt(double(j)/steps).toPoint();
-            if(center==previous)continue;
-            const QPoint delta=center-previous,corner=center-QPoint(radius,radius);
-            previous=center;
-            const QRect target=QRect(corner,QSize(side,side))&canvas&canvas.translated(delta);
-            if(target.isEmpty())continue;
-            const QRect local=target.translated(-corner);
-            KisPainter::copyAreaOptimized(local.topLeft(),work,dab,target);
-            KisPainter pull(dab,tip);
-            pull.setCompositeOpId(COMPOSITE_COPY);
-            pull.bitBlt(local.topLeft(),work,target.translated(-delta));
-            pull.end();
-            KisPainter::copyAreaOptimized(target.topLeft(),dab,work,local);
-            dirty|=target;
+    // Restart the pickup at each arm, keeping a single undo transaction.
+    for(const auto &arm:guide.arms){
+        auto mapped=[&](QPointF p){
+            if(!guide.active())return p;
+            const auto q=guide.map(arm,p);
+            return QPointF(std::clamp(q.x(),0.,double(canvas.width()-1)),
+                           std::clamp(q.y(),0.,double(canvas.height()-1)));
+        };
+        QPoint previous=mapped(points.first()).toPoint();
+        const double spacing=qMax(1.,brush.size*.16);
+        for(int i=1;i<points.size();++i){
+            const QLineF line(mapped(points[i-1]),mapped(points[i]));
+            const int steps=qMax(1,qCeil(line.length()/spacing));
+            for(int j=1;j<=steps;++j){
+                const QPoint center=line.pointAt(double(j)/steps).toPoint();
+                if(center==previous)continue;
+                const QPoint delta=center-previous,corner=center-QPoint(radius,radius);
+                previous=center;
+                const QRect target=QRect(corner,QSize(side,side))&canvas&canvas.translated(delta);
+                if(target.isEmpty())continue;
+                const QRect local=target.translated(-corner);
+                KisPainter::copyAreaOptimized(local.topLeft(),work,dab,target);
+                KisPainter pull(dab,tip);
+                pull.setCompositeOpId(COMPOSITE_COPY);
+                pull.bitBlt(local.topLeft(),work,target.translated(-delta));
+                pull.end();
+                KisPainter::copyAreaOptimized(target.topLeft(),dab,work,local);
+                dirty|=target;
+            }
         }
     }
     if(d->selection)dirty&=selectionBounds();

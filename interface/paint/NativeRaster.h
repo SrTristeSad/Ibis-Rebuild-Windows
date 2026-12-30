@@ -199,6 +199,12 @@ public:
         }
         return softStroke(base,points,brush,path,selection,alphaLocked,true,strength);
     }
+    QImage symmetricSmudge(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,
+                           const QImage &path,const QImage &selection,bool lock,const rebuild::StrokeSymmetry &guide){
+        const auto mask=combinedCoverage(path,selection,base.size());
+        if(mask.isNull())return {};
+        return apply(base,mask,[&](auto &doc){return doc.smudgeSymmetric(points,brush,guide);},lock);
+    }
     QImage softStroke(const QImage &base,const QVector<QPointF> &points,const rebuild::Brush &brush,
                       const QImage &path,const QImage &selection,bool alphaLocked,bool blur,int strength){
         const auto mask=combinedCoverage(path,selection,base.size());
