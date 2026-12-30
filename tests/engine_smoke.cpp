@@ -526,6 +526,39 @@ static int test_selection() {
     return EXIT_SUCCESS;
 }
 
+static int test_selection_outlines(){
+    using rebuild::SelectionMasks;
+    using Shape=SelectionMasks::Outline;
+    const QSize size(91,75);
+    const auto box=SelectionMasks::outline(size,Shape::Rectangle,{{42,67},{-8,9}});
+    CHECK(!box.isNull()&&box.size()==size);
+    CHECK(box.constScanLine(9)[0]==255&&box.constScanLine(66)[41]==255);
+    CHECK(!box.constScanLine(67)[21]&&!box.constScanLine(40)[42]);
+    const auto oval=SelectionMasks::outline(size,Shape::Ellipse,{{16,10},{76,70}});
+    CHECK(!oval.isNull()&&oval.constScanLine(40)[46]==255&&!oval.constScanLine(12)[17]);
+    const auto overlap=SelectionMasks::combine(box,oval,rebuild::SelectionCombine::Intersect);
+    CHECK(!overlap.isNull()&&overlap.constScanLine(40)[28]==255);
+    CHECK(!overlap.constScanLine(40)[47]&&!overlap.constScanLine(10)[2]);
+    const auto inverse=SelectionMasks::inverted(size,overlap);
+    CHECK(!inverse.isNull()&&inverse.constScanLine(40)[47]==255&&!inverse.constScanLine(40)[28]);
+    CHECK(SelectionMasks::inverted(size,inverse)==overlap);
+    const auto all=SelectionMasks::inverted(size,{});
+    CHECK(!all.isNull()&&all.constScanLine(0)[0]==255);
+    const auto empty=SelectionMasks::inverted(size,all);
+    CHECK(!empty.isNull()&&!SelectionMasks::hasCoverage(empty));
+    const QVector<QPointF> points{{12,10},{80,10},{46,70}};
+    const auto polygon=SelectionMasks::outline(size,Shape::Polygon,points,false);
+    CHECK(!polygon.isNull()&&polygon==SelectionMasks::outline(size,Shape::Freehand,points,false));
+    CHECK(polygon.constScanLine(33)[46]==255&&!polygon.constScanLine(67)[20]);
+    const auto soft=SelectionMasks::outline(size,Shape::Polygon,points,true,3);
+    CHECK(!soft.isNull()&&soft.constScanLine(9)[46]>0&&soft.constScanLine(9)[46]<255);
+    CHECK(SelectionMasks::outline(size,Shape::Ellipse,{{10,1},{10,20}}).isNull());
+    CHECK(SelectionMasks::outline(size,Shape::Polygon,{{0,0},{10,10}}).isNull());
+    CHECK(SelectionMasks::outline(size,Shape::Polygon,points,true,65).isNull());
+    CHECK(SelectionMasks::inverted({3,3},box).isNull());
+    return EXIT_SUCCESS;
+}
+
 static int test_selection_brush(){
     using rebuild::SelectionMasks;
     QImage footprint(67,65,QImage::Format_Alpha8);
@@ -2069,6 +2102,7 @@ static const TestCase cases[] = {
     {"extended_spans",test_extended_spans},
     {"panel_mask",test_panel_mask},
     {"screen_tone",test_screen_tone},
+    {"selection_outlines",test_selection_outlines},
     {"selection_brush",test_selection_brush},
     {"native_gaps",test_native_gaps},
     {"selection",test_selection},

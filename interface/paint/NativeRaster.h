@@ -91,7 +91,8 @@ public:
     static QImage composeMask(const QImage &base,const QImage &next,int mode){
         if(next.isNull())return base;
         using Combine=rebuild::SelectionCombine;
-        const auto op=mode==1?Combine::Add:mode==2?Combine::Subtract:Combine::Replace;
+        const auto op=mode==1?Combine::Add:mode==2?Combine::Subtract:
+                      mode==3?Combine::Intersect:Combine::Replace;
         return uiMask(rebuild::SelectionMasks::combine(base,next,op));
     }
     static QImage offsetMask(const QImage &base,double radius,double softness){
@@ -102,12 +103,20 @@ public:
                              int tolerance,double reach,bool alphaOnly,bool unpainted){
         return uiMask(rebuild::SelectionMasks::colorRange(reference,seeds,tolerance,reach,alphaOnly,unpainted));
     }
-    static QImage polygonMask(QSize size,const QVector<QPointF> &points) {
-        if(!size.isValid())return {};
-        try {
-            rebuild::Document doc(size.width(),size.height());
-            if(doc.selectPolygon(points))return uiMask(doc.selectionMask());
-        }catch(const std::exception &e){qWarning("Native lasso: %s",e.what());}
+    static QImage outlineMask(QSize size,rebuild::SelectionMasks::Outline shape,
+                              const QVector<QPointF> &points,bool antialias,int feather){
+        try{
+            return uiMask(rebuild::SelectionMasks::outline(size,shape,points,antialias,feather));
+        }catch(const std::exception &e){qWarning("Native outline: %s",e.what());}
+        return {};
+    }
+    static QImage polygonMask(QSize size,const QVector<QPointF> &points){
+        return outlineMask(size,rebuild::SelectionMasks::Outline::Polygon,points,true,0);
+    }
+    static QImage invertMask(QSize size,const QImage &mask){
+        try{
+            return uiMask(rebuild::SelectionMasks::inverted(size,mask));
+        }catch(const std::exception &e){qWarning("Native invert: %s",e.what());}
         return {};
     }
     QImage colorMask(const QImage &reference,QPoint seed,int tolerance,bool contiguous,

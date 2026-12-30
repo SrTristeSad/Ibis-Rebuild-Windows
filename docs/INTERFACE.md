@@ -1213,3 +1213,27 @@ O teste selection_brush verifica cobertura parcial, sobreposição, remoção
 e o uso da máscara na pintura. O --native-smoke aciona o botão da camada e
 simula eventos de caneta, compara a prévia com a pintura, testa cancelamento,
 histórico e leitura do projeto e registra selection-brush.png.
+
+### Formas do Laço e interseção (S01)
+
+No Paint, escolha **Laço** e toque novamente no ícone ou abra **Forma do
+laço** na barra contextual. O modo inicial é **Livre**. Arraste para
+selecionar por **Retângulo** ou **Elipse**. Segure Shift para obter um
+quadrado ou círculo. Em **Polígono**, clique nos vértices e feche no
+primeiro ponto, com Enter ou duplo clique. Backspace retira o último
+vértice. Esc cancela o contorno em andamento e preserva a seleção anterior.
+
+**Intersectar** mantém só a área comum das máscaras. Também está disponível
+na barra da Varinha e na prévia de Intervalo de cores. Uma interseção vazia
+mantém a edição de pixels bloqueada até alterar ou remover a seleção.
+O comando de inversão usa a seleção nativa limitada à obra.
+
+**Desvanecer** aceita de 0 a 64 px. O antisserrilhado é aplicado em
+contornos livres, polígonos e elipses quando o desvanecimento está zerado.
+As máscaras continuam limitadas a 2048 px no maior lado. O projeto guarda
+a máscara confirmada. Os vértices temporários existem só durante o gesto.
+
+O teste selection_outlines verifica recorte, geometria, inversão e máscaras
+suaves. O --native-smoke usa os controles e o canvas, testa histórico,
+cancelamento, interseção com a Varinha e com a seleção por cor e leitura do
+projeto. Capturas em lasso-shapes.png, lasso-polygon.png e lasso-intersection.png.

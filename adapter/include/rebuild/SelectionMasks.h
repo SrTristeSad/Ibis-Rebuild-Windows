@@ -68,6 +68,42 @@ class SelectionMasks {
         }
     }
 public:
+    enum class Outline { Freehand, Rectangle, Ellipse, Polygon };
+    // The two corners may arrive in either order. Clip only after forming
+    // the shape so dragging past the canvas keeps the intended curvature.
+    static QImage outline(QSize size,Outline shape,const QVector<QPointF> &points,
+                          bool antialias=true,int feather=0){
+        if(size.isEmpty()||size.width()>8192||size.height()>8192||
+           feather<0||feather>64||points.size()<2||points.size()>8192)return {};
+        SelectionOptions options;
+        options.antialias=antialias;
+        options.featherPixels=feather;
+        Document doc(size.width(),size.height());
+        bool ok=false;
+        if(shape==Outline::Rectangle||shape==Outline::Ellipse){
+            if(points.size()!=2)return {};
+            for(const auto &p:points)
+                if(!qIsFinite(p.x())||!qIsFinite(p.y())||qAbs(p.x())>32768||qAbs(p.y())>32768)return {};
+            const auto box=QRectF(points.first(),points.last()).normalized();
+            if(box.isEmpty())return {};
+            ok=shape==Outline::Rectangle?doc.selectRectangle(box.toAlignedRect(),options)
+                                        :doc.selectEllipse(box,options);
+        }else if(shape==Outline::Freehand||shape==Outline::Polygon){
+            ok=doc.selectPolygon(points,options);
+        }
+        return ok?doc.selectionMask():QImage();
+    }
+
+    static QImage inverted(QSize size,const QImage &mask){
+        if(size.isEmpty()||size.width()>8192||size.height()>8192)return {};
+        Document doc(size.width(),size.height());
+        if(mask.isNull())doc.selectAll();
+        else if(mask.size()!=size||!mask.hasAlphaChannel()||
+                !doc.setSelectionMask(mask.convertToFormat(QImage::Format_Alpha8))||
+                !doc.invertSelection())return {};
+        return doc.selectionMask();
+    }
+
     // Composite a complete tip footprint once, independently of the artwork.
     // The old selection is the destination, never a clip on the new stroke.
     // A valid empty result is distinct from a failed native edit.
