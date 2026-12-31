@@ -950,6 +950,23 @@ Obras menores continuam em JSON. Permanecem os limites de 512 MiB para
 camadas raster e máscaras de ajuste e de 512 MiB para quadros de animação.
 A leitura de materiais sem imagem ou sem camada válida falha explicitamente.
 
+Nas animações, o orçamento soma as imagens de todas as faixas de desenho,
+inclusive seleções, máscaras e materiais. Cópias contam separadamente porque
+voltam a ocupar buffers distintos ao reabrir. A pintura verifica o espaço
+antes de criar uma camada de pixels. Se uma operação composta ultrapassar
+o limite, o editor restaura o último quadro aceito e avisa o artista.
+O limite cobre os dados editáveis. Miniaturas, histórico, renderização
+e buffers temporários também consomem RAM. O cache de reprodução retém
+até 24 imagens e 32 MiB. A verificação da gravação e a leitura inicial da
+galeria descartam os pixels de cada quadro antes de validar o próximo.
+
+As réguas comuns e de simetria, a grade e as guias de mangá acompanham
+cada obra ou quadro nas duas formas de .paintproj e na galeria. Mudar
+apenas essas configurações agenda o salvamento sem criar uma etapa no
+histórico do desenho. A verificação periódica evita gravar de novo uma
+obra sem alterações pendentes. Projetos antigos sem guias abrem com os
+valores padrão. As guias permanecem fora dos pixels exportados.
+
 Texto e Divisor de quadros usam o ID da camada vetorial ou de texto ativa.
 Em uma camada raster criam uma camada vetorial acima. Para editar, escolha
 a camada correspondente. Ocultar, mudar a opacidade, ordenar, duplicar,

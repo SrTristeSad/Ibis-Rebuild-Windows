@@ -121,3 +121,17 @@ decoding. The container limit is 1 GiB, the PNG limit is 320 MiB per
 block and the JSON limit remains 256 MiB. Older releases can only open
 the original inline JSON format. The gallery uses a digest of the complete
 file as its object key and keeps the previous distinct key on each entry.
+
+Each Paint cel may contain an `editorGuides` object. This applies equally
+to single images and drawing tracks in both animation formats. It stores
+the normal and symmetry modes, up to 32 guides per normal type, selected
+indices, symmetry geometry, array and perspective settings, grid and manga
+layout. Colors use #AARRGGBB. An absent object selects the legacy defaults.
+Invalid indices, ranges or incomplete four-corner warps fail validation.
+
+Animation content has a combined decoded image budget of 512 MiB across
+all drawing tracks. The budget includes selections, adjustment masks and
+material images. Repeated frames are counted separately. Thumbnails are
+regenerable and excluded from this budget. Only the selected frame of
+each track can carry a preview on write. Previews over 256 px on either
+axis are ignored on read.

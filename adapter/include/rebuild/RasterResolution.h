@@ -6,6 +6,7 @@ namespace rebuild {
 // Paint's PNG/project reader and image exporter share this pixel budget.
 // A document either has one sample per pixel or the edit is refused.
 struct RasterResolution {
+    static constexpr qint64 Budget=512ll*1024*1024;
     static constexpr int MaxSide=16384;
     static constexpr qint64 MaxPixels=64000000;
     static bool supported(QSize size){
