@@ -5988,7 +5988,7 @@
              params->adjustSize();paramScroll->setMinimumHeight(std::min(280,params->sizeHint().height()+4));adjustment->layout()->activate();placeEditorOverlays();
          };
          connect(categories,&QButtonGroup::idClicked,w,[=](int id){const int c=id-1;optionValues["filter.category"]=c;refresh(c);list->setCurrentRow(0);});
-@@ -6243,7 +9316,3696 @@
+@@ -6243,7 +9316,3697 @@
          buildHome();buildGallery();buildEditor();buildReferenceWindow();canvas->mirrorView=referenceCanvas;refreshReference();pages->addWidget(home);pages->addWidget(galleryPage);pages->addWidget(editor);pages->setCurrentWidget(home);
          QSettings prefs("SrTristeSad","PaintInterface");toolPosition=std::clamp(prefs.value("toolPosition",0).toInt(),0,2);columns=std::clamp(prefs.value("popupColumns",3).toInt(),1,3);showTips=prefs.value("tips",true).toBool();canvas->invert=prefs.value("invertWheel",false).toBool();undoMessage=prefs.value("undoMessage",true).toBool();quickEyedropper=prefs.value("quickEyedropper",true).toBool();contentsLayerSelection=prefs.value("contentsLayerSelection",true).toBool();
          preferences=prefs.value("preferences").toMap();referenceWanted=prefOn("reference");const auto saved=prefs.value("retainedToolSettings").toMap();for(auto it=saved.cbegin();it!=saved.cend();++it)if(retainsToolSetting(it.key()))optionValues[it.key()]=it.value();
@@ -6090,7 +6090,8 @@
 +            if(!readJson(object(2)).value("bad").toBool())return nativeFailure(__LINE__);
 +            openDocument(2);
 +            if(!canvas->grid||canvas->offsetX!=13||canvas->rulers.normal!=RulerRadial||
-+               !viewDrafts.value(1).grid||rulerDraftsByArt.value(1).normal!=RulerRadial)return nativeFailure(__LINE__);
++               !deferredWorks.contains(1)||!ensureLoaded(1)||!viewDrafts.value(1).grid||
++               rulerDraftsByArt.value(1).normal!=RulerRadial)return nativeFailure(__LINE__);
 +            openGallery();
 +            if(!flushGallery()||currentArtwork!=0||!canvas->sourceImage.isNull()||
 +               importedImages.contains(2)||!deferredWorks.contains(2))return nativeFailure(__LINE__);
@@ -9686,7 +9687,7 @@
      }
      bool capture(const QString& path){
          colorTestMode=true;
-@@ -7068,6 +13830,7 @@
+@@ -7068,6 +13831,7 @@
  };
  
  int main(int argc,char** argv){
@@ -9694,7 +9695,7 @@
      QApplication app(argc,argv);app.setStyle(new DirectSliderStyle);
      // Offscreen Windows runners do not always register system font families.
      QString fontFamily="Segoe UI";
-@@ -7282,6 +14045,15 @@
+@@ -7282,6 +14046,15 @@
        QStatusBar { background:#172335; color:#b4c2d5; border-top:1px solid #344359; }
      )QSS");
      MainWindow window;window.show();
