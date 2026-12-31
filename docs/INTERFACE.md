@@ -1286,3 +1286,27 @@ Operações grandes usam memória temporária adicional.
 O teste full_resolution cobre uma tela de 16384 × 16, recorte e migração.
 No Windows, --native-smoke verifica uma seleção de um pixel em 8000 × 8000,
 pintura nativa, desfazer/refazer, leitura de .paintproj e PNG exportado.
+
+## Limites de edição e gravação por obra
+
+A galeria aceita 10.000 itens, incluindo pastas e lixeira. O título mostra as vagas
+restantes quando há menos de 100. A dica do título informa a contagem a qualquer
+momento. Um lote arrastado que excede a capacidade é recusado antes da importação.
+Com a galeria cheia, **Lixeira → Liberar vaga** pede confirmação. Uma pasta precisa
+estar vazia. Para retirar uma obra é necessário concluir a exportação de uma cópia
+editável verificada. Cancelar mantém o item.
+
+Cada tela ou quadro de animação aceita até 2.048 camadas, 4.096 formas e 262.144
+nós. Duplicar uma pasta inclui seus descendentes no cálculo. O limite do texto
+é de 100.000 unidades UTF-16 por objeto. Uma colagem que exceda esse limite é
+recusada por inteiro. Use **Adicionar texto** para dividir o conteúdo manualmente.
+A borda de quadrinhos aceita de 0 a 16.384 px por entrada numérica, transformação
+e leitura. O controle deslizante começa com uma faixa curta para ajustes finos.
+
+Ao salvar, cada obra passa pela leitura de verificação antes da publicação do
+índice. Uma falha individual preserva a versão anterior em disco e mantém a
+edição em memória. Uma obra nova com falha ainda não tem cópia em disco. A
+galeria sinaliza **Não salva** e oferece **Tentar salvar novamente** e
+**Exportar projeto**. Se o índice falhar, todas as alterações permanecem pendentes.
+Fechar descartando alterações ou interromper o processo pode perder as edições
+pendentes. Resolva o aviso antes de sair.

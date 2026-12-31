@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "NativeShapes.h"
+#include "LayerDocument.h"
 #include <rebuild/VectorTools.h>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -81,18 +82,39 @@ using Objects=QVector<Object>;
 using Layers=QMap<int,Objects>;
 // Match the decoder's document-wide budgets when adding a batch.
 constexpr int MaxShapes=4096,MaxNodes=262144;
-inline bool fitsProject(const Layers &layers,const Object &source,int copies){
-    auto countNodes=[](const Object &o){
-        int n=0;
-        for(const auto &part:o.parts)n+=int(part.curveNodes.size());
-        return n;
-    };
-    int objects=copies,nodes=copies*countNodes(source);
-    for(const auto &layer:layers){
-        objects+=int(layer.size());
-        for(const auto &o:layer)nodes+=countNodes(o);
+struct ShapeBudget {
+    qint64 objects=0,nodes=0;
+    bool include(const Object &object,int copies=1){
+        objects+=copies;
+        for(const auto &part:object.parts){
+            if(part.curveNodes.size()>128)return false;
+            nodes+=qint64(copies)*part.curveNodes.size();
+        }
+        return objects<=MaxShapes&&nodes<=MaxNodes;
     }
-    return objects<=MaxShapes&&nodes<=MaxNodes;
+    bool include(const Objects &list,int copies=1){
+        for(const auto &o:list)if(!include(o,copies))return false;
+        return true;
+    }
+};
+inline bool fitsProject(const Layers &layers,const Object &source,int copies){
+    ShapeBudget budget;
+    if(!budget.include(source,copies))return false;
+    for(const auto &list:layers)if(!budget.include(list))return false;
+    return true;
+}
+inline bool fitsReplacement(const Layers &layers,int id,const Objects &replacement){
+    ShapeBudget budget;
+    if(!budget.include(replacement))return false;
+    for(auto it=layers.cbegin();it!=layers.cend();++it)
+        if(it.key()!=id&&!budget.include(it.value()))return false;
+    return true;
+}
+inline bool fitsDuplicate(const Layers &layers,const paint::LayerDocument &doc,int branch){
+    ShapeBudget budget;
+    for(auto it=layers.cbegin();it!=layers.cend();++it)
+        if(!budget.include(it.value(),doc.within(it.key(),branch)?2:1))return false;
+    return true;
 }
 inline QJsonArray encode(const Layers &layers){
     QJsonArray list;

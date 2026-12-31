@@ -88,3 +88,20 @@ Cada ID deve ter estado separado: não auditado, ausente, parcialmente implement
 
 A documentação atual indica que o adaptador já realiza operações relevantes com Krita nativo, inclusive texto múltiplo, formas, curvas, pincéis e projeção. As lacunas listadas são hipóteses de auditoria a confirmar e não justificam descartar código. Não confundir diferenças intencionais (algoritmos, formatos próprios, identidade posterior) com falhas de interoperabilidade.
 
+
+## Regressões de salvamento da auditoria
+
+O teste nativo do Windows usa diretórios temporários e o leitor da aplicação.
+As mensagens abaixo identificam os casos no log de execução.
+
+| Fluxo | Evidência em `--native-smoke` |
+| --- | --- |
+| G01, G02, G05 | `PASS save gallery capacity` passa de 9.999 para 10.000 entradas, recusa acréscimos com item na lixeira e reabre o índice. |
+| L01, L03 | `PASS save layers` cria a camada 2.048 pelo canvas e verifica seleção, histórico, camada ativa e leitura após a recusa seguinte. |
+| X03, L03 | `PASS save vectors` verifica o orçamento de nós e a duplicação de pasta com 2.048 ou 2.049 formas. |
+| X01, X02 | `PASS save text` verifica digitação, colagem de emoji, seleção e estilo na fronteira de 100.000 unidades. |
+| M01, D01 | `PASS save panels` amplia uma borda de 100 para 300 px e compara vínculos de recorte, vértices e pixels PNG após reabrir JSON e PAINTA01. |
+| G05, H01 | `PASS save isolation` força falhas em obra existente, obra nova e escrita do índice. A recuperação independente também testa a retenção da edição inválida e a releitura da obra válida. |
+
+A simulação bloqueia a gravação do índice de reserva em diretório temporário.
+Falta de espaço em volume real e queda de energia continuam casos de ensaio manual.

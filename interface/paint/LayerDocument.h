@@ -2,6 +2,7 @@
 #pragma once
 #include <rebuild/RasterResolution.h>
 #include "model.hpp"
+#include <rebuild/PaintLimits.h>
 #include <rebuild/ScreenTone.h>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -118,7 +119,16 @@ struct LayerDocument : Document {
     void setParent(int id,int folder){
         if(folder)parents[id]=folder;else parents.erase(id);
     }
+    bool canAdd(std::size_t count=1)const{
+        return rebuild::paintLimits::canAddLayers(layers.size(),next,count);
+    }
+    int addOnTop(){
+        if(!canAdd())return 0;
+        if(!layers.empty())active=layers.back().id;
+        return Document::add();
+    }
     int add(int kind=RasterLayer){
+        if(!canAdd())return 0;
         if(layers.empty())return Document::add(kind);
         restore();
         const int previous=active;
@@ -179,10 +189,10 @@ struct LayerDocument : Document {
         Document::erase();
     }
     std::map<int,int> copyBranch(){
-        restore();
         std::map<int,int> ids;
         for(const auto &l:layers)if(within(l.id,active))ids.emplace(l.id,next+int(ids.size()));
-        if(ids.empty()||layers.size()+ids.size()>2048||next+int(ids.size())>10000001)return {};
+        if(ids.empty()||!canAdd(ids.size()))return {};
+        restore();
         std::vector<Layer> copies;
         for(auto l:layers)if(ids.count(l.id)){
             const int old=l.id,p=parentOf(old);

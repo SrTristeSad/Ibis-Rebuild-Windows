@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <rebuild/ProjectArchive.h>
+#include <rebuild/PaintLimits.h>
 #include <QMap>
 #include <QCryptographicHash>
 #include <QDir>
@@ -82,7 +83,7 @@ class GalleryStore {
            (format!="PaintInterface-gallery-1"&&format!="PaintInterface-gallery-2"))return false;
         legacy=format=="PaintInterface-gallery-1";
         items=index.value("items").toArray();
-        if(items.size()>10000)return false;
+        if(items.size()>paintLimits::galleryItems)return false;
         if(format=="PaintInterface-gallery-2"&&
            index.value("checksum").toString()!=digest(QJsonDocument(items).toJson(QJsonDocument::Compact)))return false;
         QSet<int> seen,folders;
@@ -90,7 +91,7 @@ class GalleryStore {
         for(auto entry:items){
             const auto item=entry.toObject();
             const int id=item.value("id").toInt(),parent=item.value("parent").toInt(-1);
-            if(id<=0||id>=10000000||parent<0||seen.contains(id))return false;
+            if(id<=0||id>paintLimits::maxGalleryId||parent<0||seen.contains(id))return false;
             seen.insert(id);parents[id]=parent;
             if(item.value("folder").toBool())folders.insert(id);
         }
@@ -194,64 +195,101 @@ public:
     Result open(const QString &file,Restore restore){
         return open(file,restore,[](int,const QJsonObject &data,ProjectArchive *){return !data.isEmpty();});
     }
+    enum class SaveFailure { Storage, Project, Unavailable };
+    struct SaveReport {
+        // Partial success is meaningful only after the atomic index commit.
+        bool indexCommitted=false;
+        QMap<int,SaveFailure> failed;
+    };
+private:
+    template<class Write>
+    bool stageObject(Write writeObject,QString &key,SaveFailure &failure){
+        QTemporaryFile staged(path+".works/.saving-XXXXXX");
+        failure=SaveFailure::Storage;
+        if(!staged.open())return false;
+        if(!writeObject(staged)){
+            if(staged.error()==QFileDevice::NoError)failure=SaveFailure::Project;
+            return false;
+        }
+        if(!staged.flush())return false;
+        const auto candidate=fileKey(staged);
+        if(!validKey(candidate))return false;
+        const auto dest=objectPath(candidate);
+        if(QFile::exists(dest)){
+            QFile existing(dest);
+            if(!existing.open(QIODevice::ReadOnly))return false;
+            if(fileKey(existing)!=candidate){
+                existing.close();
+                if(!QFile::rename(dest,dest+".damaged-"+QUuid::createUuid().toString()))return false;
+            }
+        }
+        if(!QFile::exists(dest)){
+            staged.close();
+            if(!staged.rename(dest))return false;
+            staged.setAutoRemove(false);
+        }
+        key=candidate;
+        return true;
+    }
+public:
     template<class Writer>
-    bool saveFiles(QJsonArray items,Writer writer,const QSet<int> *dirty=nullptr){
-        if(!ready||items.size()>10000)return false;
+    bool saveFiles(const QJsonArray &items,Writer writer,const QSet<int> *dirty=nullptr,
+                   SaveReport *report=nullptr){
+        SaveReport local;
+        auto &result=report?*report:local;
+        result=SaveReport{};
+        if(!ready||items.size()>paintLimits::galleryItems)return false;
         QMap<int,QJsonObject> saved;
-        for(int i=0;i<items.size();++i){
-            auto item=items.at(i).toObject();
-            if(item.value("folder").toBool())continue;
+        QJsonArray published;
+        for(const auto &entry:items){
+            auto item=entry.toObject();
             const int id=item.value("id").toInt();
+            if(id<=0||id>paintLimits::maxGalleryId)return false;
+            if(item.value("folder").toBool()){published.append(item);continue;}
             const auto old=records.value(id);
             const auto known=old.value("object").toString();
             auto prior=old.value("previous").toString();
             auto key=known;
+            const bool changed=!dirty||dirty->contains(id);
+            const bool legacy=old.contains("project");
+            auto migrate=[&](QFile &file){
+                const auto bytes=QJsonDocument(old.value("project").toObject()).toJson(QJsonDocument::Compact);
+                return bytes.size()<=limit&&file.write(bytes)==bytes.size();
+            };
+            SaveFailure failure=SaveFailure::Storage;
             if(missing.contains(id)){
-                if(dirty&&dirty->contains(id))return false;
-            }else if(!dirty||dirty->contains(id)||!validKey(known)){
-                QTemporaryFile staged(path+".works/.saving-XXXXXX");
-                if(!staged.open())return false;
-                if(dirty&&!dirty->contains(id)&&old.contains("project")){
-                    // The legacy object was validated on open. Migrate it
-                    // without keeping all decoded artworks in memory.
-                    const auto bytes=QJsonDocument(old.value("project").toObject()).toJson(QJsonDocument::Compact);
-                    if(staged.write(bytes)!=bytes.size())return false;
-                }else if(!writer(id,staged))return false;
-                if(!staged.flush())return false;
-                key=fileKey(staged);
-                if(!validKey(key))return false;
-                const auto dest=objectPath(key);
-                if(QFile::exists(dest)){
-                    QFile existing(dest);
-                    if(!existing.open(QIODevice::ReadOnly))return false;
-                    if(fileKey(existing)!=key){
-                        existing.close();
-                        if(!QFile::rename(dest,dest+".damaged-"+QUuid::createUuid().toString()))return false;
-                    }
-                }
-                if(!QFile::exists(dest)){
-                    staged.close();
-                    if(!staged.rename(dest))return false;
-                    staged.setAutoRemove(false);
-                }
-                if(validKey(known)&&known!=key)prior=known;
+                if(changed)result.failed.insert(id,SaveFailure::Unavailable);
+            }else if(changed||!validKey(known)){
+                const bool ok=stageObject([&](QFile &file){
+                    return !changed&&legacy?migrate(file):writer(id,file);
+                },key,failure);
+                if(!ok){
+                    result.failed.insert(id,failure);
+                    // An existing entry keeps its last object and backup. A new
+                    // work stays pending in RAM; never publish a dangling ID.
+                    if(legacy){
+                        if(!changed||!stageObject(migrate,key,failure))return false;
+                    }else if(!validKey(known))continue;
+                }else if(validKey(known)&&known!=key)prior=known;
             }
             item["object"]=key;
             if(validKey(prior)&&prior!=key)item["previous"]=prior;
-            items[i]=item;saved.insert(id,item);
+            published.append(item);saved.insert(id,item);
         }
-        const auto next=encode(items);
-        if(next==current&&read(path)==current)return true;
-        const auto previous=read(path+".bak");
-        const auto backup=current.isEmpty()?next:current;
-        if(!write(path+".bak",backup)||!write(path,next))return false;
+        const auto next=encode(published);
+        if(next!=current||read(path)!=current){
+            const auto previous=read(path+".bak");
+            const auto backup=current.isEmpty()?next:current;
+            if(!write(path+".bak",backup)||!write(path,next))return false;
+            if(!preserveObjects){
+                const auto expired=references(previous)-references(backup)-references(next);
+                for(const auto &key:expired)QFile::remove(objectPath(key));
+            }
+            preserveObjects=false;
+        }
         current=next;records=std::move(saved);
-        if(!preserveObjects){
-            const auto expired=references(previous)-references(backup)-references(next);
-            for(const auto &key:expired)QFile::remove(objectPath(key));
-        }
-        preserveObjects=false;
-        return true;
+        result.indexCommitted=true;
+        return result.failed.isEmpty();
     }
     template<class Project>
     bool save(QJsonArray items,Project project,const QSet<int> *dirty=nullptr){
